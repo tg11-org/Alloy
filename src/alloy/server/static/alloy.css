@@ -33,6 +33,39 @@ code, .hash { font-family: var(--mono); font-size: 12.5px; }
 .grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 20px; }
 @media (max-width: 800px) { .grid { grid-template-columns: 1fr; } }
 .readme { line-height: 1.65; }
-.readme pre { background: #0b0e11; padding: 12px; border-radius: 8px; overflow-x: auto; }
 .cmd { font-family: var(--mono); background: #0b0e11; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; white-space: nowrap; }
 footer { color: var(--muted); font-size: 12px; text-align: center; padding: 30px 0 40px; }
+
+/* --- Code blocks: token colours ported from ai.tg11.org ("verdant" dark is the default) --- */
+:root {
+  --code-bg: #0b0e11; --code-line: var(--line);
+  --code-keyword: #7de4b0; --code-string: #f7b79a; --code-number: #8ad0ff; --code-comment: #88a99a;
+  --code-fn: #d2a5ff; --code-type: #9fcdf7; --code-key: #7de4b0;
+}
+html[data-code-theme="cyberpunk-hc"] { --code-keyword:#ff7a00; --code-string:#d100ff; --code-number:#28a7ff; --code-comment:#ff4d64; --code-fn:#7a63ff; --code-type:#ff2f57; --code-key:#ff7a00; }
+html[data-code-theme="ember"]        { --code-keyword:#ffb07f; --code-string:#ff9e9e; --code-number:#9ec6ff; --code-comment:#b8a99e; --code-fn:#ffb0ef; --code-type:#ffd3a6; --code-key:#ffb07f; }
+html[data-code-theme="oceanic"]      { --code-keyword:#87dcff; --code-string:#91ecd2; --code-number:#b8b8ff; --code-comment:#8fa8bb; --code-fn:#87dfff; --code-type:#9ac2ff; --code-key:#87dcff; }
+html[data-code-theme="mono"]         { --code-keyword:#dce8f2; --code-string:#cdd9e4; --code-number:#d3deea; --code-comment:#8ea0b2; --code-fn:#d9e4ef; --code-type:#ddeaf8; --code-key:#dce8f2; }
+html[data-code-theme="preparing"]    { --code-keyword:#ffb86b; --code-string:#ff8fb3; --code-number:#8bc8ff; --code-comment:#9b91a8; --code-fn:#cda7ff; --code-type:#ffd19a; --code-key:#ffb86b; }
+
+pre.code-block { scrollbar-color: #3a434d transparent; scrollbar-width: thin; position: relative; background: var(--code-bg); border: 1px solid var(--code-line); border-radius: 10px;
+  padding: 12px 14px; margin: 0 0 12px; overflow-x: auto; max-width: 100%; }
+pre.code-block:has(.code-lang) { padding-top: 28px; }
+pre.code-block code.code { display: block; white-space: pre; font-family: var(--mono); font-size: 13px; line-height: 1.55;
+  color: var(--text); background: transparent; border: 0; padding: 0; }
+pre.code-block .code-lang { position: absolute; top: 7px; right: 12px; font: 600 10.5px/1 var(--mono); color: var(--muted);
+  text-transform: uppercase; letter-spacing: .08em; }
+.readme :not(pre) > code, p > code, td > code { font-family: var(--mono); font-size: 12.5px; font-weight: 600; padding: 1px 6px;
+  border-radius: 7px; background: color-mix(in srgb, var(--cyan) 18%, transparent);
+  border: 1px solid color-mix(in srgb, var(--cyan) 38%, transparent); color: color-mix(in srgb, var(--text) 85%, white 15%); }
+.tok-key, .tok-keyword { color: var(--code-keyword); font-weight: 700; }
+.tok-key { color: var(--code-key); }
+.tok-string { color: var(--code-string); }
+.tok-number { color: var(--code-number); }
+.tok-comment { color: var(--code-comment); font-style: italic; }
+.tok-fn { color: var(--code-fn); }
+.tok-type { color: var(--code-type); }
+.theme-pick { background: transparent; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; font: inherit; padding: 1px 4px; }
+pre.code-block::-webkit-scrollbar { height: 8px; }
+pre.code-block::-webkit-scrollbar-track { background: transparent; }
+pre.code-block::-webkit-scrollbar-thumb { background: #3a434d; border-radius: 8px; }

@@ -22,7 +22,9 @@
     </table>
   </div>
   <h2>Verified install</h2>
-  <div class="cmd">alloyctl pull {{ p.name }}@{{ on_channels[0] if on_channels else v.version }}</div>
+  {% filter code("sh") %}alloyctl pull {{ p.name }}@{{ on_channels[0] if on_channels else v.version }} -o {{ p.name }}/
+# or one signed file for USB / offline installs:
+alloyctl export {{ p.name }}@{{ on_channels[0] if on_channels else v.version }}{% endfilter %}
 
   {% if readme %}<h2>Readme</h2><div class="panel readme">{{ readme | markdown | safe }}</div>{% endif %}
   {% if v.changelog %}<h2>Changelog</h2><div class="panel readme">{{ v.changelog | markdown | safe }}</div>{% endif %}
