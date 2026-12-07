@@ -17,12 +17,12 @@ from markdown_it import MarkdownIt
 
 from .. import __version__
 from ..config import Config
-from . import auth
+from . import auth, highlight
 from .service import AlloyError, Forbidden, NotFound, Repository, Upload
 
 log = logging.getLogger("alloy")
 HERE = Path(__file__).parent
-_md = MarkdownIt("commonmark", {"html": False, "linkify": False})
+_md = MarkdownIt("commonmark", {"html": False, "linkify": False, "highlight": highlight.markdown_fence})
 
 
 def create_app(cfg: Config, repo: Repository | None = None, resign_interval: float = 3600,
@@ -64,6 +64,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["markdown"] = lambda text: _md.render(text or "")
     templates.env.filters["filesize"] = _filesize
+    templates.env.filters["code"] = _code_filter
     templates.env.globals["site_name"] = cfg.site_name
     templates.env.globals["public_url"] = cfg.public_url
     templates.env.globals["alloy_version"] = __version__
@@ -329,3 +330,11 @@ def _filesize(n: int) -> str:
             return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
         n /= 1024
     return str(n)
+
+
+def _code_filter(body, lang: str = ""):
+    """`{% filter code("sh") %}...{% endfilter %}`: the block is already HTML-escaped by Jinja,
+    so unescape it back to text before highlighting (which escapes again)."""
+    from markupsafe import Markup
+
+    return Markup(highlight.code_block(Markup(str(body)).unescape(), lang))
