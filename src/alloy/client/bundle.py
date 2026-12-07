@@ -102,20 +102,23 @@ def verify(path: Path | str, trust: TrustStore | None = None, fingerprint: str |
 
         # 1. Starting point of trust.
         if trust is not None and trust.initialised():
-            trusted = trust.root()["signed"]
+            start_env = trust.root()
         elif fingerprint:
-            first = roots.get(1)
-            if first is None or md.root_fingerprint(first) != fingerprint.lower():
+            start_env = roots.get(1)
+            if start_env is None or md.root_fingerprint(start_env) != fingerprint.lower():
                 raise TrustError("bundle's root does not match the fingerprint; refusing it")
-            trusted = md.check_type(first, "root")
-            md.verify_role(first, "root", trusted, required)
+            md.check_type(start_env, "root")
+            md.verify_role(start_env, "root", start_env["signed"], required)
         else:
             raise TrustError("no trusted root: run `alloyctl trust` first or pass --fingerprint")
+        trusted = start_env["signed"]
+        known = {trusted["version"]: md.own_signatures(start_env)}
 
-        # 2. Walk forward through newer roots in the bundle.
+        # 2. Walk forward through newer roots in the bundle (old roots may have expired; that's fine).
         v = trusted["version"] + 1
         while v in roots:
             trusted = md.verify_root_update(trusted, roots[v], required)
+            known[v] = md.own_signatures(roots[v])
             v += 1
         if max(roots, default=0) < trusted["version"]:
             warnings.append("this machine trusts a newer root than the bundle carries")
@@ -126,12 +129,29 @@ def verify(path: Path | str, trust: TrustStore | None = None, fingerprint: str |
                 raise
             warnings.append(f"root expired {trusted['expires']}")
 
+        # 2b. Walk backward to older roots (from this machine's history or the bundle), so a release
+        #     signed with a key that has since been rotated out still verifies.
+        candidates = {**roots, **(trust.history() if trust is not None and trust.initialised() else {})}
+        revoked = md.revoked_keyids(e["signed"] for e in known.values())
+        v = min(known)
+        while v - 1 in candidates:
+            try:
+                md.verify_root_predecessor(known[v], candidates[v - 1], required, revoked)
+            except md.MetadataError:
+                break
+            known[v - 1] = md.own_signatures(candidates[v - 1])
+            v -= 1
+        history_chain = [known[v]["signed"] for v in sorted(known, reverse=True)]
+
         # 3. The package manifest.
         menv = json.loads(z.read("metadata/package.json"))
         manifest = md.check_type(menv, "package")
         if manifest.get("name") != info["package"]:
             raise TrustError("bundle's manifest is for a different package")
-        md.verify_role(menv, "release", trusted, required)
+        used = md.verify_role_in_history(menv, "release", history_chain, required)
+        if used["version"] != trusted["version"]:
+            warnings.append(f"signed with the release key of root v{used['version']}, since rotated; "
+                            f"root v{trusted['version']} still chains back to it")
         try:
             md.check_expiry(manifest, now)
         except md.ExpiredError:

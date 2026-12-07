@@ -63,6 +63,24 @@ def cmd_keys_generate(args):
 def cmd_keys_generate_online(args):
     cfg = config_mod.load(args.config)
     cfg.key_dir.mkdir(parents=True, exist_ok=True)
+    if args.next:
+        repo = _repo(args)
+        for role in ("release", "timestamp"):
+            path = repo.online_key_path(role, "next")
+            if path.exists() and not args.force:
+                print(f"{path} exists, keeping it")
+                continue
+            hk = HybridKey.generate(role, _algs(args), _extra(args))
+            if path.exists():
+                path.rename(path.with_name(f"{path.name}.old-{md.utcnow():%Y%m%d%H%M%S}"))
+            hk.save(path, include_private=True)
+            hk.public_only().save(cfg.key_dir / f"{role}.next.pub", include_private=False)
+            print(f"{role} (next): {path}")
+        print("Nothing changes yet. Copy release.next.pub and timestamp.next.pub to the offline machine and run\n"
+              "  alloy root renew --previous root-vN.alroot --root-key root.alkey "
+              "--release-pub release.next.pub --timestamp-pub timestamp.next.pub\n"
+              "then `alloy root import` it here and `alloy keys activate-online`.")
+        return
     for role in ("release", "timestamp"):
         path = cfg.key_dir / f"{role}{formats.EXT_KEY}"
         existing = [p for p in (path, cfg.key_dir / f"{role}.key") if p.exists()]
@@ -76,6 +94,177 @@ def cmd_keys_generate_online(args):
         hk.public_only().save(cfg.key_dir / f"{role}.pub", include_private=False)
         print(f"{role}: {path}")
     print("Copy the .pub files to the offline machine and run `alloy root create` there.")
+
+
+def cmd_keys_activate_online(args):
+    """Switch to the .next online keys once the imported root lists them (zero-downtime rollover)."""
+    repo = _repo(args)
+    root = repo.current_root()
+    if root is None:
+        sys.exit("alloy: no root imported yet")
+    stamp = f"{md.utcnow():%Y%m%d%H%M%S}"
+    pending = []
+    for role in ("release", "timestamp"):
+        nxt = repo.online_key_path(role, "next")
+        if not nxt.exists():
+            continue
+        ids = {k.keyid for k in HybridKey.load(nxt).keys}
+        if not ids <= set(root["signed"]["roles"][role]["keyids"]):
+            sys.exit(f"alloy: root v{root['signed']['version']} does not list the next {role} key yet; "
+                     "import a root that does first (`alloy root renew --release-pub ... --timestamp-pub ...`)")
+        pending.append((role, nxt))
+    if not pending:
+        sys.exit("alloy: no next keys; run `alloy keys generate-online --next` first")
+    cfg = repo.cfg
+    for role, nxt in pending:
+        cur = repo.online_key_path(role)
+        if cur.exists():
+            cur.rename(cur.with_name(f"{cur.name}.old-{stamp}"))
+        pub = cfg.key_dir / f"{role}.pub"
+        if pub.exists():
+            pub.rename(pub.with_name(f"{role}.pub.old-{stamp}"))
+        nxt.rename(cfg.key_dir / f"{role}{formats.EXT_KEY}")
+        npub = cfg.key_dir / f"{role}.next.pub"
+        if npub.exists():
+            npub.rename(pub)
+        print(f"{role}: now signing with the new key (old one kept as *.old-{stamp})")
+    repo.resign_if_needed(force=True)
+    print("Re-signed everything. Later, drop the old keys from the root:\n"
+          f"  alloy root renew ... --drop-pub release.pub.old-{stamp} --drop-pub timestamp.pub.old-{stamp}\n"
+          "(use --revoke-pub instead if the old keys may have leaked).")
+
+
+def cmd_keys_add_apt(args):
+    repo = _repo(args)
+    k = repo.apt.add_key(args.uid, extra_entropy=_extra(args))
+    active = repo.apt.signing_keys()
+    print(f"new apt key: {k.fingerprint}")
+    print("every index is now signed by: " + ", ".join(x.fingerprint for x in active))
+    print(f"public keyring (all active keys): {repo.cfg.key_dir / 'apt.asc'}")
+    print("Next: certify it in a new root (alloy root renew --apt-key apt.asc), import that root, then publish\n"
+          "the keyring package: alloy apt keyring-deb --upload stable. Retire the old key months later.")
+
+
+def cmd_keys_retire_apt(args):
+    repo = _repo(args)
+    k = repo.apt.retire_key(args.fingerprint)
+    print(f"retired apt key {k.fingerprint}; indexes re-signed with: "
+          + ", ".join(x.fingerprint for x in repo.apt.signing_keys()))
+    print("Optionally drop it from the root too: alloy root renew ... --drop-apt-key " + k.fingerprint)
+
+
+def cmd_keys_status(args):
+    repo = _repo(args)
+    root = repo.current_root()
+    if root is None:
+        print("root: none imported")
+        return
+    r = root["signed"]
+    left = md.parse_iso(r["expires"]) - md.utcnow()
+    print(f"root v{r['version']}  expires {r['expires']} ({left.days} days)"
+          + ("  hash-linked to v%d" % r["previous"]["version"] if r.get("previous") else ""))
+    warning = repo.root_expiry_warning()
+    if warning:
+        print(f"  WARNING: {warning}")
+    for role in ("root", "release", "timestamp"):
+        print(f"  {role:10} threshold {r['roles'][role].get('threshold', 1)}, keys "
+              + ", ".join(k[:12] for k in r["roles"][role]["keyids"]))
+    for role in ("release", "timestamp"):
+        for slot in ("", "next"):
+            p = repo.online_key_path(role, slot)
+            if p.exists():
+                ids = {k.keyid for k in HybridKey.load(p).keys}
+                listed = ids <= set(r["roles"][role]["keyids"])
+                print(f"  {role} {'(next) ' if slot else ''}key on disk: "
+                      f"{'listed in root' if listed else 'NOT listed in root'}  ({p.name})")
+    certified = set((r.get("openpgp") or {}).get("apt") or [])
+    for i, k in enumerate(repo.apt.signing_keys()):
+        print(f"  apt key {k.fingerprint} {'primary' if i == 0 else 'extra  '} "
+              f"{'certified' if k.fingerprint in certified else 'NOT certified by root'}")
+    for f in sorted(certified - {k.fingerprint for k in repo.apt.signing_keys()}):
+        print(f"  apt key {f} certified by root but not active here")
+    if r.get("revoked_keyids"):
+        print("  revoked: " + ", ".join(k[:12] for k in r["revoked_keyids"]))
+
+
+def _pub_keyids(paths) -> list[str]:
+    return [k.keyid for p in paths or [] for k in HybridKey.load(p).keys]
+
+
+def cmd_root_renew(args):
+    prev = formats.load_root(args.previous)
+    md.check_type(prev, "root")
+    signers = [HybridKey.load(p) for p in args.root_key]
+    new_root = [HybridKey.load(p) for p in args.new_root_key or []]
+    add = {
+        "release": [HybridKey.load(p).public_only() for p in args.release_pub or []],
+        "timestamp": [HybridKey.load(p).public_only() for p in args.timestamp_pub or []],
+    }
+    add_apt = []
+    if args.apt_key:
+        from ..openpgp import split_certificates
+
+        for p in args.apt_key:
+            add_apt += [f for f, _ in split_certificates(Path(p).read_bytes())]
+    signed = md.next_root(
+        prev, md.utcnow() + dt.timedelta(days=args.expires_days), add=add,
+        replace_root=[k.public_only() for k in new_root] or None,
+        drop_keyids=_pub_keyids(args.drop_pub), revoke_keyids=_pub_keyids(args.revoke_pub),
+        add_openpgp={"apt": add_apt} if add_apt else None, drop_openpgp=args.drop_apt_key or [])
+    env = md.sign("root", signed, signers + new_root)
+    md.verify_root_update(prev["signed"], env)  # same check every client makes
+    out = Path(args.out or f"root-v{signed['version']}{formats.EXT_ROOT}")
+    _write_root(out, env)
+    print(f"wrote root v{signed['version']} to {out}, expires {signed['expires']}, hash-linked to v{prev['signed']['version']}")
+    for use, fprs in (signed.get("openpgp") or {}).items():
+        for f in fprs:
+            print(f"  certifies {use} key {f}")
+    for role in ("root", "release", "timestamp"):
+        print(f"  {role:10} " + ", ".join(k[:12] for k in signed["roles"][role]["keyids"]))
+    if signed.get("revoked_keyids"):
+        print("  revoked: " + ", ".join(k[:12] for k in signed["revoked_keyids"]))
+    print("Copy it to the server and run `alloy root import`. Clients follow by themselves.")
+
+
+def cmd_apt_keyring_deb(args):
+    from . import keyring_deb
+    from ..openpgp import armor
+
+    repo = _repo(args)
+    root = repo.current_root()
+    certified = set(((root or {}).get("signed", {}).get("openpgp") or {}).get("apt") or [])
+    keys = repo.apt.signing_keys()
+    if not keys:
+        sys.exit("alloy: no apt signing key; run `alloy keys generate-apt`")
+    use = [k for k in keys if k.fingerprint in certified] if certified else keys
+    for k in keys:
+        if k not in use:
+            print(f"leaving out {k.fingerprint}: not certified by the current root yet")
+    if not use:
+        sys.exit("alloy: none of the active apt keys is certified by the current root")
+    keyring_path = args.keyring_path or f"/usr/share/keyrings/{args.name}.asc"
+    sources = None
+    if not args.no_sources:
+        sources = keyring_deb.sources_file(f"{repo.cfg.public_url}/apt/{args.repo}", args.suite, keyring_path)
+    version = args.version
+    if version is None:
+        today = md.utcnow().strftime("%Y.%m.%d")
+        rows = repo.db.connect().execute(
+            "SELECT p.version FROM apt_packages p JOIN repositories r ON r.id=p.repository_id "
+            "WHERE r.name=? AND p.package=?", (args.repo, args.name)).fetchall()
+        n = [int(v.split("-")[-1]) for (v,) in rows if v.startswith(today + "-") and v.split("-")[-1].isdigit()]
+        version = f"{today}-{max(n, default=0) + 1}"
+    out = keyring_deb.build(args.out, armor("PUBLIC KEY BLOCK", b"".join(k.certificate() for k in use)), version,
+                            name=args.name, keyring_path=keyring_path, sources=sources,
+                            sources_path=args.sources_path, fingerprints=[k.fingerprint for k in use])
+    print(f"built {out} with keys: " + ", ".join(k.fingerprint for k in use))
+    for dist in args.upload or []:
+        from .service import Upload
+
+        with open(out, "rb") as f:
+            res = repo.apt.upload(_cli_principal(), args.repo, dist, "main", [Upload(out.name, f)])
+        for r in res:
+            print(f"{r['status']:9} {r['package']}={r['version']} -> {args.repo}/{dist}")
 
 
 def cmd_root_create(args):
@@ -92,8 +281,14 @@ def cmd_root_create(args):
         openpgp = {"apt": [certificate_fingerprint(Path(p).read_bytes()) for p in args.apt_key]}
         for f in openpgp["apt"]:
             print(f"certifying apt signing key {f}")
+    previous = None
+    if args.previous:
+        prev = formats.load_root(args.previous)
+        if prev["signed"]["version"] != args.version - 1:
+            sys.exit(f"alloy: --previous is root v{prev['signed']['version']}, expected v{args.version - 1}")
+        previous = md.root_link(prev)
     signed = md.build_root(args.version, md.utcnow() + dt.timedelta(days=args.expires_days), holders,
-                           openpgp=openpgp)
+                           openpgp=openpgp, previous=previous)
     signers = list(roots) + [HybridKey.load(p) for p in (args.old_root_key or [])]
     env = md.sign("root", signed, signers)
     _write_root(Path(args.out), env)
@@ -341,8 +536,22 @@ def main(argv=None):
     p.set_defaults(fn=cmd_keys_generate)
     p = keys.add_parser("generate-online", help="generate this server's release and timestamp keys")
     p.add_argument("--force", action="store_true", help="rotate: replace existing keys (needs a new root)")
+    p.add_argument("--next", action="store_true",
+                   help="generate the NEXT keys for a rollover without touching the ones in use")
     keyopts(p)
     p.set_defaults(fn=cmd_keys_generate_online)
+    p = keys.add_parser("activate-online", help="switch to the --next online keys once the root lists them")
+    p.set_defaults(fn=cmd_keys_activate_online)
+    p = keys.add_parser("status", help="root expiry and which keys are in use, pending and certified")
+    p.set_defaults(fn=cmd_keys_status)
+    p = keys.add_parser("add-apt", help="roll in a new apt key: sign with it alongside the current one(s)")
+    p.add_argument("--uid", default="Alloy apt signing key (alloy.tg11.org)")
+    p.add_argument("--extra-entropy", help="device or file to MIX into os.urandom")
+    p.add_argument("--extra-bytes", type=int, default=64)
+    p.set_defaults(fn=cmd_keys_add_apt)
+    p = keys.add_parser("retire-apt", help="stop signing with an apt key (after clients have its successor)")
+    p.add_argument("fingerprint")
+    p.set_defaults(fn=cmd_keys_retire_apt)
     p = keys.add_parser("generate-apt", help="generate this server's OpenPGP key for signing hosted apt repositories")
     p.add_argument("--uid", default="Alloy apt signing key (alloy.tg11.org)")
     p.add_argument("--force", action="store_true", help="rotate: replace the existing key and re-sign every dist")
@@ -359,9 +568,24 @@ def main(argv=None):
     p.add_argument("--apt-key", action="append",
                    help="OpenPGP public key (apt.asc from `alloy keys generate-apt`) to certify for apt; repeatable")
     p.add_argument("--version", type=int, default=1)
+    p.add_argument("--previous", help="root N-1 file: record its hash in this root (prefer `root renew`)")
     p.add_argument("--expires-days", type=int, default=365)
     p.add_argument("--out", default="root" + formats.EXT_ROOT, help="root.alroot (default) or legacy root.json")
     p.set_defaults(fn=cmd_root_create)
+    p = root.add_parser("renew", help="root N+1 from root N: new expiry, optional key changes, hash-linked (offline)")
+    p.add_argument("--previous", required=True, help="the current root (.alroot or root-vN.json)")
+    p.add_argument("--root-key", action="append", required=True, help="current root private key file(s)")
+    p.add_argument("--new-root-key", action="append", help="replace the root key: new private key file(s)")
+    p.add_argument("--release-pub", action="append", help="add a release key (e.g. release.next.pub)")
+    p.add_argument("--timestamp-pub", action="append", help="add a timestamp key")
+    p.add_argument("--drop-pub", action="append", help="remove a key (its .pub) from every role")
+    p.add_argument("--revoke-pub", action="append",
+                   help="remove AND revoke a key: never trusted again, not even for old bundles (leaked keys)")
+    p.add_argument("--apt-key", action="append", help="certify the apt key(s) in this .asc too")
+    p.add_argument("--drop-apt-key", action="append", help="stop certifying an apt key fingerprint")
+    p.add_argument("--expires-days", type=int, default=365)
+    p.add_argument("--out", help="default root-vN.alroot")
+    p.set_defaults(fn=cmd_root_renew)
     p = root.add_parser("sign", help="add signatures to a .alroot (or root.json)")
     p.add_argument("file")
     p.add_argument("--key", action="append", required=True)
@@ -407,6 +631,17 @@ def main(argv=None):
     p = apt.add_parser("list")
     p.add_argument("repo")
     p.set_defaults(fn=cmd_apt_list)
+    p = apt.add_parser("keyring-deb", help="build the archive-keyring .deb with every certified apt key")
+    p.add_argument("--repo", default="tg11", help="hosted apt repository the sources file points at")
+    p.add_argument("--suite", default="stable")
+    p.add_argument("--name", default="tg11-archive-keyring")
+    p.add_argument("--version", help="default YYYY.MM.DD-N, N one past what the repository has today")
+    p.add_argument("--keyring-path", help="default /usr/share/keyrings/<name>.asc")
+    p.add_argument("--sources-path", help="default /etc/apt/sources.list.d/<name minus -archive-keyring>.sources")
+    p.add_argument("--no-sources", action="store_true", help="ship only the keyring, no .sources file")
+    p.add_argument("--out", default=".")
+    p.add_argument("--upload", action="append", metavar="DIST", help="also upload it to this dist (repeatable)")
+    p.set_defaults(fn=cmd_apt_keyring_deb)
 
     cache = sub.add_parser("cache", help="proxy repository cache").add_subparsers(dest="sub", required=True)
     cache.add_parser("stats").set_defaults(fn=cmd_cache_stats)

@@ -15,8 +15,10 @@ Suites: noble noble-updates noble-backports
 Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg{% endfilter %}
 {% else %}
-<p class="muted">Hosted by Alloy. Indexes are signed with the Alloy apt key{% if fingerprint %}
-<code>{{ fingerprint }}</code>{% endif %}, which is certified in Alloy's signed root metadata.</p>
+<p class="muted">Hosted by Alloy. Indexes are signed with the Alloy apt key{% if fingerprints|length > 1 %}s
+{% for f in fingerprints %}<code>{{ f }}</code>{% if not loop.last %} and {% endif %}{% endfor %} (a key rollover is
+in progress: each index carries a signature from every key, so a keyring with any one of them works){% elif fingerprint %}
+<code>{{ fingerprint }}</code>{% endif %}, certified in Alloy's signed root metadata.</p>
 <h2>Use it</h2>
 {% filter code("sh") %}# verified against Alloy's root of trust:
 alloyctl apt-key -o /etc/apt/keyrings/alloy.asc

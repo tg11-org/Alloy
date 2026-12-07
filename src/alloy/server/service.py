@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Iterable
 
-from .. import crypto, metadata as md
+from .. import crypto, formats, metadata as md
 from ..config import Config
 from ..keys import HybridKey
 from .auth import Principal
@@ -65,7 +65,7 @@ class Repository:
         self.db = Database(cfg.db_path)
         self.storage = LocalStorage(cfg.blob_dir)
         self._sign_lock = threading.RLock()
-        self._keys: dict[str, HybridKey] = {}
+        self._keys: dict[str, tuple[tuple, HybridKey]] = {}
         self._apt = None
 
     @property
@@ -79,15 +79,42 @@ class Repository:
 
     # --- keys ----------------------------------------------------------------------------
 
+    def online_key_path(self, role: str, slot: str = "") -> Path:
+        """slot "" is the key in use; "next" is one generated ahead of a rollover."""
+        stem = f"{role}.{slot}" if slot else role
+        p = self.cfg.key_dir / f"{stem}{formats.EXT_KEY}"
+        if not slot and not p.exists():
+            legacy = self.cfg.key_dir / f"{role}.key"  # written before .alkey existed
+            if legacy.exists():
+                return legacy
+        return p
+
     def online_key(self, role: str) -> HybridKey:
-        if role not in self._keys:
-            p = self.cfg.key_dir / f"{role}.alkey"
-            if not p.exists():
-                p = self.cfg.key_dir / f"{role}.key"  # written before .alkey existed
-            if not p.exists():
-                raise NotReady(f"no {role} key at {p}; run `alloy keys generate-online`")
-            self._keys[role] = HybridKey.load(p)
-        return self._keys[role]
+        """The key in use for an online role. Re-read when the file changes, so `alloy keys
+        activate-online` takes effect in the running server without a restart."""
+        p = self.online_key_path(role)
+        if not p.exists():
+            raise NotReady(f"no {role} key at {p}; run `alloy keys generate-online`")
+        stamp = (str(p), p.stat().st_mtime_ns)
+        cached = self._keys.get(role)
+        if cached is None or cached[0] != stamp:
+            self._keys[role] = (stamp, HybridKey.load(p))
+        return self._keys[role][1]
+
+    def root_expiry_warning(self, days: int = 60) -> str | None:
+        """A warning when the newest root is close to expiry. An expired root locks every client out
+        until a renewed one is imported, so this is logged on every re-sign pass from `days` out."""
+        root = self.current_root()
+        if root is None:
+            return None
+        left = md.parse_iso(root["signed"]["expires"]) - md.utcnow()
+        if left > dt.timedelta(days=days):
+            return None
+        if left.total_seconds() <= 0:
+            return (f"root v{root['signed']['version']} EXPIRED at {root['signed']['expires']}: clients refuse "
+                    "all updates until a renewed root is imported (`alloy root renew`, docs/keys.md)")
+        return (f"root v{root['signed']['version']} expires in {left.days} days ({root['signed']['expires']}); "
+                "renew it on the offline machine with `alloy root renew` and import it")
 
     def current_root(self, conn=None) -> dict | None:
         conn = conn or self.db.connect()
@@ -110,10 +137,10 @@ class Repository:
                     raise AlloyError(f"root does not list this server's {role} key")
             apt_fprs = (new.get("openpgp") or {}).get("apt")
             if apt_fprs:
-                mine = self.apt.signing_key_or_none()
-                if mine is None or mine.fingerprint not in apt_fprs:
-                    raise AlloyError("root certifies an apt signing key this server does not hold; "
-                                     "run `alloy keys generate-apt` first and use its apt.asc")
+                mine = [k.fingerprint for k in self.apt.signing_keys()]
+                if not set(mine) & set(apt_fprs):
+                    raise AlloyError("root certifies no apt signing key this server holds; "
+                                     "run `alloy keys generate-apt` (or add-apt) first and use its apt.asc")
             self._store_meta(conn, "root", "", envelope)
             self.audit(conn, actor, "root.import", f"root v{new['version']}", {})
             # New root may change online keys or algorithms: re-sign everything.
