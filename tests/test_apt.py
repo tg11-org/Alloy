@@ -267,7 +267,7 @@ def test_root_certifies_apt_key_and_client_checks_it(apt):
     fpr = apt.repo.apt.signing_key().fingerprint
     apt.repo.import_root(_root_v2(apt, [fpr]))
     got, body = c.apt_key()
-    assert got == fpr and body.startswith(b"-----BEGIN PGP PUBLIC KEY BLOCK-----")
+    assert got == [fpr] and body.startswith(b"-----BEGIN PGP PUBLIC KEY BLOCK-----")
 
     # Server swaps in an uncertified key: the client refuses it.
     apt.repo.apt.generate_key(force=True)

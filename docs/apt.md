@@ -101,5 +101,13 @@ Alloy itself (`alloy/openpgp.py`, checked against real gpgv in the tests); no Gn
 
 The offline root vouches for it: root.json gains an `openpgp.apt` list of fingerprints, signed with the
 same hybrid root signatures as everything else. `alloyctl apt-key` walks to the newest root, then installs
-the served key only if its fingerprint is in that list. `alloy root import` refuses a root that certifies a
-key the server does not hold. See [keys.md](keys.md) for the ceremony.
+the served keys whose fingerprints are in that list. `alloy root import` refuses a root that certifies no
+key the server holds. See [keys.md](keys.md) for the ceremony.
+
+## Changing the key later
+
+The key never expires on clients (no OpenPGP expiry date), and a rollover overlaps: `alloy keys add-apt`
+makes every `InRelease` carry a signature from the old and the new key, `/apt/keys/alloy.asc` serves both,
+and `alloy apt keyring-deb --upload stable` publishes a `tg11-archive-keyring` holding both. A machine with
+either key keeps updating (checked against real `apt-get update` in the tests). Full steps in
+[keys.md](keys.md#rolling-over-to-a-new-apt-key).

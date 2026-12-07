@@ -19,9 +19,20 @@ i = 1
 while t[i].strip():
     i += 1
 b = base64.b64decode("".join(l for l in t[i + 1:] if not l.startswith(("=", "-----"))))
-o = b[1]; n, s = (o, 2) if o < 192 else (((o - 192) << 8) + b[2] + 192, 3)
-body = b[s:s + n]
-print(hashlib.sha1(b"\x99" + struct.pack(">H", len(body)) + body).hexdigest().upper())
+fprs, j = [], 0
+while j < len(b):  # new-format packets, as Alloy writes them; tag 6 = public key
+    tag, o = b[j] & 0x3F, b[j + 1]
+    if o < 192:
+        n, s = o, 2
+    elif o < 224:
+        n, s = ((o - 192) << 8) + b[j + 2] + 192, 3
+    else:
+        n, s = struct.unpack(">I", b[j + 2:j + 6])[0], 6
+    body = b[j + s:j + s + n]
+    if tag == 6:
+        fprs.append(hashlib.sha1(b"\x99" + struct.pack(">H", len(body)) + body).hexdigest().upper())
+    j += s + n
+print(", ".join(fprs))
 PY
 )
 
@@ -50,7 +61,7 @@ Priority: optional
 Homepage: $URL/apt/$REPO/
 Description: TG11 apt repository key and source
  Installs the OpenPGP key that signs the TG11 apt repository on Alloy
- (fingerprint $FPR) and an apt source
+ (fingerprints: $FPR) and an apt source
  for $URL/apt/$REPO $SUITE main.
 CTL
 DEB="$OUT/tg11-archive-keyring_${VERSION}_all.deb"

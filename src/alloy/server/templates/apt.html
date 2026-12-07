@@ -17,8 +17,10 @@ Components: main restricted universe multiverse
 Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
 Enabled: yes{% endfilter %}
 {% else %}
-<p class="muted">Hosted by Alloy. Indexes are signed with the Alloy apt key{% if fingerprint %}
-<code>{{ fingerprint }}</code>{% endif %}, which is certified in Alloy's signed root metadata.</p>
+<p class="muted">Hosted by Alloy. Indexes are signed with the Alloy apt key{% if fingerprints|length > 1 %}s
+{% for f in fingerprints %}<code>{{ f }}</code>{% if not loop.last %} and {% endif %}{% endfor %} (a key rollover is
+in progress: each index carries a signature from every key, so a keyring with any one of them works){% elif fingerprint %}
+<code>{{ fingerprint }}</code>{% endif %}, certified in Alloy's signed root metadata.</p>
 <h2>Use it</h2>
 {% if keyring %}<p class="muted">Easiest: install <code>{{ keyring.package }}</code>, which adds the key and this source
 (and keeps both up to date):</p>

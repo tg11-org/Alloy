@@ -210,18 +210,11 @@ class SigningKey:
 
     def detached(self, data: bytes) -> str:
         """Armored detached binary signature, as in Release.gpg."""
-        return armor("SIGNATURE", self._signature(SIG_BINARY, data))
+        return detached(data, [self])
 
     def clearsign(self, text: str) -> str:
         """Cleartext-signed document, as in InRelease."""
-        lines = text.split("\n")
-        if lines and lines[-1] == "":
-            lines.pop()
-        canonical = "\r\n".join(line.rstrip(" \t\r") for line in lines).encode()
-        sig = self._signature(SIG_TEXT, canonical)
-        escaped = "\n".join(("- " + l) if l.startswith("-") else l for l in lines)
-        return ("-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n" + escaped + "\n"
-                + armor("SIGNATURE", sig))
+        return clearsign(text, [self])
 
     # --- storage -----------------------------------------------------------------------------
     def to_json(self) -> str:
@@ -247,6 +240,43 @@ class SigningKey:
         return cls.from_json(Path(path).read_text())
 
 
+# --- signing with several keys at once (key rollover) ----------------------------------------
+#
+# During an apt key rollover the indexes carry one signature per active key. apt (gpgv and sqv) accepts
+# a file when at least one signature comes from a key in the Signed-By keyring; signatures by keys it
+# does not have are only reported. So a client holding just the old key, or just the new one, keeps
+# working, and nobody is cut off on the day the keys change.
+
+def detached(data: bytes, keys: list["SigningKey"]) -> str:
+    """Armored detached signature with one signature packet per key (Release.gpg)."""
+    if not keys:
+        raise OpenPGPError("no signing key")
+    return armor("SIGNATURE", b"".join(k._signature(SIG_BINARY, data) for k in keys))
+
+
+def clearsign(text: str, keys: list["SigningKey"]) -> str:
+    """Cleartext-signed document with one signature per key (InRelease)."""
+    if not keys:
+        raise OpenPGPError("no signing key")
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    canonical = "\r\n".join(line.rstrip(" \t\r") for line in lines).encode()
+    sigs = b"".join(k._signature(SIG_TEXT, canonical) for k in keys)
+    escaped = "\n".join(("- " + l) if l.startswith("-") else l for l in lines)
+    return ("-----BEGIN PGP SIGNED MESSAGE-----\nHash: SHA256\n\n" + escaped + "\n"
+            + armor("SIGNATURE", sigs))
+
+
+def keyring(keys: list["SigningKey"]) -> bytes:
+    """Binary keyring: the certificates of several keys back to back (what Signed-By files hold)."""
+    return b"".join(k.certificate() for k in keys)
+
+
+def armored_keyring(keys: list["SigningKey"]) -> str:
+    return armor("PUBLIC KEY BLOCK", keyring(keys))
+
+
 # --- reading certificates (client side) ------------------------------------------------------
 
 def certificate_fingerprint(cert: bytes | str) -> str:
@@ -260,3 +290,27 @@ def certificate_fingerprint(cert: bytes | str) -> str:
             return fingerprint_of_body(body)
     raise OpenPGPError("no public key packet")
 
+
+
+def split_certificates(data: bytes | str) -> list[tuple[str, bytes]]:
+    """(fingerprint, binary certificate) for every key in a keyring, binary or armored."""
+    if isinstance(data, str) or data[:5] == b"-----":
+        data = dearmor(data if isinstance(data, str) else data.decode())
+    out: list[tuple[str, bytes]] = []
+    cur: list[bytes] = []
+    fpr = None
+    for tag, body in parse_packets(data):
+        if tag == TAG_PUBLIC_KEY:
+            if fpr is not None:
+                out.append((fpr, b"".join(cur)))
+            if body[0] != 4:
+                raise OpenPGPError("only v4 keys are supported")
+            fpr, cur = fingerprint_of_body(body), []
+        elif fpr is None:
+            raise OpenPGPError("keyring does not start with a public key packet")
+        cur.append(_packet(tag, body))
+    if fpr is not None:
+        out.append((fpr, b"".join(cur)))
+    if not out:
+        raise OpenPGPError("no public key packet")
+    return out

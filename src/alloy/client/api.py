@@ -292,9 +292,13 @@ class Client:
         return self._check(status, resp)
 
     # --- apt -------------------------------------------------------------------------------
-    def apt_key(self) -> tuple[str, bytes]:
-        """The server's apt signing key, accepted only if the verified root certifies its fingerprint."""
-        from ..openpgp import OpenPGPError, certificate_fingerprint
+    def apt_key(self) -> tuple[list[str], bytes]:
+        """The server's apt signing keys, keeping only those the verified root certifies.
+
+        During a key rollover the server publishes the old and the new key together; both go into the
+        keyring written here, so this machine keeps verifying whichever one the indexes are signed with.
+        """
+        from ..openpgp import OpenPGPError, armor, split_certificates
 
         root = self.refresh()["root"]
         allowed = (root.get("openpgp") or {}).get("apt") or []
@@ -304,12 +308,14 @@ class Client:
         if status != 200:
             raise HTTPError(status, "could not fetch the apt key")
         try:
-            fpr = certificate_fingerprint(body)
+            certs = split_certificates(body)
         except (OpenPGPError, ValueError, IndexError) as e:
             raise TrustError(f"apt key is not a valid OpenPGP certificate: {e}") from None
-        if fpr not in allowed:
-            raise TrustError(f"apt key {fpr} is not certified by root v{root['version']}; refusing it")
-        return fpr, body
+        good = [(f, c) for f, c in certs if f in allowed]
+        if not good:
+            raise TrustError(f"apt key {', '.join(f for f, _ in certs)} is not certified by root "
+                             f"v{root['version']}; refusing it")
+        return [f for f, _ in good], armor("PUBLIC KEY BLOCK", b"".join(c for _, c in good)).encode()
 
     def apt_upload(self, repository: str, dist: str, files: list[Path], component: str = "main") -> dict:
         mp = _Multipart({"dist": dist, "component": component}, [Path(f) for f in files])

@@ -180,12 +180,14 @@ def main(argv=None):
             c.delete(name, version)
             print(f"deleted {name}@{version}")
         elif args.cmd == "apt-key":
-            fpr, body = c.apt_key()
+            fprs, body = c.apt_key()
             out = Path(args.out)
             out.parent.mkdir(parents=True, exist_ok=True)
             out.write_bytes(body)
             out.chmod(0o644)
-            print(f"verified apt key {fpr}\nwrote {out}  (use it as Signed-By: {out})")
+            for fpr in fprs:
+                print(f"verified apt key {fpr}")
+            print(f"wrote {out}  (use it as Signed-By: {out})")
         elif args.cmd == "apt-upload":
             r = c.apt_upload(args.repository, args.dist, args.files, args.component)
             for p in r["packages"]:
