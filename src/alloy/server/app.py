@@ -17,15 +17,16 @@ from fastapi.templating import Jinja2Templates
 from markdown_it import MarkdownIt
 
 from .. import __version__
+from ..openpgp import armored_keyring, keyring
 from ..config import Config
-from . import auth, browse
+from . import auth, browse, highlight
 from .accounts import Accounts, LoginFailed, SESSION_COOKIE, STATE_COOKIE, can_read, check_package_readable, \
     readable_repo_ids, safe_next
 from .service import AlloyError, Forbidden, NotFound, Repository, Upload
 
 log = logging.getLogger("alloy")
 HERE = Path(__file__).parent
-_md = MarkdownIt("commonmark", {"html": False, "linkify": False})
+_md = MarkdownIt("commonmark", {"html": False, "linkify": False, "highlight": highlight.markdown_fence})
 
 
 def create_app(cfg: Config, repo: Repository | None = None, resign_interval: float = 3600,
@@ -46,6 +47,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                         done = await asyncio.to_thread(repo.resign_if_needed)
                         if done:
                             log.info("re-signed: %s", ", ".join(done))
+                        warning = repo.root_expiry_warning()
+                        if warning:
+                            log.warning("%s", warning)
                     except Exception:  # keep serving; the next pass retries
                         log.exception("re-sign failed")
                     try:
@@ -80,6 +84,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     templates = Jinja2Templates(directory=HERE / "templates", context_processors=[page_context])
     templates.env.filters["markdown"] = lambda text: _md.render(text or "")
     templates.env.filters["filesize"] = _filesize
+    templates.env.filters["code"] = _code_filter
     templates.env.globals["site_name"] = cfg.site_name
     templates.env.globals["public_url"] = cfg.public_url
     templates.env.globals["alloy_version"] = __version__
@@ -212,17 +217,27 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         )
 
     # --- apt -------------------------------------------------------------------------
+    # Every active apt key, back to back: during a rollover the old and the new key are both here, and
+    # every InRelease carries a signature from each, so a keyring holding either one keeps working.
+    def apt_keys():
+        keys = repo.apt.signing_keys()
+        if not keys:
+            repo.apt.signing_key()  # raises NotReady
+        return keys
+
     @app.get("/apt/keys/alloy.asc")
     def apt_key_armored():
-        key = repo.apt.signing_key()
-        return Response(key.armored_certificate(), media_type="application/pgp-keys",
-                        headers={"Cache-Control": "public, max-age=300", "X-Alloy-Fingerprint": key.fingerprint})
+        keys = apt_keys()
+        return Response(armored_keyring(keys), media_type="application/pgp-keys",
+                        headers={"Cache-Control": "public, max-age=300",
+                                 "X-Alloy-Fingerprint": ",".join(k.fingerprint for k in keys)})
 
     @app.get("/apt/keys/alloy.gpg")
     def apt_key_binary():
-        key = repo.apt.signing_key()
-        return Response(key.certificate(), media_type="application/octet-stream",
-                        headers={"Cache-Control": "public, max-age=300", "X-Alloy-Fingerprint": key.fingerprint})
+        keys = apt_keys()
+        return Response(keyring(keys), media_type="application/octet-stream",
+                        headers={"Cache-Control": "public, max-age=300",
+                                 "X-Alloy-Fingerprint": ",".join(k.fingerprint for k in keys)})
 
     @app.post("/v1/apt/{repository}/upload", status_code=201)
     def apt_upload(
@@ -264,10 +279,11 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     def apt_page(request: Request, repository: str):
         r = apt_repo(repository, request)
         rc = json.loads(r["config"] or "{}")
-        key = repo.apt.signing_key_or_none()
+        keys = repo.apt.signing_keys()
         return templates.TemplateResponse(request, "apt.html", {
             "r": dict(r), "rc": rc, "dists": repo.apt.dists(r["id"]) if r["type"] == "hosted" else [],
-            "fingerprint": key.fingerprint if key else None,
+            "fingerprint": keys[0].fingerprint if keys else None,
+            "fingerprints": [k.fingerprint for k in keys],
         })
 
     @app.get("/apt/{repository}/{path:path}")
@@ -294,7 +310,15 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     @app.get("/healthz")
     def healthz():
         repo.db.connect().execute("SELECT 1")
-        return {"ok": True, "version": __version__, "root": repo.current_root() is not None}
+        root = repo.current_root()
+        out = {"ok": True, "version": __version__, "root": root is not None}
+        if root is not None:
+            out["root_version"] = root["signed"]["version"]
+            out["root_expires"] = root["signed"]["expires"]
+            warning = repo.root_expiry_warning()
+            if warning:
+                out["warning"] = warning
+        return out
 
     # --- pages -------------------------------------------------------------------------
     @app.get("/", response_class=HTMLResponse)
@@ -432,3 +456,11 @@ def _filesize(n: int) -> str:
             return f"{n:.0f} {unit}" if unit == "B" else f"{n:.1f} {unit}"
         n /= 1024
     return str(n)
+
+
+def _code_filter(body, lang: str = ""):
+    """`{% filter code("sh") %}...{% endfilter %}`: the block is already HTML-escaped by Jinja,
+    so unescape it back to text before highlighting (which escapes again)."""
+    from markupsafe import Markup
+
+    return Markup(highlight.code_block(Markup(str(body)).unescape(), lang))

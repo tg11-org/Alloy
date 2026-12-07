@@ -7,18 +7,20 @@
 against the distribution's own keyring exactly as before.</p>
 <h2>Use it</h2>
 <p class="muted">In your existing <code>.sources</code> (or <code>sources.list</code>) entry, replace the mirror URL with:</p>
-<div class="cmd">{{ public_url }}/apt/{{ r.name }}</div>
+{% filter code("") %}{{ public_url }}/apt/{{ r.name }}{% endfilter %}
 <p class="muted">Keep <code>Suites</code>, <code>Components</code> and <code>Signed-By</code> as they are. Example for Ubuntu:</p>
-<pre class="cmd" style="white-space:pre">Types: deb
+{% filter code("sources") %}Types: deb
 URIs: {{ public_url }}/apt/{{ r.name }}
 Suites: noble noble-updates noble-backports
 Components: main restricted universe multiverse
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg</pre>
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg{% endfilter %}
 {% else %}
-<p class="muted">Hosted by Alloy. Indexes are signed with the Alloy apt key{% if fingerprint %}
-<code>{{ fingerprint }}</code>{% endif %}, which is certified in Alloy's signed root metadata.</p>
+<p class="muted">Hosted by Alloy. Indexes are signed with the Alloy apt key{% if fingerprints|length > 1 %}s
+{% for f in fingerprints %}<code>{{ f }}</code>{% if not loop.last %} and {% endif %}{% endfor %} (a key rollover is
+in progress: each index carries a signature from every key, so a keyring with any one of them works){% elif fingerprint %}
+<code>{{ fingerprint }}</code>{% endif %}, certified in Alloy's signed root metadata.</p>
 <h2>Use it</h2>
-<pre class="cmd" style="white-space:pre"># verified against Alloy's root of trust:
+{% filter code("sh") %}# verified against Alloy's root of trust:
 alloyctl apt-key -o /etc/apt/keyrings/alloy.asc
 # or plain download (then check the fingerprint above with: gpg --show-keys /etc/apt/keyrings/alloy.asc)
 sudo curl -fsSLo /etc/apt/keyrings/alloy.asc {{ public_url }}/apt/keys/alloy.asc
@@ -29,7 +31,7 @@ URIs: {{ public_url }}/apt/{{ r.name }}
 Suites: {{ dists[0].dist if dists else "stable" }}
 Components: main
 Signed-By: /etc/apt/keyrings/alloy.asc
-EOF</pre>
+EOF{% endfilter %}
 {% for d in dists %}
 <h2>{{ d.dist }}</h2>
 <div class="panel">{% if d.packages %}<table>

@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .. import metadata as md
-from ..openpgp import SigningKey
+from ..openpgp import SigningKey, armored_keyring, clearsign, detached
 from .auth import Principal
 from .service import AlloyError, Conflict, Forbidden, NotFound, NotReady, Upload, check_name
 
@@ -157,17 +157,45 @@ class AptService:
     def __init__(self, repo):
         self.repo = repo
         self.cfg = repo.cfg
-        self._key: SigningKey | None = None
+        self._keys: list[SigningKey] | None = None
+        self._keys_state: tuple = ()
 
     # keys
+    #
+    # apt.key is the primary key. Extra keys being rolled in sit in apt.d/<FINGERPRINT>.key. Every
+    # active key signs every InRelease/Release.gpg, so clients that hold any one of them keep working
+    # through a rollover (see docs/keys.md, "Upgrading keys without locking anyone out").
     @property
     def key_path(self) -> Path:
         return self.cfg.key_dir / "apt.key"
 
+    @property
+    def extra_dir(self) -> Path:
+        return self.cfg.key_dir / "apt.d"
+
+    def _key_files(self) -> list[Path]:
+        files = [self.key_path] if self.key_path.exists() else []
+        if self.extra_dir.is_dir():
+            files += sorted(self.extra_dir.glob("*.key"))
+        return files
+
+    def signing_keys(self) -> list[SigningKey]:
+        """Active keys, primary first. Re-read when the files change, so `alloy keys add-apt` run from
+        the shell takes effect in the running server without a restart."""
+        files = self._key_files()
+        state = tuple((str(p), p.stat().st_mtime_ns) for p in files)
+        if self._keys is None or state != self._keys_state:
+            keys: list[SigningKey] = []
+            for p in files:
+                k = SigningKey.load(p)
+                if all(k.fingerprint != o.fingerprint for o in keys):
+                    keys.append(k)
+            self._keys, self._keys_state = keys, state
+        return self._keys
+
     def signing_key_or_none(self) -> SigningKey | None:
-        if self._key is None and self.key_path.exists():
-            self._key = SigningKey.load(self.key_path)
-        return self._key
+        keys = self.signing_keys()
+        return keys[0] if keys else None
 
     def signing_key(self) -> SigningKey:
         k = self.signing_key_or_none()
@@ -175,18 +203,73 @@ class AptService:
             raise NotReady(f"no apt signing key at {self.key_path}; run `alloy keys generate-apt`")
         return k
 
+    def _keys_changed(self) -> None:
+        self._keys = None
+        keys = self.signing_keys()
+        if keys:
+            (self.cfg.key_dir / "apt.asc").write_text(armored_keyring(keys))
+        # Everything already published must now carry the new set of signatures.
+        self.resign_if_needed(force=True)
+
     def generate_key(self, uid: str = APT_KEY_UID, force: bool = False, extra_entropy: bytes | None = None) -> SigningKey:
+        """First key, or (force) replace the primary key outright. For a rollover use add_key()."""
         self.cfg.key_dir.mkdir(parents=True, exist_ok=True)
         if self.key_path.exists():
             if not force:
-                raise Conflict(f"{self.key_path} exists; pass --force to replace it")
+                raise Conflict(f"{self.key_path} exists; use `alloy keys add-apt` to roll in a new key "
+                               "without cutting off clients, or --force to replace it at once")
             self.key_path.rename(self.key_path.with_suffix(f".key.old-{md.utcnow():%Y%m%d%H%M%S}"))
         k = SigningKey.generate(uid, extra_entropy)
         k.save(self.key_path)
-        (self.cfg.key_dir / "apt.asc").write_text(k.armored_certificate())
-        self._key = k
-        # Everything already published must now be signed by the new key.
-        self.resign_if_needed(force=True)
+        self._keys_changed()
+        return k
+
+    def add_key(self, uid: str = APT_KEY_UID, extra_entropy: bytes | None = None) -> SigningKey:
+        """Start signing with an extra key alongside the current ones (step 1 of a rollover)."""
+        if not self.signing_keys():
+            return self.generate_key(uid, extra_entropy=extra_entropy)
+        self.extra_dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.extra_dir, 0o700)
+        k = SigningKey.generate(uid, extra_entropy)
+        k.save(self.extra_dir / f"{k.fingerprint}.key")
+        (self.extra_dir / f"{k.fingerprint}.asc").write_text(k.armored_certificate())
+        self._keys_changed()
+        return k
+
+    def _find(self, fingerprint: str) -> tuple[SigningKey, Path]:
+        fpr = fingerprint.replace(" ", "").upper()
+        for k in self.signing_keys():
+            if k.fingerprint == fpr or (len(fpr) >= 16 and k.fingerprint.endswith(fpr)):
+                p = self.key_path if (self.key_path.exists() and SigningKey.load(self.key_path).fingerprint
+                                      == k.fingerprint) else self.extra_dir / f"{k.fingerprint}.key"
+                return k, p
+        raise NotFound(f"no active apt key {fingerprint}")
+
+    def retire_key(self, fingerprint: str) -> SigningKey:
+        """Stop signing with a key (last step of a rollover). The key file is kept under apt.d/retired/."""
+        k, path = self._find(fingerprint)
+        keys = self.signing_keys()
+        rest = [o for o in keys if o.fingerprint != k.fingerprint]
+        if not rest:
+            raise Conflict("that is the only apt signing key; add its successor first (`alloy keys add-apt`)")
+        root = self.repo.current_root()
+        certified = set(((root or {}).get("signed", {}).get("openpgp") or {}).get("apt") or [])
+        if root is not None and certified and not any(o.fingerprint in certified for o in rest):
+            raise Conflict("no remaining key is certified by the current root; import a root that "
+                           "certifies the new key before retiring the old one")
+        retired = self.extra_dir / "retired"
+        retired.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.extra_dir, 0o700)
+        path.rename(retired / f"{k.fingerprint}.key")
+        if path == self.key_path:
+            # Promote the next key to primary so apt.key always exists.
+            nxt = rest[0]
+            src = self.extra_dir / f"{nxt.fingerprint}.key"
+            src.rename(self.key_path)
+            (self.extra_dir / f"{nxt.fingerprint}.asc").unlink(missing_ok=True)
+        else:
+            (self.extra_dir / f"{k.fingerprint}.asc").unlink(missing_ok=True)
+        self._keys_changed()
         return k
 
     # repositories
@@ -324,7 +407,9 @@ class AptService:
 
     # index generation
     def _generate(self, conn, r, dist: str) -> None:
-        key = self.signing_key()
+        keys = self.signing_keys()
+        if not keys:
+            self.signing_key()  # raises NotReady
         cfg = json.loads(r["config"] or "{}")
         default_desc = f"Alloy hosted apt repository {r['name']}"
         rows = conn.execute(
@@ -368,8 +453,8 @@ class AptService:
             shas.append(f" {hashlib.sha256(b).hexdigest()} {len(b):>16} {path}")
         release = "\n".join(head + md5s + shas) + "\n"
         files["Release"] = release.encode()
-        files["Release.gpg"] = key.detached(release.encode()).encode()
-        files["InRelease"] = key.clearsign(release).encode()
+        files["Release.gpg"] = detached(release.encode(), keys).encode()
+        files["InRelease"] = clearsign(release, keys).encode()
 
         conn.execute("DELETE FROM apt_files WHERE repository_id=? AND dist=?", (r["id"], dist))
         conn.executemany("INSERT INTO apt_files (repository_id, dist, path, body) VALUES (?,?,?,?)",

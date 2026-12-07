@@ -6,6 +6,7 @@
 <title>{% block title %}{{ site_name }}{% endblock %}</title>
 <link rel="icon" href="/static/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/static/alloy.css">
+<script>try{var t=localStorage.getItem("alloy-code-theme");if(t)document.documentElement.setAttribute("data-code-theme",t)}catch(e){}</script>
 </head>
 <body>
 <header class="top"><div class="wrap">
@@ -20,6 +21,12 @@
   </nav>
 </div></header>
 <main class="wrap">{% block body %}{% endblock %}</main>
-<footer>One repository. Every ecosystem. &middot; Alloy {{ alloy_version }} &middot; manifests signed with Ed25519 + SLH-DSA</footer>
+<footer>One repository. Every ecosystem. &middot; Alloy {{ alloy_version }} &middot; manifests signed with Ed25519 + SLH-DSA
+&middot; <label>code colours <select class="theme-pick" id="code-theme" aria-label="Code colour theme">
+<option value="">verdant</option><option>cyberpunk-hc</option><option>ember</option><option>oceanic</option><option>mono</option><option>preparing</option>
+</select></label></footer>
+<script>(function(){var s=document.getElementById("code-theme");if(!s)return;var d=document.documentElement;s.value=d.getAttribute("data-code-theme")||"";
+s.addEventListener("change",function(){if(s.value){d.setAttribute("data-code-theme",s.value)}else{d.removeAttribute("data-code-theme")}
+try{localStorage.setItem("alloy-code-theme",s.value)}catch(e){}})})();</script>
 </body>
 </html>
