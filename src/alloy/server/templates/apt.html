@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}apt / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">apt {{ r.type }}</span></h1>
+{% if r.type == "proxy" %}
+<p class="muted">Caching proxy for <code>{{ rc.upstream }}</code>. Packages keep their upstream signatures, so apt checks them
+against the distribution's own keyring exactly as before.</p>
+<h2>Use it</h2>
+<p class="muted">In your existing <code>.sources</code> (or <code>sources.list</code>) entry, replace the mirror URL with:</p>
+<div class="cmd">{{ public_url }}/apt/{{ r.name }}</div>
+<p class="muted">Keep <code>Suites</code>, <code>Components</code> and <code>Signed-By</code> as they are. Example for Ubuntu:</p>
+<pre class="cmd" style="white-space:pre">Types: deb
+URIs: {{ public_url }}/apt/{{ r.name }}
+Suites: noble noble-updates noble-backports
+Components: main restricted universe multiverse
+Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg</pre>
+{% else %}
+<p class="muted">Hosted by Alloy. Indexes are signed with the Alloy apt key{% if fingerprint %}
+<code>{{ fingerprint }}</code>{% endif %}, which is certified in Alloy's signed root metadata.</p>
+<h2>Use it</h2>
+<pre class="cmd" style="white-space:pre"># verified against Alloy's root of trust:
+alloyctl apt-key -o /etc/apt/keyrings/alloy.asc
+# or plain download (then check the fingerprint above with: gpg --show-keys /etc/apt/keyrings/alloy.asc)
+sudo curl -fsSLo /etc/apt/keyrings/alloy.asc {{ public_url }}/apt/keys/alloy.asc
+
+sudo tee /etc/apt/sources.list.d/alloy-{{ r.name }}.sources &lt;&lt;'EOF'
+Types: deb
+URIs: {{ public_url }}/apt/{{ r.name }}
+Suites: {{ dists[0].dist if dists else "stable" }}
+Components: main
+Signed-By: /etc/apt/keyrings/alloy.asc
+EOF</pre>
+{% for d in dists %}
+<h2>{{ d.dist }}</h2>
+<div class="panel">{% if d.packages %}<table>
+  <tr><th>Package</th><th>Version</th><th>Arch</th><th>Component</th><th>Uploaded</th></tr>
+  {% for p in d.packages %}<tr><td><strong>{{ p.package }}</strong></td><td><code>{{ p.version }}</code></td>
+    <td class="muted">{{ p.architecture }}</td><td class="muted">{{ p.component }}</td><td class="muted">{{ p.uploaded[:10] }}</td></tr>{% endfor %}
+</table>{% else %}<p class="muted">Empty.</p>{% endif %}</div>
+{% else %}<p class="muted">Nothing uploaded yet.</p>{% endfor %}
+{% endif %}
+{% endblock %}

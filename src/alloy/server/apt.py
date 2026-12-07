@@ -1,0 +1,609 @@
+"""apt repositories: hosted (Alloy builds and signs the indexes) and proxy (cached upstream mirror).
+
+URL layout, the same for both kinds, so a later group repository can sit at the same place:
+
+    /apt/<repo>/dists/<dist>/InRelease | Release | Release.gpg | <component>/binary-<arch>/Packages[.gz]
+    /apt/<repo>/pool/<component>/<prefix>/<source>/<package>_<version>_<arch>.deb
+    /apt/keys/alloy.asc                     the OpenPGP key hosted repositories are signed with
+
+Proxy repositories pass the upstream signatures through untouched: apt still checks them against the
+distribution's own keyring, so a cache or Alloy itself cannot slip in a modified package.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime as dt
+import gzip
+import hashlib
+import io
+import json
+import logging
+import os
+import re
+import tarfile
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+
+from .. import metadata as md
+from ..openpgp import SigningKey
+from .auth import Principal
+from .service import AlloyError, Conflict, Forbidden, NotFound, NotReady, Upload, check_name
+
+log = logging.getLogger("alloy.apt")
+
+DIST_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+COMPONENT_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,31}$")
+PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,99}$")
+DEB_VERSION_RE = re.compile(r"^([0-9]+:)?[0-9A-Za-z][0-9A-Za-z.+~-]{0,99}$")
+ARCH_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+DEFAULT_ARCHES = ("amd64", "arm64")
+MAX_CONTROL_BYTES = 16 * 1024 * 1024
+APT_KEY_UID = "Alloy apt signing key (alloy.tg11.org)"
+_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def rfc2822(t: dt.datetime) -> str:
+    t = t.astimezone(dt.timezone.utc)
+    return f"{_DAYS[t.weekday()]}, {t.day:02d} {_MONTHS[t.month - 1]} {t.year} {t:%H:%M:%S} UTC"
+
+
+# --- .deb and deb822 -------------------------------------------------------------------------
+
+class BadPackage(AlloyError):
+    pass
+
+
+def parse_deb822(text: str) -> list[tuple[str, str]]:
+    """One paragraph -> ordered (field, value) pairs; continuation lines stay in the value."""
+    fields: list[list[str]] = []
+    for line in text.strip("\n").split("\n"):
+        if not line.strip():
+            break
+        if line[0] in " \t":
+            if not fields:
+                raise BadPackage("control file starts with a continuation line")
+            fields[-1][1] += "\n" + line
+        else:
+            name, sep, value = line.partition(":")
+            if not sep or not re.match(r"^[A-Za-z0-9][A-Za-z0-9-]*$", name):
+                raise BadPackage(f"bad control line: {line[:60]!r}")
+            fields.append([name, value.strip()])
+    return [(k, v) for k, v in fields]
+
+
+def deb_control(path: Path) -> str:
+    """Read the `control` file out of a .deb (an ar archive holding control.tar.{gz,xz,zst})."""
+    with open(path, "rb") as f:
+        if f.read(8) != b"!<arch>\n":
+            raise BadPackage("not a .deb (no ar header)")
+        while True:
+            hdr = f.read(60)
+            if len(hdr) < 60:
+                raise BadPackage("no control.tar member in .deb")
+            if hdr[58:60] != b"`\n":
+                raise BadPackage("corrupt ar header")
+            name = hdr[:16].decode("ascii", "replace").strip().rstrip("/")
+            size = int(hdr[48:58].decode().strip() or 0)
+            if name.startswith("control.tar"):
+                if size > MAX_CONTROL_BYTES:
+                    raise BadPackage("control.tar is too large")
+                data = f.read(size)
+                break
+            f.seek(size + (size & 1), os.SEEK_CUR)
+    if name.endswith(".zst"):
+        try:
+            import zstandard
+        except ImportError:  # pragma: no cover
+            raise BadPackage("this .deb uses zstd; install the `zstandard` package on the server") from None
+        data = zstandard.ZstdDecompressor().stream_reader(io.BytesIO(data)).read(MAX_CONTROL_BYTES + 1)
+    elif not (name.endswith((".gz", ".xz")) or name == "control.tar"):
+        raise BadPackage(f"unsupported member {name}")
+    try:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as tar:
+            for m in tar.getmembers():
+                if m.isfile() and m.name in ("control", "./control"):
+                    raw = tar.extractfile(m).read(1 << 20)
+                    return raw.decode("utf-8")
+    except (tarfile.TarError, EOFError, UnicodeDecodeError, OSError) as e:
+        raise BadPackage(f"cannot read control.tar: {e}") from None
+    raise BadPackage("no control file in control.tar")
+
+
+@dataclass
+class DebInfo:
+    package: str
+    version: str
+    architecture: str
+    source: str
+    fields: list[tuple[str, str]]
+
+    @classmethod
+    def from_control(cls, text: str) -> "DebInfo":
+        fields = [(k, v) for k, v in parse_deb822(text)
+                  if k.lower() not in ("filename", "size", "md5sum", "sha1", "sha256", "sha512")]
+        get = {k.lower(): v for k, v in fields}
+        pkg, ver, arch = get.get("package", ""), get.get("version", ""), get.get("architecture", "")
+        if not PKG_RE.match(pkg):
+            raise BadPackage(f"bad Package: {pkg!r}")
+        if not DEB_VERSION_RE.match(ver):
+            raise BadPackage(f"bad Version: {ver!r}")
+        if not ARCH_RE.match(arch):
+            raise BadPackage(f"bad Architecture: {arch!r}")
+        source = (get.get("source") or pkg).split()[0]
+        if not PKG_RE.match(source):
+            raise BadPackage(f"bad Source: {source!r}")
+        return cls(pkg, ver, arch, source, fields)
+
+    def pool_path(self, component: str) -> str:
+        prefix = self.source[:4] if self.source.startswith("lib") and len(self.source) > 3 else self.source[0]
+        upstream = self.version.split(":", 1)[-1]
+        return f"pool/{component}/{prefix}/{self.source}/{self.package}_{upstream}_{self.architecture}.deb"
+
+    def control_text(self) -> str:
+        out = []
+        for k, v in self.fields:
+            out.append(f"{k}: {v}" if not v.startswith("\n") else f"{k}:{v}")
+        return "\n".join(out)
+
+
+# --- hosted ----------------------------------------------------------------------------------
+
+class AptService:
+    """apt hosted repositories. Synchronous, shares the Repository's database and blob store."""
+
+    def __init__(self, repo):
+        self.repo = repo
+        self.cfg = repo.cfg
+        self._key: SigningKey | None = None
+
+    # keys
+    @property
+    def key_path(self) -> Path:
+        return self.cfg.key_dir / "apt.key"
+
+    def signing_key_or_none(self) -> SigningKey | None:
+        if self._key is None and self.key_path.exists():
+            self._key = SigningKey.load(self.key_path)
+        return self._key
+
+    def signing_key(self) -> SigningKey:
+        k = self.signing_key_or_none()
+        if k is None:
+            raise NotReady(f"no apt signing key at {self.key_path}; run `alloy keys generate-apt`")
+        return k
+
+    def generate_key(self, uid: str = APT_KEY_UID, force: bool = False, extra_entropy: bytes | None = None) -> SigningKey:
+        self.cfg.key_dir.mkdir(parents=True, exist_ok=True)
+        if self.key_path.exists():
+            if not force:
+                raise Conflict(f"{self.key_path} exists; pass --force to replace it")
+            self.key_path.rename(self.key_path.with_suffix(f".key.old-{md.utcnow():%Y%m%d%H%M%S}"))
+        k = SigningKey.generate(uid, extra_entropy)
+        k.save(self.key_path)
+        (self.cfg.key_dir / "apt.asc").write_text(k.armored_certificate())
+        self._key = k
+        # Everything already published must now be signed by the new key.
+        self.resign_if_needed(force=True)
+        return k
+
+    # repositories
+    def _hosted(self, conn, name: str):
+        r = conn.execute("SELECT * FROM repositories WHERE name=?", (name,)).fetchone()
+        if r is None or r["format"] != "apt":
+            raise NotFound(f"no apt repository {name}")
+        if r["type"] != "hosted":
+            raise AlloyError(f"{name} is a {r['type']} repository; upload to a hosted one")
+        return r
+
+    def upload(self, who: Principal, repo_name: str, dist: str, component: str, uploads: list[Upload],
+               ip: str | None = None) -> list[dict]:
+        check_name("distribution", dist, DIST_RE)
+        check_name("component", component, COMPONENT_RE)
+        if not uploads:
+            raise AlloyError("no .deb files given")
+        with self.repo.db.connect() as conn:
+            self._hosted(conn, repo_name)
+        self.signing_key()
+
+        stored = []
+        try:
+            for u in uploads:
+                digest, size = self.repo.storage.put(u.stream, self.cfg.max_upload_bytes)
+                stored.append((u.name, digest, size))
+            parsed = []
+            for name, digest, size in stored:
+                path = self.repo.storage.path(digest)
+                try:
+                    info = DebInfo.from_control(deb_control(path))
+                except BadPackage as e:
+                    raise BadPackage(f"{name}: {e}") from None
+                if not who.allows("publish", info.package):
+                    raise Forbidden(f"token may not publish {info.package}")
+                h = hashlib.md5(usedforsecurity=False)
+                with open(path, "rb") as f:
+                    while chunk := f.read(1 << 20):
+                        h.update(chunk)
+                parsed.append((info, digest, size, h.hexdigest()))
+
+            results = []
+            now = md.iso(md.utcnow())
+            with self.repo.db.connect() as conn:
+                r = self._hosted(conn, repo_name)
+                for info, digest, size, md5 in parsed:
+                    pool = info.pool_path(component)
+                    ref = f"{info.package}={info.version} [{info.architecture}]"
+                    same = conn.execute(
+                        "SELECT sha256 FROM apt_packages WHERE repository_id=? AND dist=? AND component=? AND package=?"
+                        " AND version=? AND architecture=?",
+                        (r["id"], dist, component, info.package, info.version, info.architecture)).fetchone()
+                    if same is not None:
+                        if same["sha256"] != digest:
+                            raise Conflict(f"{ref} is already in {dist}/{component} with different contents; "
+                                           "bump the version")
+                        results.append({"package": info.package, "version": info.version,
+                                        "architecture": info.architecture, "filename": pool, "sha256": digest,
+                                        "status": "unchanged"})
+                        continue
+                    other = conn.execute("SELECT sha256 FROM apt_packages WHERE repository_id=? AND filename=?",
+                                         (r["id"], pool)).fetchone()
+                    if other is not None and other["sha256"] != digest:
+                        raise Conflict(f"{pool} already exists in {repo_name} with different contents; "
+                                       "the same version must be the same file in every distribution")
+                    conn.execute(
+                        "INSERT INTO apt_packages (repository_id, dist, component, package, version, architecture,"
+                        " filename, size, sha256, md5, control, uploaded, uploaded_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (r["id"], dist, component, info.package, info.version, info.architecture, pool, size,
+                         digest, md5, info.control_text(), now, who.actor))
+                    self.repo.audit(conn, who.actor, "apt.upload", f"{repo_name}/{dist}/{component}: {ref}",
+                                    {"sha256": digest, "size": size, "filename": pool}, ip)
+                    results.append({"package": info.package, "version": info.version,
+                                    "architecture": info.architecture, "filename": pool, "sha256": digest,
+                                    "status": "added"})
+                self._generate(conn, r, dist)
+            return results
+        finally:
+            self.repo._gc_blobs([d for _, d, _ in stored])
+
+    def remove(self, who: Principal, repo_name: str, dist: str, package: str, version: str | None = None,
+               architecture: str | None = None, ip: str | None = None) -> int:
+        if not who.allows("delete", package):
+            raise Forbidden(f"token may not delete {package}")
+        with self.repo.db.connect() as conn:
+            r = self._hosted(conn, repo_name)
+            q = "SELECT id, sha256, version, architecture, component FROM apt_packages WHERE repository_id=? AND dist=? AND package=?"
+            args: list = [r["id"], dist, package]
+            if version:
+                q += " AND version=?"
+                args.append(version)
+            if architecture:
+                q += " AND architecture=?"
+                args.append(architecture)
+            rows = conn.execute(q, args).fetchall()
+            if not rows:
+                raise NotFound(f"{package} {version or ''} is not in {repo_name}/{dist}")
+            for row in rows:
+                conn.execute("DELETE FROM apt_packages WHERE id=?", (row["id"],))
+                self.repo.audit(conn, who.actor, "apt.remove",
+                                f"{repo_name}/{dist}/{row['component']}: {package}={row['version']} [{row['architecture']}]",
+                                {}, ip)
+            self._generate(conn, r, dist)
+        self.repo._gc_blobs([row["sha256"] for row in rows])
+        return len(rows)
+
+    def copy(self, who: Principal, repo_name: str, src: str, dest: str, package: str, version: str,
+             ip: str | None = None) -> int:
+        """Promote: put the exact same .deb(s) of `package=version` from `src` into `dest`."""
+        check_name("distribution", dest, DIST_RE)
+        if not who.allows("promote", package):
+            raise Forbidden(f"token may not promote {package}")
+        with self.repo.db.connect() as conn:
+            r = self._hosted(conn, repo_name)
+            rows = conn.execute("SELECT * FROM apt_packages WHERE repository_id=? AND dist=? AND package=? AND version=?",
+                                (r["id"], src, package, version)).fetchall()
+            if not rows:
+                raise NotFound(f"{package}={version} is not in {repo_name}/{src}")
+            n = 0
+            for row in rows:
+                if conn.execute("SELECT 1 FROM apt_packages WHERE repository_id=? AND dist=? AND component=? AND package=?"
+                                " AND version=? AND architecture=?", (r["id"], dest, row["component"], package, version,
+                                                                    row["architecture"])).fetchone():
+                    continue
+                conn.execute(
+                    "INSERT INTO apt_packages (repository_id, dist, component, package, version, architecture,"
+                    " filename, size, sha256, md5, control, uploaded, uploaded_by) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (r["id"], dest, row["component"], package, version, row["architecture"], row["filename"],
+                     row["size"], row["sha256"], row["md5"], row["control"], md.iso(md.utcnow()), who.actor))
+                n += 1
+            self.repo.audit(conn, who.actor, "apt.copy", f"{repo_name}: {package}={version} {src} -> {dest}",
+                            {"copied": n}, ip)
+            self._generate(conn, r, dest)
+        return n
+
+    # index generation
+    def _generate(self, conn, r, dist: str) -> None:
+        key = self.signing_key()
+        cfg = json.loads(r["config"] or "{}")
+        default_desc = f"Alloy hosted apt repository {r['name']}"
+        rows = conn.execute(
+            "SELECT * FROM apt_packages WHERE repository_id=? AND dist=? ORDER BY package, id",
+            (r["id"], dist)).fetchall()
+        components = sorted({row["component"] for row in rows}) or ["main"]
+        arches = sorted(set(cfg.get("architectures") or DEFAULT_ARCHES)
+                        | {row["architecture"] for row in rows if row["architecture"] != "all"})
+        files: dict[str, bytes] = {}
+        for comp in components:
+            for arch in arches:
+                stanzas = []
+                for row in rows:
+                    if row["component"] == comp and row["architecture"] in (arch, "all"):
+                        stanzas.append(row["control"] + f"\nFilename: {row['filename']}\nSize: {row['size']}"
+                                       f"\nMD5sum: {row['md5']}\nSHA256: {row['sha256']}\n")
+                body = "\n".join(stanzas).encode()
+                base = f"{comp}/binary-{arch}/Packages"
+                files[base] = body
+                files[base + ".gz"] = gzip.compress(body, mtime=0)
+                files[f"{comp}/binary-{arch}/Release"] = (
+                    f"Archive: {dist}\nComponent: {comp}\nOrigin: {cfg.get('origin', 'TG11')}\n"
+                    f"Label: {cfg.get('label', 'Alloy')}\nArchitecture: {arch}\n").encode()
+        now = md.utcnow()
+        valid = now + dt.timedelta(seconds=self.cfg.apt_release_lifetime)
+        head = [
+            f"Origin: {cfg.get('origin', 'TG11')}",
+            f"Label: {cfg.get('label', 'Alloy')}",
+            f"Suite: {dist}",
+            f"Codename: {dist}",
+            f"Date: {rfc2822(now)}",
+            f"Valid-Until: {rfc2822(valid)}",
+            f"Architectures: {' '.join(arches)}",
+            f"Components: {' '.join(components)}",
+            f"Description: {cfg.get('description', default_desc)}",
+        ]
+        md5s, shas = ["MD5Sum:"], ["SHA256:"]
+        for path in sorted(files):
+            b = files[path]
+            md5s.append(f" {hashlib.md5(b, usedforsecurity=False).hexdigest()} {len(b):>16} {path}")
+            shas.append(f" {hashlib.sha256(b).hexdigest()} {len(b):>16} {path}")
+        release = "\n".join(head + md5s + shas) + "\n"
+        files["Release"] = release.encode()
+        files["Release.gpg"] = key.detached(release.encode()).encode()
+        files["InRelease"] = key.clearsign(release).encode()
+
+        conn.execute("DELETE FROM apt_files WHERE repository_id=? AND dist=?", (r["id"], dist))
+        conn.executemany("INSERT INTO apt_files (repository_id, dist, path, body) VALUES (?,?,?,?)",
+                         [(r["id"], dist, p, b) for p, b in files.items()])
+        conn.execute(
+            "INSERT INTO apt_dists (repository_id, dist, valid_until, generated) VALUES (?,?,?,?) "
+            "ON CONFLICT(repository_id, dist) DO UPDATE SET valid_until=excluded.valid_until, generated=excluded.generated",
+            (r["id"], dist, md.iso(valid), md.iso(now)))
+
+    def resign_if_needed(self, force: bool = False) -> list[str]:
+        if self.signing_key_or_none() is None:
+            return []
+        done = []
+        now = md.utcnow()
+        half = dt.timedelta(seconds=self.cfg.apt_release_lifetime / 2)
+        with self.repo.db.connect() as conn:
+            for d in conn.execute(
+                "SELECT d.dist, d.valid_until, r.* FROM apt_dists d JOIN repositories r ON r.id=d.repository_id"
+            ).fetchall():
+                if force or md.parse_iso(d["valid_until"]) - now < half:
+                    self._generate(conn, d, d["dist"])
+                    done.append(f"apt:{d['name']}/{d['dist']}")
+        return done
+
+    # reads
+    def dist_file(self, repo_id: int, dist: str, path: str) -> bytes | None:
+        row = self.repo.db.connect().execute(
+            "SELECT body FROM apt_files WHERE repository_id=? AND dist=? AND path=?", (repo_id, dist, path)).fetchone()
+        return bytes(row["body"]) if row else None
+
+    def pool_file(self, repo_id: int, filename: str) -> tuple[dict, Path] | None:
+        row = self.repo.db.connect().execute(
+            "SELECT sha256, size FROM apt_packages WHERE repository_id=? AND filename=? LIMIT 1",
+            (repo_id, filename)).fetchone()
+        if row is None:
+            return None
+        return dict(row), self.repo.storage.path(row["sha256"])
+
+    def dists(self, repo_id: int) -> list[dict]:
+        conn = self.repo.db.connect()
+        out = []
+        for d in conn.execute("SELECT dist, generated FROM apt_dists WHERE repository_id=? ORDER BY dist", (repo_id,)):
+            pk = conn.execute(
+                "SELECT package, version, architecture, component, uploaded FROM apt_packages "
+                "WHERE repository_id=? AND dist=? ORDER BY package, id", (repo_id, d["dist"])).fetchall()
+            out.append({"dist": d["dist"], "generated": d["generated"], "packages": [dict(p) for p in pk]})
+        return out
+
+
+# --- proxy -----------------------------------------------------------------------------------
+
+_SEG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+~=-]*$")
+
+
+def classify(path: str) -> str | None:
+    """'immutable' (pool files, by-hash indexes), 'mutable' (other dists/ files) or None (refused)."""
+    parts = path.split("/")
+    if len(parts) < 2 or parts[0] not in ("dists", "pool") or not all(_SEG.match(p) for p in parts):
+        return None
+    if parts[0] == "pool" or "by-hash" in parts:
+        return "immutable"
+    return "mutable"
+
+
+class AptProxy:
+    """Pull-through cache in front of an upstream Debian/Ubuntu mirror."""
+
+    def __init__(self, repo, transport=None):
+        self.repo = repo
+        self.cfg = repo.cfg
+        self.root = self.cfg.cache_dir / "apt"
+        self._transport = transport
+        self._client = None
+        self._prune_lock = asyncio.Lock()
+
+    def client(self):
+        if self._client is None:
+            import httpx
+
+            from .. import __version__
+
+            self._client = httpx.AsyncClient(
+                transport=self._transport, follow_redirects=True,
+                timeout=httpx.Timeout(30.0, read=120.0),
+                headers={"User-Agent": f"Alloy/{__version__} (apt proxy)", "Accept-Encoding": "identity"},
+            )
+        return self._client
+
+    async def close(self):
+        if self._client is not None:
+            await self._client.aclose()
+            self._client = None
+
+    def local_path(self, r, path: str) -> Path:
+        return self.root / r["name"] / path
+
+    def _row(self, r, path):
+        return self.repo.db.connect().execute(
+            "SELECT * FROM proxy_cache WHERE repository_id=? AND path=?", (r["id"], path)).fetchone()
+
+    def _touch(self, r, path, row) -> None:
+        now = md.utcnow()
+        if row is not None and now - md.parse_iso(row["last_access"]) < dt.timedelta(hours=1):
+            return
+        with self.repo.db.connect() as conn:
+            conn.execute("UPDATE proxy_cache SET last_access=? WHERE repository_id=? AND path=?",
+                         (md.iso(now), r["id"], path))
+
+    async def get(self, r, path: str):
+        """A FileResponse from the cache, or a StreamingResponse that fills the cache as it goes."""
+        from fastapi.responses import FileResponse, StreamingResponse
+        import httpx
+
+        kind = classify(path)
+        if kind is None:
+            raise NotFound("not an apt repository path")
+        cfg = json.loads(r["config"] or "{}")
+        ttl = int(cfg.get("metadata_ttl", self.cfg.proxy_metadata_ttl))
+        local = self.local_path(r, path)
+        row = self._row(r, path)
+        have = row is not None and local.is_file()
+
+        def serve_local(note: str = "hit"):
+            self._touch(r, path, row)
+            return FileResponse(local, media_type=row["content_type"] or "application/octet-stream",
+                                headers={"X-Alloy-Cache": note})
+
+        if have and (kind == "immutable" or
+                     (md.utcnow() - md.parse_iso(row["fetched"])).total_seconds() < ttl):
+            return serve_local()
+
+        headers = {}
+        if have and kind == "mutable":
+            if row["etag"]:
+                headers["If-None-Match"] = row["etag"]
+            if row["last_modified"]:
+                headers["If-Modified-Since"] = row["last_modified"]
+        url = f"{cfg['upstream']}/{path}"
+        client = self.client()
+        try:
+            resp = await client.send(client.build_request("GET", url, headers=headers), stream=True)
+        except httpx.HTTPError as e:
+            if have:
+                log.warning("upstream %s failed (%s); serving stale copy", url, e)
+                return serve_local("stale")
+            raise UpstreamError(f"upstream unreachable: {e.__class__.__name__}") from None
+
+        if resp.status_code == 304 and have:
+            await resp.aclose()
+            with self.repo.db.connect() as conn:
+                conn.execute("UPDATE proxy_cache SET fetched=? WHERE repository_id=? AND path=?",
+                             (md.iso(md.utcnow()), r["id"], path))
+            return serve_local("revalidated")
+        if resp.status_code in (404, 410):
+            await resp.aclose()
+            raise NotFound(f"upstream has no {path}")
+        if resp.status_code != 200:
+            await resp.aclose()
+            if have:
+                log.warning("upstream %s answered %s; serving stale copy", url, resp.status_code)
+                return serve_local("stale")
+            raise UpstreamError(f"upstream answered HTTP {resp.status_code}")
+
+        out_headers = {"X-Alloy-Cache": "miss"}
+        if resp.headers.get("content-length"):
+            out_headers["Content-Length"] = resp.headers["content-length"]
+        ctype = resp.headers.get("content-type", "application/octet-stream")
+        return StreamingResponse(self._tee(r, path, resp, ctype), media_type=ctype, headers=out_headers)
+
+    async def _tee(self, r, path: str, resp, ctype: str):
+        """Stream upstream bytes to the client while writing them to the cache; keep only complete files."""
+        tmpdir = self.root / ".tmp"
+        tmpdir.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=tmpdir)
+        size = 0
+        ok = False
+        try:
+            with os.fdopen(fd, "wb") as out:
+                async for chunk in resp.aiter_raw():
+                    out.write(chunk)
+                    size += len(chunk)
+                    yield chunk
+            expected = resp.headers.get("content-length")
+            ok = expected is None or int(expected) == size
+            if ok:
+                local = self.local_path(r, path)
+                local.parent.mkdir(parents=True, exist_ok=True)
+                os.chmod(tmp, 0o640)
+                os.replace(tmp, local)
+                now = md.iso(md.utcnow())
+                with self.repo.db.connect() as conn:
+                    conn.execute(
+                        "INSERT INTO proxy_cache (repository_id, path, size, fetched, last_access, etag, last_modified,"
+                        " content_type) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(repository_id, path) DO UPDATE SET"
+                        " size=excluded.size, fetched=excluded.fetched, last_access=excluded.last_access,"
+                        " etag=excluded.etag, last_modified=excluded.last_modified, content_type=excluded.content_type",
+                        (r["id"], path, size, now, now, resp.headers.get("etag"), resp.headers.get("last-modified"),
+                         ctype))
+        finally:
+            await resp.aclose()
+            if not ok and os.path.exists(tmp):
+                os.unlink(tmp)
+
+    # retention
+    def prune(self, max_bytes: int | None = None, unused_days: int | None = None) -> tuple[int, int]:
+        """Drop cached files unused for `unused_days`, then least recently used until under `max_bytes`."""
+        max_bytes = self.cfg.proxy_max_cache_bytes if max_bytes is None else max_bytes
+        unused_days = self.cfg.proxy_unused_days if unused_days is None else unused_days
+        cutoff = md.iso(md.utcnow() - dt.timedelta(days=unused_days))
+        conn = self.repo.db.connect()
+        rows = conn.execute(
+            "SELECT c.repository_id, c.path, c.size, c.last_access, r.name FROM proxy_cache c "
+            "JOIN repositories r ON r.id=c.repository_id ORDER BY c.last_access, c.size DESC").fetchall()
+        total = sum(x["size"] for x in rows)
+        drop = []
+        for x in rows:
+            if x["last_access"] < cutoff or total > max_bytes:
+                drop.append(x)
+                total -= x["size"]
+        freed = 0
+        with conn:
+            for x in drop:
+                p = self.root / x["name"] / x["path"]
+                if p.exists():
+                    p.unlink()
+                conn.execute("DELETE FROM proxy_cache WHERE repository_id=? AND path=?", (x["repository_id"], x["path"]))
+                freed += x["size"]
+        return len(drop), freed
+
+    def stats(self) -> list[dict]:
+        return [dict(x) for x in self.repo.db.connect().execute(
+            "SELECT r.name, count(c.path) files, coalesce(sum(c.size),0) bytes, max(c.last_access) last_access "
+            "FROM repositories r LEFT JOIN proxy_cache c ON c.repository_id=r.id WHERE r.type='proxy' GROUP BY r.id")]
+
+
+class UpstreamError(AlloyError):
+    status = 502

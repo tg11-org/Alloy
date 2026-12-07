@@ -96,9 +96,59 @@ CREATE TABLE IF NOT EXISTS downloads (
   count INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (package_id, version_id, day)
 );
+
+-- apt hosted repositories: one row per .deb in a distribution/component.
+CREATE TABLE IF NOT EXISTS apt_packages (
+  id INTEGER PRIMARY KEY,
+  repository_id INTEGER NOT NULL REFERENCES repositories(id),
+  dist TEXT NOT NULL,
+  component TEXT NOT NULL,
+  package TEXT NOT NULL,
+  version TEXT NOT NULL,
+  architecture TEXT NOT NULL,
+  filename TEXT NOT NULL,      -- pool/... path, shared across dists
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  md5 TEXT NOT NULL,
+  control TEXT NOT NULL,
+  uploaded TEXT NOT NULL,
+  uploaded_by TEXT NOT NULL,
+  UNIQUE (repository_id, dist, component, package, version, architecture)
+);
+CREATE INDEX IF NOT EXISTS apt_packages_file ON apt_packages (repository_id, filename);
+CREATE INDEX IF NOT EXISTS apt_packages_sha ON apt_packages (sha256);
+
+-- Generated, signed index files per distribution (Release, InRelease, Packages ...).
+CREATE TABLE IF NOT EXISTS apt_dists (
+  repository_id INTEGER NOT NULL REFERENCES repositories(id),
+  dist TEXT NOT NULL,
+  valid_until TEXT NOT NULL,
+  generated TEXT NOT NULL,
+  PRIMARY KEY (repository_id, dist)
+);
+CREATE TABLE IF NOT EXISTS apt_files (
+  repository_id INTEGER NOT NULL,
+  dist TEXT NOT NULL,
+  path TEXT NOT NULL,          -- relative to dists/<dist>/
+  body BLOB NOT NULL,
+  PRIMARY KEY (repository_id, dist, path)
+);
+
+-- Proxy repositories: what is in the on-disk cache and when it was last checked upstream.
+CREATE TABLE IF NOT EXISTS proxy_cache (
+  repository_id INTEGER NOT NULL,
+  path TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  fetched TEXT NOT NULL,
+  last_access TEXT NOT NULL,
+  etag TEXT,
+  last_modified TEXT,
+  content_type TEXT,
+  PRIMARY KEY (repository_id, path)
+);
 """
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class Database:
@@ -111,6 +161,8 @@ class Database:
         with c:
             if c.execute("SELECT count(*) FROM schema_version").fetchone()[0] == 0:
                 c.execute("INSERT INTO schema_version VALUES (?)", (SCHEMA_VERSION,))
+            else:  # every change so far only added tables, which the script above creates
+                c.execute("UPDATE schema_version SET version = max(version, ?)", (SCHEMA_VERSION,))
 
     def connect(self) -> sqlite3.Connection:
         conn = getattr(self._local, "conn", None)

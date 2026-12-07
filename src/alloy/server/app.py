@@ -25,8 +25,12 @@ HERE = Path(__file__).parent
 _md = MarkdownIt("commonmark", {"html": False, "linkify": False})
 
 
-def create_app(cfg: Config, repo: Repository | None = None, resign_interval: float = 3600) -> FastAPI:
+def create_app(cfg: Config, repo: Repository | None = None, resign_interval: float = 3600,
+               upstream_transport=None) -> FastAPI:
     repo = repo or Repository(cfg)
+    from .apt import AptProxy
+
+    proxy = AptProxy(repo, upstream_transport)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -40,14 +44,22 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                             log.info("re-signed: %s", ", ".join(done))
                     except Exception:  # keep serving; the next pass retries
                         log.exception("re-sign failed")
+                    try:
+                        n, freed = await asyncio.to_thread(proxy.prune)
+                        if n:
+                            log.info("proxy cache: dropped %d files (%d bytes)", n, freed)
+                    except Exception:
+                        log.exception("proxy cache prune failed")
                     await asyncio.sleep(resign_interval)
             task = asyncio.create_task(loop())
         yield
         if task:
             task.cancel()
+        await proxy.close()
 
     app = FastAPI(title="Alloy", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.repo = repo
+    app.state.proxy = proxy
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
     templates = Jinja2Templates(directory=HERE / "templates")
     templates.env.filters["markdown"] = lambda text: _md.render(text or "")
@@ -170,6 +182,86 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             headers={"Cache-Control": "public, max-age=31536000, immutable", "X-Alloy-SHA256": a["sha256"]},
         )
 
+    # --- apt -------------------------------------------------------------------------
+    @app.get("/apt/keys/alloy.asc")
+    def apt_key_armored():
+        key = repo.apt.signing_key()
+        return Response(key.armored_certificate(), media_type="application/pgp-keys",
+                        headers={"Cache-Control": "public, max-age=300", "X-Alloy-Fingerprint": key.fingerprint})
+
+    @app.get("/apt/keys/alloy.gpg")
+    def apt_key_binary():
+        key = repo.apt.signing_key()
+        return Response(key.certificate(), media_type="application/octet-stream",
+                        headers={"Cache-Control": "public, max-age=300", "X-Alloy-Fingerprint": key.fingerprint})
+
+    @app.post("/v1/apt/{repository}/upload", status_code=201)
+    def apt_upload(
+        request: Request,
+        repository: str,
+        files: list[UploadFile] = File(...),
+        dist: str = Form(...),
+        component: str = Form("main"),
+        authorization: str | None = Header(None),
+    ):
+        who = principal(authorization)
+        uploads = [Upload(f.filename or "", f.file) for f in files]
+        return {"repository": repository, "dist": dist, "component": component,
+                "packages": repo.apt.upload(who, repository, dist, component, uploads, client_ip(request))}
+
+    @app.delete("/v1/apt/{repository}/dists/{dist}/packages/{package}")
+    def apt_remove(request: Request, repository: str, dist: str, package: str, version: str | None = None,
+                   arch: str | None = None, authorization: str | None = Header(None)):
+        n = repo.apt.remove(principal(authorization), repository, dist, package, version, arch, client_ip(request))
+        return {"removed": n}
+
+    @app.post("/v1/apt/{repository}/dists/{dist}/copy")
+    async def apt_copy(request: Request, repository: str, dist: str, authorization: str | None = Header(None)):
+        body = await request.json()
+        who = principal(authorization)
+        n = await asyncio.to_thread(repo.apt.copy, who, repository, str(body.get("from", "")), dist,
+                                    str(body.get("package", "")), str(body.get("version", "")), client_ip(request))
+        return {"copied": n}
+
+    def apt_repo(name: str):
+        row = repo.db.connect().execute(
+            "SELECT * FROM repositories WHERE name=? AND format='apt'", (name,)).fetchone()
+        if row is None:
+            raise NotFound(f"no apt repository {name}")
+        return row
+
+    @app.get("/apt/{repository}/", response_class=HTMLResponse)
+    @app.get("/apt/{repository}", response_class=HTMLResponse)
+    def apt_page(request: Request, repository: str):
+        r = apt_repo(repository)
+        rc = json.loads(r["config"] or "{}")
+        key = repo.apt.signing_key_or_none()
+        return templates.TemplateResponse(request, "apt.html", {
+            "r": dict(r), "rc": rc, "dists": repo.apt.dists(r["id"]) if r["type"] == "hosted" else [],
+            "fingerprint": key.fingerprint if key else None,
+        })
+
+    @app.get("/apt/{repository}/{path:path}")
+    async def apt_get(repository: str, path: str):
+        r = apt_repo(repository)
+        if r["type"] == "proxy":
+            return await proxy.get(r, path)
+        parts = path.split("/")
+        if len(parts) >= 3 and parts[0] == "dists":
+            body = repo.apt.dist_file(r["id"], parts[1], "/".join(parts[2:]))
+            if body is None:
+                raise NotFound(f"no {path}")
+            ctype = "application/gzip" if path.endswith(".gz") else "text/plain; charset=utf-8"
+            return Response(body, media_type=ctype, headers={"Cache-Control": "public, max-age=60"})
+        if parts[0] == "pool":
+            found = repo.apt.pool_file(r["id"], path)
+            if found is None or not found[1].is_file():
+                raise NotFound(f"no {path}")
+            return FileResponse(found[1], media_type="application/vnd.debian.binary-package",
+                                headers={"Cache-Control": "public, max-age=31536000, immutable",
+                                         "X-Alloy-SHA256": found[0]["sha256"]})
+        raise NotFound(f"no {path}")
+
     @app.get("/healthz")
     def healthz():
         repo.db.connect().execute("SELECT 1")
@@ -186,7 +278,12 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             " (SELECT coalesce(sum(count),0) FROM downloads WHERE package_id=p.id) downloads"
             " FROM packages p JOIN repositories r ON r.id=p.repository_id ORDER BY p.name"
         ).fetchall()
-        return templates.TemplateResponse(request, "index.html", {"packages": [dict(r) for r in rows]})
+        apt_repos = [dict(r) for r in conn.execute(
+            "SELECT name, type, config FROM repositories WHERE format='apt' ORDER BY type, name")]
+        for a in apt_repos:
+            a["upstream"] = json.loads(a.pop("config") or "{}").get("upstream")
+        return templates.TemplateResponse(request, "index.html", {"packages": [dict(r) for r in rows],
+                                                                  "apt_repos": apt_repos})
 
     @app.get("/packages/{package}", response_class=HTMLResponse)
     @app.get("/packages/{package}/{version}", response_class=HTMLResponse)
