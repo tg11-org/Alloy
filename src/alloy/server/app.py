@@ -280,7 +280,16 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         r = apt_repo(repository, request)
         rc = json.loads(r["config"] or "{}")
         keys = repo.apt.signing_keys()
+        keyring = None
+        if r["type"] == "hosted":
+            row = repo.db.connect().execute(
+                "SELECT package, filename FROM apt_packages WHERE repository_id=? AND package LIKE '%-archive-keyring'"
+                " ORDER BY (dist='stable') DESC, id DESC LIMIT 1", (r["id"],)).fetchone()
+            if row:
+                keyring = {"package": row["package"], "filename": row["filename"],
+                           "name": row["filename"].rsplit("/", 1)[-1]}
         return templates.TemplateResponse(request, "apt.html", {
+            "keyring": keyring,
             "r": dict(r), "rc": rc, "dists": repo.apt.dists(r["id"]) if r["type"] == "hosted" else [],
             "fingerprint": keys[0].fingerprint if keys else None,
             "fingerprints": [k.fingerprint for k in keys],
