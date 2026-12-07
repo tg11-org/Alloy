@@ -70,7 +70,9 @@ class Repository:
 
     def online_key(self, role: str) -> HybridKey:
         if role not in self._keys:
-            p = self.cfg.key_dir / f"{role}.key"
+            p = self.cfg.key_dir / f"{role}.alkey"
+            if not p.exists():
+                p = self.cfg.key_dir / f"{role}.key"  # written before .alkey existed
             if not p.exists():
                 raise NotReady(f"no {role} key at {p}; run `alloy keys generate-online`")
             self._keys[role] = HybridKey.load(p)

@@ -16,6 +16,8 @@ Phase 1 (this code) is enough for the MISERY mods:
 * **Download pages** per package (readme, versions, channels, changelog, hashes) and the update check
   `GET /v1/<package>/<channel>/latest`.
 * **alloyctl**, a verifying client and library: `alloyctl pull misery-pack@stable`.
+* Own file formats: `.alloy` signed offline bundles (`alloyctl export` / `verify` / `install`, no network
+  needed), `.alroot`, `.alkey` and `.altoken`. See [docs/formats.md](docs/formats.md).
 * Retention (`alloy prune`, never touches a version a channel points at), download counts, backup and verified restore.
 
 Proxy repositories (GitHub releases, PyPI, npm), groups, the Windows feed, S3 storage and rate limits come next.
@@ -34,8 +36,8 @@ Python 3.10+. SLH-DSA comes from the `slh-dsa` package (pure Python, mypyc-compi
     alloy init
     alloy keys generate-online
     # root ceremony on an offline machine: docs/keys.md
-    alloy root import root.json
-    alloy token create --name misery-build --scope 'publish:misery-*' --scope 'promote:misery-*'
+    alloy root import root.alroot
+    alloy token create --name misery-build --scope 'publish:misery-*' --scope 'promote:misery-*' --out misery-build.altoken
     alloy serve
 
 Admin commands: `alloy repo create`, `alloy package delete NAME --yes`, `alloy token list|revoke`, `alloy resign`, `alloy prune --keep N`,
@@ -49,13 +51,17 @@ the service runs. Deployment files for tg11 are in [deploy/](deploy/).
     alloyctl trust --fingerprint <root fingerprint>      # once
     alloyctl pull misery-loader@stable -o loader/
     alloyctl latest misery-pack@stable                   # verified update check
-    ALLOY_TOKEN=... alloyctl publish misery-pack@1.3.0 MISERY.pak --changelog CHANGES.md --channel test
-    ALLOY_TOKEN=... alloyctl promote misery-pack@1.3.0 stable
+    alloyctl export misery-loader@stable                 # one signed .alloy file for USB / offline installs
+    alloyctl install misery-loader-0.1.0.alloy -o loader/  # verified with no network
+    alloyctl publish misery-pack@1.3.0 MISERY.pak --changelog CHANGES.md --channel test
+    alloyctl promote misery-pack@1.3.0 stable
 
 From Python:
 
     from alloy.client.api import Client
     Client("https://alloy.tg11.org").pull("misery-loader", "stable", "loader/")
+
+Publishing finds its token in `~/.alloy/*.altoken` (or `--token-file`, `ALLOY_TOKEN`).
 
 Every download is checked against the size and SHA-256 in a manifest whose signatures, version and expiry were
 verified first. A file that does not match is never moved into place.

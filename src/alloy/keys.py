@@ -11,7 +11,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import crypto
+from . import crypto, formats
 
 
 @dataclass
@@ -69,10 +69,12 @@ class HybridKey:
         return cls(d.get("role", ""), keys)
 
     def save(self, path: str | os.PathLike, include_private: bool) -> None:
+        """Private keys get the .alkey magic header; public files stay plain JSON."""
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
         data = self.to_json(include_private).encode()
         if include_private:
+            data = formats.dump_key(data.decode())
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "wb") as f:
                 f.write(data)
@@ -81,4 +83,4 @@ class HybridKey:
 
     @classmethod
     def load(cls, path: str | os.PathLike) -> "HybridKey":
-        return cls.from_json(Path(path).read_text())
+        return cls.from_json(formats.parse_key(Path(path).read_bytes()))

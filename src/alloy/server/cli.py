@@ -11,7 +11,7 @@ import sqlite3
 import sys
 from pathlib import Path
 
-from .. import config as config_mod, crypto, metadata as md
+from .. import config as config_mod, crypto, formats, metadata as md
 from ..keys import HybridKey
 
 
@@ -52,7 +52,8 @@ def _algs(args):
 def cmd_keys_generate(args):
     hk = HybridKey.generate(args.role, _algs(args), _extra(args))
     hk.save(args.out, include_private=True)
-    pub = Path(str(args.out) + ".pub") if not str(args.out).endswith(".key") else Path(str(args.out)[:-4] + ".pub")
+    out = Path(args.out)
+    pub = out.with_suffix(".pub") if out.suffix in (formats.EXT_KEY, ".key") else Path(str(out) + ".pub")
     hk.public_only().save(pub, include_private=False)
     print(f"private: {args.out} (keep offline for root)\npublic:  {pub}")
     for k in hk.keys:
@@ -63,12 +64,13 @@ def cmd_keys_generate_online(args):
     cfg = config_mod.load(args.config)
     cfg.key_dir.mkdir(parents=True, exist_ok=True)
     for role in ("release", "timestamp"):
-        path = cfg.key_dir / f"{role}.key"
-        if path.exists() and not args.force:
-            print(f"{path} exists, keeping it")
+        path = cfg.key_dir / f"{role}{formats.EXT_KEY}"
+        existing = [p for p in (path, cfg.key_dir / f"{role}.key") if p.exists()]
+        if existing and not args.force:
+            print(f"{existing[0]} exists, keeping it")
             continue
-        if path.exists():
-            path.rename(path.with_suffix(f".key.old-{md.utcnow():%Y%m%d%H%M%S}"))
+        for old in existing:
+            old.rename(old.with_name(f"{old.name}.old-{md.utcnow():%Y%m%d%H%M%S}"))
         hk = HybridKey.generate(role, _algs(args), _extra(args))
         hk.save(path, include_private=True)
         hk.public_only().save(cfg.key_dir / f"{role}.pub", include_private=False)
@@ -86,20 +88,26 @@ def cmd_root_create(args):
     signed = md.build_root(args.version, md.utcnow() + dt.timedelta(days=args.expires_days), holders)
     signers = list(roots) + [HybridKey.load(p) for p in (args.old_root_key or [])]
     env = md.sign("root", signed, signers)
-    Path(args.out).write_bytes(md.dumps(env))
+    _write_root(Path(args.out), env)
     print(f"wrote root v{args.version} to {args.out}, expires {signed['expires']}")
     print("root fingerprint (pin this in clients):", md.root_fingerprint(env))
 
 
+def _write_root(path: Path, env: dict) -> None:
+    """.alroot (with magic header) unless the caller asked for a legacy .json file."""
+    body = md.dumps(env)
+    path.write_bytes(body if path.suffix == ".json" else formats.dump_root(body))
+
+
 def cmd_root_sign(args):
-    env = json.loads(Path(args.file).read_text())
+    env = formats.load_root(args.file)
     md.add_signatures(env, "root", [HybridKey.load(p) for p in args.key])
-    Path(args.file).write_bytes(md.dumps(env))
+    _write_root(Path(args.file), env)
     print(f"{len(env['signatures'])} signatures on {args.file}")
 
 
 def cmd_root_import(args):
-    v = _repo(args).import_root(json.loads(Path(args.file).read_text()))
+    v = _repo(args).import_root(formats.load_root(args.file))
     print(f"imported root v{v}; all manifests re-signed")
 
 
@@ -115,8 +123,13 @@ def cmd_token_create(args):
     with repo.db.connect() as conn:
         token = auth.create_token(conn, args.name, args.scope)
         repo.audit(conn, "cli", "token.create", args.name, {"scopes": args.scope})
+    if args.out:
+        cfg = config_mod.load(args.config)
+        formats.TokenFile(token, cfg.public_url, args.name, list(args.scope)).save(args.out)
+        print(f"wrote {args.out} (only readable by you; keep it out of git)")
+        return
     print(token)
-    print("Shown once. Store it in the publisher's secret store.", file=sys.stderr)
+    print("Shown once. Store it in the publisher's secret store, or use --out FILE.altoken.", file=sys.stderr)
 
 
 def cmd_token_list(args):
@@ -234,7 +247,7 @@ def main(argv=None):
     keys = sub.add_parser("keys").add_subparsers(dest="sub", required=True)
     p = keys.add_parser("generate", help="generate a hybrid key file (use for root, on an offline machine)")
     p.add_argument("--role", default="root")
-    p.add_argument("--out", required=True)
+    p.add_argument("--out", required=True, help="e.g. root.alkey")
     keyopts(p)
     p.set_defaults(fn=cmd_keys_generate)
     p = keys.add_parser("generate-online", help="generate this server's release and timestamp keys")
@@ -243,20 +256,20 @@ def main(argv=None):
     p.set_defaults(fn=cmd_keys_generate_online)
 
     root = sub.add_parser("root").add_subparsers(dest="sub", required=True)
-    p = root.add_parser("create", help="build and sign root.json (offline)")
+    p = root.add_parser("create", help="build and sign root metadata (.alroot), offline")
     p.add_argument("--root-key", action="append", required=True, help="new root private key file(s)")
     p.add_argument("--old-root-key", action="append", help="previous root key(s), when rotating")
     p.add_argument("--release-pub", action="append", required=True)
     p.add_argument("--timestamp-pub", action="append", required=True)
     p.add_argument("--version", type=int, default=1)
     p.add_argument("--expires-days", type=int, default=365)
-    p.add_argument("--out", default="root.json")
+    p.add_argument("--out", default="root" + formats.EXT_ROOT, help="root.alroot (default) or legacy root.json")
     p.set_defaults(fn=cmd_root_create)
-    p = root.add_parser("sign", help="add signatures to a root.json")
+    p = root.add_parser("sign", help="add signatures to a .alroot (or root.json)")
     p.add_argument("file")
     p.add_argument("--key", action="append", required=True)
     p.set_defaults(fn=cmd_root_sign)
-    p = root.add_parser("import", help="install a signed root.json on this server")
+    p = root.add_parser("import", help="install a signed .alroot (or root.json) on this server")
     p.add_argument("file")
     p.set_defaults(fn=cmd_root_import)
 
@@ -271,6 +284,7 @@ def main(argv=None):
     p = tok.add_parser("create")
     p.add_argument("--name", required=True)
     p.add_argument("--scope", action="append", required=True, help="e.g. publish:misery-* (repeatable)")
+    p.add_argument("--out", help="write a .altoken file instead of printing the token")
     p.set_defaults(fn=cmd_token_create)
     tok.add_parser("list").set_defaults(fn=cmd_token_list)
     p = tok.add_parser("revoke")
@@ -310,7 +324,7 @@ def main(argv=None):
 
     try:
         args.fn(args)
-    except (AlloyError, md.MetadataError, ValueError, FileNotFoundError) as e:
+    except (AlloyError, md.MetadataError, ValueError, FileNotFoundError, FileExistsError) as e:
         sys.exit(f"alloy: {e}")
 
 
