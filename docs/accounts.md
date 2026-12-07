@@ -41,7 +41,7 @@ only, never `none` or HMAC), `iss`, `aud` and `exp` checked. The browser then ge
    client_secret_file = "/etc/alloy/oidc-client-secret"
    admin_subjects = ["<your sub from TG11-Accounts>"]   # or admin_group = "alloy-admins"
    ```
-4. `sudo /opt/alloy/.venv/bin/pip install -e '/opt/alloy[server]'` (adds PyJWT), then `sudo systemctl restart alloy`.
+4. `sudo /opt/alloy/.venv/bin/pip install "/opt/alloy[server]"` after pulling (adds PyJWT), then `sudo systemctl restart alloy`.
 5. Sign in once at `https://alloy.tg11.org/`, then `alloy user list` shows you.
 
 Users appear in Alloy the first time they sign in. `alloy user set <name> --admin on|off` and
