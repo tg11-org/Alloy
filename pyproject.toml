@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tg11-alloy"
-version = "0.1.0"
+version = "0.2.0"
 description = "Alloy: one repository, every ecosystem. Hybrid-signed artifact repository for TG11."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -22,6 +22,8 @@ server = [
   "jinja2>=3.1",
   "python-multipart>=0.0.9",
   "markdown-it-py>=3.0",
+  "httpx>=0.27",       # apt proxy upstream client
+  "zstandard>=0.22",   # reading zstd-compressed .deb control members (Ubuntu's default)
 ]
 dev = ["pytest>=8", "httpx>=0.27", "tg11-alloy[server]"]
 

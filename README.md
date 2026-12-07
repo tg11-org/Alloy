@@ -18,7 +18,15 @@ Phase 1 (this code) is enough for the MISERY mods:
 * **alloyctl**, a verifying client and library: `alloyctl pull misery-pack@stable`.
 * Retention (`alloy prune`, never touches a version a channel points at), download counts, backup and verified restore.
 
-Proxy repositories (GitHub releases, PyPI, npm), groups, the Windows feed, S3 storage and rate limits come next.
+**apt** ([docs/apt.md](docs/apt.md)): point a Debian or Ubuntu machine at `https://alloy.tg11.org/apt/...`
+
+* **Proxy** repositories cache an upstream mirror (`/apt/ubuntu`, `/apt/debian`...). Upstream signatures pass
+  through untouched, so apt still checks the distribution's own keys.
+* **Hosted** repositories hold your own `.deb` files. Alloy writes `Packages`, `Release` and `InRelease`, signed
+  with an OpenPGP Ed25519 key that the offline root certifies. Promotion between distributions is `apt-copy`.
+
+Groups (one URL over hosted + proxy), other proxies (PyPI, npm, GitHub releases), the Windows feed, S3 storage
+and rate limits come next.
 
 ## Install
 
@@ -38,7 +46,8 @@ Python 3.10+. SLH-DSA comes from the `slh-dsa` package (pure Python, mypyc-compi
     alloy token create --name misery-build --scope 'publish:misery-*' --scope 'promote:misery-*'
     alloy serve
 
-Admin commands: `alloy repo create`, `alloy package delete NAME --yes`, `alloy token list|revoke`, `alloy resign`, `alloy prune --keep N`,
+Admin commands: `alloy repo create|list`, `alloy apt upload|copy|remove|list`, `alloy cache stats|prune`,
+`alloy keys generate-apt`, `alloy package delete NAME --yes`, `alloy token list|revoke`, `alloy resign`, `alloy prune --keep N`,
 `alloy audit`, `alloy backup DIR [--include-keys]`, `alloy restore DIR`.
 
 The server re-signs metadata hourly when it passes half its lifetime, so `timestamp.json` never goes stale while
@@ -73,6 +82,10 @@ verified first. A file that does not match is never moved into place.
 | PUT | `/v1/packages/<pkg>/channels/<channel>` `{"version": ...}` | `promote:` |
 | DELETE | `/v1/packages/<pkg>/versions/<version>` | `delete:` |
 | GET | `/`, `/packages/<pkg>`, `/packages/<pkg>/<version>`, `/healthz`, `/api/docs` | public |
+| GET | `/apt/<repo>/`, `/apt/<repo>/dists/...`, `/apt/<repo>/pool/...`, `/apt/keys/alloy.asc` | public |
+| POST | `/v1/apt/<repo>/upload` (multipart `files`, `dist`, `component`) | `publish:` |
+| POST | `/v1/apt/<repo>/dists/<dist>/copy` `{"package", "version", "from"}` | `promote:` |
+| DELETE | `/v1/apt/<repo>/dists/<dist>/packages/<pkg>[?version=&arch=]` | `delete:` |
 
 ## Tests
 

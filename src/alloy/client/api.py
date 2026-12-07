@@ -241,3 +241,37 @@ class Client:
         status, resp = self.t.request("DELETE", f"/v1/packages/{package}/versions/{urllib.parse.quote(version)}",
                                       None, self._auth())
         return self._check(status, resp)
+
+    # --- apt -------------------------------------------------------------------------------
+    def apt_key(self) -> tuple[str, bytes]:
+        """The server's apt signing key, accepted only if the verified root certifies its fingerprint."""
+        from ..openpgp import OpenPGPError, certificate_fingerprint
+
+        root = self.refresh()["root"]
+        allowed = (root.get("openpgp") or {}).get("apt") or []
+        if not allowed:
+            raise TrustError("this server's root does not certify an apt signing key yet")
+        status, body = self.t.request("GET", "/apt/keys/alloy.asc")
+        if status != 200:
+            raise HTTPError(status, "could not fetch the apt key")
+        try:
+            fpr = certificate_fingerprint(body)
+        except (OpenPGPError, ValueError, IndexError) as e:
+            raise TrustError(f"apt key is not a valid OpenPGP certificate: {e}") from None
+        if fpr not in allowed:
+            raise TrustError(f"apt key {fpr} is not certified by root v{root['version']}; refusing it")
+        return fpr, body
+
+    def apt_upload(self, repository: str, dist: str, files: list[Path], component: str = "main") -> dict:
+        mp = _Multipart({"dist": dist, "component": component}, [Path(f) for f in files])
+        headers = {**self._auth(), "Content-Type": f"multipart/form-data; boundary={mp.boundary}",
+                   "Content-Length": str(mp.length)}
+        body = mp if isinstance(self.t, UrllibTransport) else b"".join(mp)
+        status, resp = self.t.request("POST", f"/v1/apt/{repository}/upload", body, headers)
+        return self._check(status, resp)
+
+    def apt_copy(self, repository: str, package: str, version: str, src: str, dest: str) -> dict:
+        status, resp = self.t.request("POST", f"/v1/apt/{repository}/dists/{dest}/copy",
+                                      json.dumps({"package": package, "version": version, "from": src}).encode(),
+                                      {**self._auth(), "Content-Type": "application/json"})
+        return self._check(status, resp)

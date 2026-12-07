@@ -19,3 +19,14 @@ manifest_lifetime = 2592000       # 30 days
 [retention]
 # Versions kept per package beyond those a channel points at.
 keep_versions = 10
+
+[apt]
+# Hosted apt repositories: Release/InRelease carry Valid-Until this far ahead and are re-signed at half-life.
+release_lifetime = 604800         # 7 days
+
+[proxy]
+# Cached Release/InRelease and other dists/ files are revalidated upstream after this many seconds.
+# pool/ files and by-hash/ indexes never change, so they are kept until pruned.
+metadata_ttl = 300
+max_cache_bytes = 42949672960     # 40 GiB, least recently used files go first
+unused_days = 90

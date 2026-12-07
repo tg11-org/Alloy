@@ -1,0 +1,99 @@
+# apt repositories
+
+Alloy serves two kinds of apt repository under `/apt/<name>/`, so a machine can point its sources at
+`https://alloy.tg11.org/apt/...` for both mirrored and TG11-built packages.
+
+| Kind | What it does | Who signs the indexes |
+|---|---|---|
+| **proxy** | Pull-through cache of an upstream mirror (Ubuntu, Debian, a PPA...) | upstream, passed through untouched |
+| **hosted** | Your own `.deb` files; Alloy writes `Packages`, `Release`, `InRelease`, `Release.gpg` | Alloy's apt key (OpenPGP Ed25519) |
+
+A **group** (one URL merging hosted and proxied indexes) comes next. The URL layout is already the same for
+every kind, so a group can take over a name later without clients changing anything but the suite list.
+
+## Proxy
+
+    alloy repo create ubuntu          --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu
+    alloy repo create ubuntu-security --type proxy --format apt --upstream http://security.ubuntu.com/ubuntu
+    alloy repo create debian          --type proxy --format apt --upstream http://deb.debian.org/debian
+    alloy repo create debian-security --type proxy --format apt --upstream http://deb.debian.org/debian-security
+
+Upstream over plain http is fine: apt verifies every index against the distribution's keyring and every
+`.deb` against the hashes in those indexes, so neither the mirror nor Alloy can change a package unnoticed.
+
+On a client (Ubuntu 24.04 shown; `/etc/apt/sources.list.d/ubuntu.sources`), change only `URIs`:
+
+    Types: deb
+    URIs: https://alloy.tg11.org/apt/ubuntu
+    Suites: noble noble-updates noble-backports
+    Components: main restricted universe multiverse
+    Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+    Types: deb
+    URIs: https://alloy.tg11.org/apt/ubuntu-security
+    Suites: noble-security
+    Components: main restricted universe multiverse
+    Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+
+On 22.04 with a one-line `/etc/apt/sources.list`, replace `http://archive.ubuntu.com/ubuntu` with
+`https://alloy.tg11.org/apt/ubuntu` (and the security line likewise).
+
+Caching rules:
+
+* `pool/...` files and `dists/.../by-hash/...` indexes never change, so they are fetched once and kept.
+* `InRelease`, `Release` and other `dists/` files are served from cache for `metadata_ttl` seconds (300), then
+  revalidated with `If-None-Match` / `If-Modified-Since`.
+* If upstream is down, the last good copy is served (`X-Alloy-Cache: stale`); apt's own `Valid-Until` check
+  still applies.
+* Only `dists/` and `pool/` paths of the configured upstream are fetched; Alloy is not an open proxy.
+* Every hour the server drops files unused for `unused_days` (90) and then the least recently used ones
+  until the cache is under `max_cache_bytes` (40 GiB). By hand: `alloy cache stats`, `alloy cache prune --max-gb 20`.
+
+The cache lives in `/var/lib/alloy/cache/apt/<repo>/` and is not part of `alloy backup`.
+
+## Hosted
+
+One-time, on the server:
+
+    alloy keys generate-apt          # writes keys/apt.key (0600) and keys/apt.asc, prints the fingerprint
+    alloy repo create tg11 --format apt [--arch amd64 --arch arm64] [--origin TG11 --label Alloy]
+
+Then certify the key in a new root (below) so `alloyctl apt-key` can install it with verification.
+
+Publish (token needs `publish:<package glob>`, e.g. `publish:tg11-*`):
+
+    alloyctl apt-upload tg11 tg11-tool_1.2-1_amd64.deb --dist testing
+    alloyctl apt-copy tg11 tg11-tool 1.2-1 --from testing --to stable     # needs promote:
+    # server-side equivalents: alloy apt upload|copy|remove|list
+
+Rules: a `package=version` for one architecture is one file. Uploading the same file again is a no-op; a
+different file with the same name and version is refused (bump the version). `copy` puts the very same
+file in another distribution, which is how promotion works. Distributions are created by their first
+upload. `Release` carries `Valid-Until` (7 days, `[apt] release_lifetime`); the server re-signs at
+half-life, so a frozen mirror of Alloy is noticed.
+
+On a client:
+
+    sudo alloyctl apt-key -o /etc/apt/keyrings/alloy.asc        # verified: key must be certified by the root
+    sudo tee /etc/apt/sources.list.d/alloy-tg11.sources <<'EOF'
+    Types: deb
+    URIs: https://alloy.tg11.org/apt/tg11
+    Suites: stable
+    Components: main
+    Signed-By: /etc/apt/keyrings/alloy.asc
+    EOF
+    sudo apt update
+
+Without alloyctl: `sudo curl -fsSLo /etc/apt/keyrings/alloy.asc https://alloy.tg11.org/apt/keys/alloy.asc`,
+then compare `gpg --show-keys /etc/apt/keyrings/alloy.asc` with the fingerprint on `https://alloy.tg11.org/apt/tg11/`.
+
+## Why a separate OpenPGP key
+
+apt only verifies OpenPGP signatures (gpgv, or sqv on newer releases), so Alloy's Ed25519 + SLH-DSA
+metadata keys cannot sign apt indexes. The apt key is a v4 Ed25519 OpenPGP key, generated and used by
+Alloy itself (`alloy/openpgp.py`, checked against real gpgv in the tests); no GnuPG keyring on the server.
+
+The offline root vouches for it: root.json gains an `openpgp.apt` list of fingerprints, signed with the
+same hybrid root signatures as everything else. `alloyctl apt-key` walks to the newest root, then installs
+the served key only if its fingerprint is in that list. `alloy root import` refuses a root that certifies a
+key the server does not hold. See [keys.md](keys.md) for the ceremony.
