@@ -1,0 +1,449 @@
+"""Repository logic: publish, promote, delete, sign, prune. HTTP-free so the CLI and tests share it."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+import threading
+from dataclasses import dataclass
+from pathlib import Path
+from typing import BinaryIO, Iterable
+
+from .. import crypto, metadata as md
+from ..config import Config
+from ..keys import HybridKey
+from .auth import Principal
+from .db import Database
+from .storage import LocalStorage
+
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
+ASSET_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_ ()-]{0,199}$")
+CHANNEL_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+RESERVED = {"metadata", "packages", "files", "static", "admin", "api", "v1", "root", "timestamp"}
+
+
+class AlloyError(Exception):
+    status = 400
+
+
+class NotFound(AlloyError):
+    status = 404
+
+
+class Conflict(AlloyError):
+    status = 409
+
+
+class Forbidden(AlloyError):
+    status = 403
+
+
+class NotReady(AlloyError):
+    status = 503
+
+
+def check_name(kind: str, value: str, regex: re.Pattern) -> str:
+    if not isinstance(value, str) or not regex.match(value) or value in RESERVED:
+        raise AlloyError(f"invalid {kind}: {value!r}")
+    if kind != "asset name" and ".." in value:
+        raise AlloyError(f"invalid {kind}: {value!r}")
+    return value
+
+
+@dataclass
+class Upload:
+    name: str
+    stream: BinaryIO
+
+
+class Repository:
+    def __init__(self, cfg: Config):
+        self.cfg = cfg
+        self.db = Database(cfg.db_path)
+        self.storage = LocalStorage(cfg.blob_dir)
+        self._sign_lock = threading.RLock()
+        self._keys: dict[str, HybridKey] = {}
+
+    # --- keys ----------------------------------------------------------------------------
+
+    def online_key(self, role: str) -> HybridKey:
+        if role not in self._keys:
+            p = self.cfg.key_dir / f"{role}.key"
+            if not p.exists():
+                raise NotReady(f"no {role} key at {p}; run `alloy keys generate-online`")
+            self._keys[role] = HybridKey.load(p)
+        return self._keys[role]
+
+    def current_root(self, conn=None) -> dict | None:
+        conn = conn or self.db.connect()
+        row = conn.execute(
+            "SELECT body FROM metadata WHERE kind='root' ORDER BY version DESC LIMIT 1"
+        ).fetchone()
+        return json.loads(row["body"]) if row else None
+
+    def import_root(self, envelope: dict, actor: str = "cli") -> int:
+        new = md.check_type(envelope, "root")
+        md.verify_role(envelope, "root", new)
+        with self.db.connect() as conn:
+            cur = self.current_root(conn)
+            if cur is not None:
+                md.verify_root_update(cur["signed"], envelope)
+            # The online keys on disk must be the ones this root names.
+            for role in ("release", "timestamp"):
+                ids = {k.keyid for k in self.online_key(role).keys}
+                if not ids <= set(new["roles"][role]["keyids"]):
+                    raise AlloyError(f"root does not list this server's {role} key")
+            self._store_meta(conn, "root", "", envelope)
+            self.audit(conn, actor, "root.import", f"root v{new['version']}", {})
+            # New root may change online keys or algorithms: re-sign everything.
+            for row in conn.execute("SELECT id FROM packages").fetchall():
+                self._sign_package(conn, row["id"])
+            self._sign_timestamp(conn)
+        return new["version"]
+
+    # --- metadata ------------------------------------------------------------------------
+
+    def _store_meta(self, conn, kind: str, name: str, envelope: dict) -> bytes:
+        body = md.dumps(envelope)
+        s = envelope["signed"]
+        conn.execute(
+            "INSERT INTO metadata (kind, name, version, body, expires, created) VALUES (?,?,?,?,?,?)",
+            (kind, name, s["version"], body, s["expires"], md.iso(md.utcnow())),
+        )
+        return body
+
+    def latest_meta(self, kind: str, name: str = "") -> bytes | None:
+        row = self.db.connect().execute(
+            "SELECT body FROM metadata WHERE kind=? AND name=? ORDER BY version DESC LIMIT 1", (kind, name)
+        ).fetchone()
+        return bytes(row["body"]) if row else None
+
+    def meta_version(self, kind: str, version: int, name: str = "") -> bytes | None:
+        row = self.db.connect().execute(
+            "SELECT body FROM metadata WHERE kind=? AND name=? AND version=?", (kind, name, version)
+        ).fetchone()
+        return bytes(row["body"]) if row else None
+
+    def _next_version(self, conn, kind: str, name: str) -> int:
+        row = conn.execute("SELECT max(version) m FROM metadata WHERE kind=? AND name=?", (kind, name)).fetchone()
+        return (row["m"] or 0) + 1
+
+    def _require_root(self, conn) -> dict:
+        root = self.current_root(conn)
+        if root is None:
+            raise NotReady("no root metadata imported yet; run `alloy root import`")
+        return root
+
+    def package_manifest(self, conn, package_id: int) -> dict:
+        p = conn.execute(
+            "SELECT p.*, r.name repo FROM packages p JOIN repositories r ON r.id = p.repository_id WHERE p.id=?",
+            (package_id,),
+        ).fetchone()
+        versions = {}
+        for v in conn.execute("SELECT * FROM versions WHERE package_id=? ORDER BY id", (package_id,)):
+            assets = [
+                {"name": a["name"], "size": a["size"], "sha256": a["sha256"], "uploaded": a["uploaded"]}
+                for a in conn.execute("SELECT * FROM assets WHERE version_id=? ORDER BY name", (v["id"],))
+            ]
+            versions[v["version"]] = {"published": v["created"], "assets": assets}
+        channels = {
+            c["name"]: c["version"]
+            for c in conn.execute(
+                "SELECT c.name, v.version FROM channels c JOIN versions v ON v.id=c.version_id WHERE c.package_id=?",
+                (package_id,),
+            )
+        }
+        return {
+            "_type": "package",
+            "spec_version": md.SPEC_VERSION,
+            "name": p["name"],
+            "repository": p["repo"],
+            "description": p["description"],
+            "versions": versions,
+            "channels": channels,
+        }
+
+    def _sign_package(self, conn, package_id: int) -> None:
+        with self._sign_lock:
+            self._require_root(conn)
+            signed = self.package_manifest(conn, package_id)
+            signed["version"] = self._next_version(conn, "package", signed["name"])
+            signed["expires"] = md.iso(md.utcnow() + dt.timedelta(seconds=self.cfg.manifest_lifetime))
+            env = md.sign("release", signed, [self.online_key("release")])
+            self._store_meta(conn, "package", signed["name"], env)
+
+    def _sign_timestamp(self, conn) -> None:
+        with self._sign_lock:
+            root = self._require_root(conn)
+            manifests = {}
+            for row in conn.execute(
+                "SELECT m.name, m.version, m.body FROM metadata m JOIN ("
+                " SELECT name, max(version) v FROM metadata WHERE kind='package' GROUP BY name"
+                ") l ON l.name=m.name AND l.v=m.version WHERE m.kind='package'"
+            ):
+                body = bytes(row["body"])
+                manifests[row["name"]] = {"version": row["version"], "sha256": crypto.sha256_hex(body), "length": len(body)}
+            signed = {
+                "_type": "timestamp",
+                "spec_version": md.SPEC_VERSION,
+                "version": self._next_version(conn, "timestamp", ""),
+                "expires": md.iso(md.utcnow() + dt.timedelta(seconds=self.cfg.timestamp_lifetime)),
+                "root_version": root["signed"]["version"],
+                "manifests": manifests,
+            }
+            env = md.sign("timestamp", signed, [self.online_key("timestamp")])
+            self._store_meta(conn, "timestamp", "", env)
+
+    def resign_if_needed(self, force: bool = False) -> list[str]:
+        """Re-sign anything past half its lifetime. Run from a timer or the server's loop."""
+        done = []
+        now = md.utcnow()
+        with self.db.connect() as conn:
+            if self.current_root(conn) is None:
+                return done
+            for row in conn.execute("SELECT id, name FROM packages").fetchall():
+                body = self.latest_meta("package", row["name"])
+                exp = md.parse_iso(json.loads(body)["signed"]["expires"]) if body else now
+                if force or exp - now < dt.timedelta(seconds=self.cfg.manifest_lifetime / 2):
+                    self._sign_package(conn, row["id"])
+                    done.append(row["name"])
+            body = self.latest_meta("timestamp")
+            exp = md.parse_iso(json.loads(body)["signed"]["expires"]) if body else now
+            if force or done or exp - now < dt.timedelta(seconds=self.cfg.timestamp_lifetime / 2):
+                self._sign_timestamp(conn)
+                done.append("timestamp")
+        return done
+
+    # --- repositories --------------------------------------------------------------------
+
+    def create_repository(self, name: str, type_: str = "hosted", fmt: str = "raw", actor: str = "cli") -> None:
+        check_name("repository name", name, NAME_RE)
+        if type_ != "hosted":
+            raise AlloyError("only hosted repositories exist so far; proxy and group come in phase 2")
+        with self.db.connect() as conn:
+            if conn.execute("SELECT 1 FROM repositories WHERE name=?", (name,)).fetchone():
+                raise Conflict(f"repository {name} exists")
+            conn.execute(
+                "INSERT INTO repositories (name, type, format, created) VALUES (?,?,?,?)",
+                (name, type_, fmt, md.iso(md.utcnow())),
+            )
+            self.audit(conn, actor, "repository.create", name, {"type": type_, "format": fmt})
+
+    # --- publishing ----------------------------------------------------------------------
+
+    def publish(
+        self,
+        who: Principal,
+        package: str,
+        version: str,
+        uploads: Iterable[Upload],
+        repository: str | None = None,
+        description: str | None = None,
+        changelog: str = "",
+        readme: str = "",
+        channel: str | None = None,
+        ip: str | None = None,
+    ) -> dict:
+        check_name("package name", package, NAME_RE)
+        check_name("version", version, VERSION_RE)
+        if not who.allows("publish", package):
+            raise Forbidden(f"token may not publish {package}")
+        if channel:
+            check_name("channel", channel, CHANNEL_RE)
+            if not who.allows("promote", package):
+                raise Forbidden(f"token may not move channels of {package}")
+        uploads = list(uploads)
+        if not uploads:
+            raise AlloyError("a version needs at least one file")
+        names = [check_name("asset name", u.name, ASSET_RE) for u in uploads]
+        if len(set(names)) != len(names):
+            raise AlloyError("duplicate file names")
+
+        # Check before storing blobs, then again inside the transaction.
+        self._check_new_version(self.db.connect(), package, version)
+        stored = []
+        for u in uploads:
+            digest, size = self.storage.put(u.stream, self.cfg.max_upload_bytes)
+            stored.append((u.name, digest, size))
+
+        now = md.iso(md.utcnow())
+        with self.db.connect() as conn:
+            self._require_root(conn)
+            self._check_new_version(conn, package, version)
+            pkg = conn.execute("SELECT * FROM packages WHERE name=?", (package,)).fetchone()
+            if pkg is None:
+                repo_name = repository or "raw"
+                repo = conn.execute("SELECT * FROM repositories WHERE name=?", (repo_name,)).fetchone()
+                if repo is None or repo["type"] != "hosted":
+                    raise NotFound(f"no hosted repository {repo_name}")
+                cur = conn.execute(
+                    "INSERT INTO packages (name, repository_id, description, created) VALUES (?,?,?,?)",
+                    (package, repo["id"], description or "", now),
+                )
+                pkg_id = cur.lastrowid
+                self.audit(conn, who.actor, "package.create", package, {"repository": repo_name}, ip)
+            else:
+                pkg_id = pkg["id"]
+                if repository and conn.execute(
+                    "SELECT name FROM repositories WHERE id=?", (pkg["repository_id"],)
+                ).fetchone()["name"] != repository:
+                    raise Conflict(f"{package} lives in another repository")
+                if description is not None:
+                    conn.execute("UPDATE packages SET description=? WHERE id=?", (description, pkg_id))
+            vid = conn.execute(
+                "INSERT INTO versions (package_id, version, created, published_by, changelog, readme) VALUES (?,?,?,?,?,?)",
+                (pkg_id, version, now, who.actor, changelog, readme),
+            ).lastrowid
+            for name, digest, size in stored:
+                conn.execute(
+                    "INSERT INTO assets (version_id, name, size, sha256, uploaded) VALUES (?,?,?,?,?)",
+                    (vid, name, size, digest, now),
+                )
+            self.audit(
+                conn, who.actor, "version.publish", f"{package}@{version}",
+                {"assets": [{"name": n, "sha256": d, "size": s} for n, d, s in stored]}, ip,
+            )
+            if channel:
+                self._set_channel(conn, pkg_id, channel, vid)
+                self.audit(conn, who.actor, "channel.set", f"{package}:{channel}", {"version": version}, ip)
+            self._sign_package(conn, pkg_id)
+            self._sign_timestamp(conn)
+        return {"package": package, "version": version, "assets": [
+            {"name": n, "sha256": d, "size": s} for n, d, s in stored]}
+
+    def _check_new_version(self, conn, package: str, version: str) -> None:
+        if conn.execute(
+            "SELECT 1 FROM versions v JOIN packages p ON p.id=v.package_id WHERE p.name=? AND v.version=?",
+            (package, version),
+        ).fetchone():
+            raise Conflict(f"{package}@{version} already exists; versions are immutable, publish a new one")
+
+    def _set_channel(self, conn, pkg_id: int, channel: str, vid: int) -> None:
+        conn.execute(
+            "INSERT INTO channels (package_id, name, version_id, updated) VALUES (?,?,?,?) "
+            "ON CONFLICT(package_id, name) DO UPDATE SET version_id=excluded.version_id, updated=excluded.updated",
+            (pkg_id, channel, vid, md.iso(md.utcnow())),
+        )
+
+    def set_channel(self, who: Principal, package: str, channel: str, version: str, ip: str | None = None) -> None:
+        check_name("channel", channel, CHANNEL_RE)
+        if not who.allows("promote", package):
+            raise Forbidden(f"token may not move channels of {package}")
+        with self.db.connect() as conn:
+            pkg_id, vid = self._find_version(conn, package, version)
+            old = conn.execute(
+                "SELECT v.version FROM channels c JOIN versions v ON v.id=c.version_id WHERE c.package_id=? AND c.name=?",
+                (pkg_id, channel),
+            ).fetchone()
+            self._set_channel(conn, pkg_id, channel, vid)
+            self.audit(conn, who.actor, "channel.set", f"{package}:{channel}",
+                       {"version": version, "previous": old["version"] if old else None}, ip)
+            self._sign_package(conn, pkg_id)
+            self._sign_timestamp(conn)
+
+    def delete_version(self, who: Principal, package: str, version: str, ip: str | None = None) -> None:
+        if not who.allows("delete", package):
+            raise Forbidden(f"token may not delete versions of {package}")
+        with self.db.connect() as conn:
+            pkg_id, vid = self._find_version(conn, package, version)
+            ch = [r["name"] for r in conn.execute("SELECT name FROM channels WHERE version_id=?", (vid,))]
+            if ch:
+                raise Conflict(f"{package}@{version} is on channel(s) {', '.join(ch)}; move them first")
+            digests = self._delete_version_rows(conn, vid)
+            self.audit(conn, who.actor, "version.delete", f"{package}@{version}", {}, ip)
+            self._sign_package(conn, pkg_id)
+            self._sign_timestamp(conn)
+        self._gc_blobs(digests)
+
+    def _delete_version_rows(self, conn, vid: int) -> list[str]:
+        digests = [r["sha256"] for r in conn.execute("SELECT sha256 FROM assets WHERE version_id=?", (vid,))]
+        conn.execute("DELETE FROM assets WHERE version_id=?", (vid,))
+        conn.execute("DELETE FROM downloads WHERE version_id=?", (vid,))
+        conn.execute("DELETE FROM versions WHERE id=?", (vid,))
+        return digests
+
+    def _gc_blobs(self, digests: list[str]) -> None:
+        conn = self.db.connect()
+        for d in set(digests):
+            if not conn.execute("SELECT 1 FROM assets WHERE sha256=?", (d,)).fetchone():
+                self.storage.delete(d)
+
+    def prune(self, keep: int | None = None, actor: str = "cli") -> list[str]:
+        """Keep the newest `keep` versions per package plus every version a channel points at."""
+        keep = self.cfg.keep_versions if keep is None else keep
+        removed, digests = [], []
+        with self.db.connect() as conn:
+            for p in conn.execute("SELECT id, name FROM packages").fetchall():
+                pinned = {r["version_id"] for r in conn.execute("SELECT version_id FROM channels WHERE package_id=?", (p["id"],))}
+                rows = conn.execute("SELECT id, version FROM versions WHERE package_id=? ORDER BY id DESC", (p["id"],)).fetchall()
+                changed = False
+                for r in rows[keep:]:
+                    if r["id"] in pinned:
+                        continue
+                    digests += self._delete_version_rows(conn, r["id"])
+                    self.audit(conn, actor, "version.prune", f"{p['name']}@{r['version']}", {})
+                    removed.append(f"{p['name']}@{r['version']}")
+                    changed = True
+                if changed:
+                    self._sign_package(conn, p["id"])
+            if removed:
+                self._sign_timestamp(conn)
+        self._gc_blobs(digests)
+        return removed
+
+    def _find_version(self, conn, package: str, version: str) -> tuple[int, int]:
+        r = conn.execute(
+            "SELECT p.id pid, v.id vid FROM versions v JOIN packages p ON p.id=v.package_id WHERE p.name=? AND v.version=?",
+            (package, version),
+        ).fetchone()
+        if r is None:
+            raise NotFound(f"{package}@{version} not found")
+        return r["pid"], r["vid"]
+
+    # --- reads ---------------------------------------------------------------------------
+
+    def resolve(self, package: str, ref: str) -> dict:
+        """ref is a channel name or an exact version."""
+        conn = self.db.connect()
+        p = conn.execute("SELECT * FROM packages WHERE name=?", (package,)).fetchone()
+        if p is None:
+            raise NotFound(f"no package {package}")
+        v = conn.execute(
+            "SELECT v.* FROM channels c JOIN versions v ON v.id=c.version_id WHERE c.package_id=? AND c.name=?",
+            (p["id"], ref),
+        ).fetchone()
+        if v is None:
+            v = conn.execute("SELECT * FROM versions WHERE package_id=? AND version=?", (p["id"], ref)).fetchone()
+        if v is None:
+            raise NotFound(f"{package} has no channel or version {ref}")
+        assets = [dict(a) for a in conn.execute("SELECT name, size, sha256, uploaded FROM assets WHERE version_id=? ORDER BY name", (v["id"],))]
+        return {"package": dict(p), "version": dict(v), "assets": assets}
+
+    def asset(self, package: str, version: str, name: str) -> tuple[dict, Path]:
+        conn = self.db.connect()
+        r = conn.execute(
+            "SELECT a.*, p.id pid, v.id vid FROM assets a JOIN versions v ON v.id=a.version_id "
+            "JOIN packages p ON p.id=v.package_id WHERE p.name=? AND v.version=? AND a.name=?",
+            (package, version, name),
+        ).fetchone()
+        if r is None:
+            raise NotFound("no such file")
+        return dict(r), self.storage.path(r["sha256"])
+
+    def count_download(self, pid: int, vid: int) -> None:
+        with self.db.connect() as conn:
+            conn.execute(
+                "INSERT INTO downloads (package_id, version_id, day, count) VALUES (?,?,?,1) "
+                "ON CONFLICT(package_id, version_id, day) DO UPDATE SET count=count+1",
+                (pid, vid, md.utcnow().strftime("%Y-%m-%d")),
+            )
+
+    # --- audit ---------------------------------------------------------------------------
+
+    def audit(self, conn, actor: str, action: str, target: str, detail: dict, ip: str | None = None) -> None:
+        conn.execute(
+            "INSERT INTO audit (ts, actor, action, target, detail, ip) VALUES (?,?,?,?,?,?)",
+            (md.iso(md.utcnow()), actor, action, target, json.dumps(detail, sort_keys=True), ip),
+        )

@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block body %}
+<h1>Packages</h1>
+<p class="muted">Every release here is signed twice: once classically (Ed25519) and once with a hash-based post-quantum signature (SLH-DSA).</p>
+<div class="panel">
+{% if packages %}
+<table>
+  <tr><th>Package</th><th>Stable</th><th>Updated</th><th>Downloads</th></tr>
+  {% for p in packages %}
+  <tr>
+    <td><a href="/packages/{{ p.name }}"><strong>{{ p.name }}</strong></a><br><span class="muted">{{ p.description }}</span></td>
+    <td>{% if p.stable %}<span class="pill">{{ p.stable }}</span>{% else %}<span class="muted">none</span>{% endif %}</td>
+    <td class="muted">{{ (p.updated or '')[:10] }}</td>
+    <td class="muted">{{ p.downloads }}</td>
+  </tr>
+  {% endfor %}
+</table>
+{% else %}<p class="muted">Nothing published yet.</p>{% endif %}
+</div>
+{% endblock %}

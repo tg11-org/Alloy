@@ -1,0 +1,21 @@
+# Alloy server configuration. Copy to /etc/alloy/alloy.toml.
+
+[server]
+public_url = "https://alloy.tg11.org"
+host = "127.13.0.1"
+port = 8000
+max_upload_bytes = 2147483648
+# Proxies whose X-Forwarded-For is believed (Apache on the same box).
+trusted_proxies = ["127.0.0.1"]
+
+[storage]
+data_dir = "/var/lib/alloy"
+
+[signing]
+# Seconds. The server re-signs before half the lifetime is used up.
+timestamp_lifetime = 86400        # 1 day: limits how long a frozen mirror goes unnoticed
+manifest_lifetime = 2592000       # 30 days
+
+[retention]
+# Versions kept per package beyond those a channel points at.
+keep_versions = 10

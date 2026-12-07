@@ -1,0 +1,18 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{{ site_name }}{% endblock %}</title>
+<link rel="icon" href="/static/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/alloy.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a href="/"><img src="/static/logo.svg" alt=""></a>
+  <div><a href="/" class="brand">ALLOY</a><div class="tag">Artifact Repository</div></div>
+</div></header>
+<main class="wrap">{% block body %}{% endblock %}</main>
+<footer>One repository. Every ecosystem. &middot; Alloy {{ alloy_version }} &middot; manifests signed with Ed25519 + SLH-DSA</footer>
+</body>
+</html>

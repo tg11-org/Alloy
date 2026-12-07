@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}{{ p.name }} {{ v.version }} · {{ site_name }}{% endblock %}
+{% block body %}
+<h1>{{ p.name }} <span class="muted" style="font-weight:400">{{ v.version }}</span></h1>
+<p class="muted">{{ p.description }}</p>
+<p>{% for c in on_channels %}<span class="pill {{ c }}">{{ c }}</span> {% endfor %}
+<span class="muted">published {{ v.created[:10] }} · repository {{ p.repo }}</span></p>
+
+<div class="grid">
+<div>
+  <h2>Download</h2>
+  <div class="panel">
+    <table>
+      <tr><th>File</th><th>Size</th><th>SHA-256</th></tr>
+      {% for a in assets %}
+      <tr>
+        <td><a class="btn" href="/files/{{ p.name }}/{{ v.version }}/{{ a.name }}">{{ a.name }}</a></td>
+        <td class="muted">{{ a.size | filesize }}</td>
+        <td class="hash">{{ a.sha256 }}</td>
+      </tr>
+      {% endfor %}
+    </table>
+  </div>
+  <h2>Verified install</h2>
+  <div class="cmd">alloyctl pull {{ p.name }}@{{ on_channels[0] if on_channels else v.version }}</div>
+
+  {% if readme %}<h2>Readme</h2><div class="panel readme">{{ readme | markdown | safe }}</div>{% endif %}
+  {% if v.changelog %}<h2>Changelog</h2><div class="panel readme">{{ v.changelog | markdown | safe }}</div>{% endif %}
+</div>
+<div>
+  <h2>Channels</h2>
+  <div class="panel"><table>
+    {% for c in channels %}<tr><td><span class="pill {{ c.name }}">{{ c.name }}</span></td>
+      <td><a href="/packages/{{ p.name }}/{{ c.version }}">{{ c.version }}</a></td></tr>
+    {% else %}<tr><td class="muted">No channels yet.</td></tr>{% endfor %}
+  </table></div>
+  <h2>Versions</h2>
+  <div class="panel"><table>
+    {% for x in versions %}<tr><td><a href="/packages/{{ p.name }}/{{ x.version }}">{{ x.version }}</a></td>
+      <td class="muted">{{ x.created[:10] }}</td><td class="muted">{{ x.downloads }} ↓</td></tr>{% endfor %}
+  </table></div>
+  <h2>Metadata</h2>
+  <div class="panel">
+    <a href="/v1/metadata/packages/{{ p.name }}.json">Signed manifest</a><br>
+    <a href="/v1/{{ p.name }}/stable/latest">Update check (stable)</a><br>
+    <a href="/v1/metadata/root.json">Root of trust</a>
+  </div>
+</div>
+</div>
+{% endblock %}
