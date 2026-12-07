@@ -201,6 +201,15 @@ def test_hosted_rules(apt):
     assert not apt.repo.db.connect().execute("SELECT 1 FROM apt_packages").fetchone()
 
 
+def test_page_offers_keyring_package(apt):
+    assert "Enabled" in apt.tc.get("/apt/tg11/").text
+    assert "archive-keyring" not in apt.tc.get("/apt/tg11/").text
+    deb = make_deb(apt.tmp, "alloy-archive-keyring", "1", arch="all")
+    assert apt_upload(apt.tc, apt.debpub, "tg11", "stable", deb).status_code == 201
+    page = apt.tc.get("/apt/tg11/").text
+    assert "apt/tg11/pool/main/a/alloy-archive-keyring/alloy-archive-keyring_1_all.deb" in page
+
+
 def test_blob_shared_between_raw_and_apt_survives(apt):
     deb = make_deb(apt.tmp, "alloy-hello", "1.0-1")
     assert upload(apt.tc, apt.admin, "misery-same", "1", {"x.deb": deb.read_bytes()}).status_code == 201

@@ -28,12 +28,17 @@ On a client (Ubuntu 24.04 shown; `/etc/apt/sources.list.d/ubuntu.sources`), chan
     Suites: noble noble-updates noble-backports
     Components: main restricted universe multiverse
     Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+    Enabled: yes
 
     Types: deb
     URIs: https://alloy.tg11.org/apt/ubuntu-security
     Suites: noble-security
     Components: main restricted universe multiverse
     Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+    Enabled: yes
+
+Every stanza carries `Enabled: yes`, so an entry can be switched off by changing one word to `no`
+instead of moving or deleting the file.
 
 On 22.04 with a one-line `/etc/apt/sources.list`, replace `http://archive.ubuntu.com/ubuntu` with
 `https://alloy.tg11.org/apt/ubuntu` (and the security line likewise).
@@ -81,6 +86,7 @@ On a client:
     Suites: stable
     Components: main
     Signed-By: /etc/apt/keyrings/alloy.asc
+    Enabled: yes
     EOF
     sudo apt update
 
