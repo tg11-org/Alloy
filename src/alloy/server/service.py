@@ -357,6 +357,26 @@ class Repository:
             self._sign_timestamp(conn)
         self._gc_blobs(digests)
 
+    def delete_package(self, package: str, actor: str = "cli") -> list[str]:
+        """Admin only: remove a package, its channels and every version. Clients stop seeing it
+        at the next timestamp."""
+        with self.db.connect() as conn:
+            p = conn.execute("SELECT id FROM packages WHERE name=?", (package,)).fetchone()
+            if p is None:
+                raise NotFound(f"no package {package}")
+            versions = [r["version"] for r in conn.execute("SELECT version FROM versions WHERE package_id=?", (p["id"],))]
+            conn.execute("DELETE FROM channels WHERE package_id=?", (p["id"],))
+            digests = []
+            for r in conn.execute("SELECT id FROM versions WHERE package_id=?", (p["id"],)).fetchall():
+                digests += self._delete_version_rows(conn, r["id"])
+            conn.execute("DELETE FROM downloads WHERE package_id=?", (p["id"],))
+            conn.execute("DELETE FROM metadata WHERE kind='package' AND name=?", (package,))
+            conn.execute("DELETE FROM packages WHERE id=?", (p["id"],))
+            self.audit(conn, actor, "package.delete", package, {"versions": versions})
+            self._sign_timestamp(conn)
+        self._gc_blobs(digests)
+        return versions
+
     def _delete_version_rows(self, conn, vid: int) -> list[str]:
         digests = [r["sha256"] for r in conn.execute("SELECT sha256 FROM assets WHERE version_id=?", (vid,))]
         conn.execute("DELETE FROM assets WHERE version_id=?", (vid,))

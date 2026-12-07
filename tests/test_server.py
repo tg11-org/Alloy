@@ -192,3 +192,16 @@ def test_backup_and_restore(env, tmp_path):
     r2 = Repository(load(cfg2))
     assert r2.resolve("misery-pack", "stable")["version"]["version"] == "1.0.0"
     assert r2.latest_meta("timestamp") == env.repo.latest_meta("timestamp")
+
+
+def test_delete_package(env):
+    assert upload(env.tc, env.admin, "alloy-smoketest", "0.0.1", {"a": b"smoke"}, channel="test").status_code == 201
+    upload(env.tc, env.promoter, "misery-pack", "1.0.0", {"a": b"keep"}, channel="stable")
+    c = client(env)
+    assert c.latest("alloy-smoketest", "test") == "0.0.1"
+    env.repo.delete_package("alloy-smoketest")
+    with pytest.raises(TrustError, match="no package"):
+        c.manifest("alloy-smoketest")
+    assert c.latest("misery-pack") == "1.0.0"
+    assert "alloy-smoketest" not in env.tc.get("/").text
+    assert env.tc.get("/files/alloy-smoketest/0.0.1/a").status_code == 404

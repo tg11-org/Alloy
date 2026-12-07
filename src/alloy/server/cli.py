@@ -134,6 +134,13 @@ def cmd_token_revoke(args):
     print("revoked" if n else "no such token")
 
 
+def cmd_package_delete(args):
+    if not args.yes:
+        sys.exit(f"this deletes {args.name} and every version of it; re-run with --yes")
+    versions = _repo(args).delete_package(args.name)
+    print(f"deleted {args.name} ({len(versions)} versions)")
+
+
 def cmd_resign(args):
     done = _repo(args).resign_if_needed(force=args.force)
     print("re-signed: " + (", ".join(done) if done else "nothing needed"))
@@ -269,6 +276,12 @@ def main(argv=None):
     p = tok.add_parser("revoke")
     p.add_argument("id", type=int)
     p.set_defaults(fn=cmd_token_revoke)
+
+    pk = sub.add_parser("package").add_subparsers(dest="sub", required=True)
+    p = pk.add_parser("delete", help="remove a package with all versions and channels (admin)")
+    p.add_argument("name")
+    p.add_argument("--yes", action="store_true")
+    p.set_defaults(fn=cmd_package_delete)
 
     p = sub.add_parser("resign", help="re-sign metadata close to expiry")
     p.add_argument("--force", action="store_true")

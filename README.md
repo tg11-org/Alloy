@@ -38,7 +38,7 @@ Python 3.10+. SLH-DSA comes from the `slh-dsa` package (pure Python, mypyc-compi
     alloy token create --name misery-build --scope 'publish:misery-*' --scope 'promote:misery-*'
     alloy serve
 
-Admin commands: `alloy repo create`, `alloy token list|revoke`, `alloy resign`, `alloy prune --keep N`,
+Admin commands: `alloy repo create`, `alloy package delete NAME --yes`, `alloy token list|revoke`, `alloy resign`, `alloy prune --keep N`,
 `alloy audit`, `alloy backup DIR [--include-keys]`, `alloy restore DIR`.
 
 The server re-signs metadata hourly when it passes half its lifetime, so `timestamp.json` never goes stale while
