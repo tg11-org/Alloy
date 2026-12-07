@@ -83,12 +83,23 @@ def cmd_root_create(args):
         "release": [HybridKey.load(p).public_only() for p in args.release_pub],
         "timestamp": [HybridKey.load(p).public_only() for p in args.timestamp_pub],
     }
-    signed = md.build_root(args.version, md.utcnow() + dt.timedelta(days=args.expires_days), holders)
+    openpgp = None
+    if args.apt_key:
+        from ..openpgp import certificate_fingerprint
+
+        openpgp = {"apt": [certificate_fingerprint(Path(p).read_bytes()) for p in args.apt_key]}
+        for f in openpgp["apt"]:
+            print(f"certifying apt signing key {f}")
+    signed = md.build_root(args.version, md.utcnow() + dt.timedelta(days=args.expires_days), holders,
+                           openpgp=openpgp)
     signers = list(roots) + [HybridKey.load(p) for p in (args.old_root_key or [])]
     env = md.sign("root", signed, signers)
     Path(args.out).write_bytes(md.dumps(env))
     print(f"wrote root v{args.version} to {args.out}, expires {signed['expires']}")
-    print("root fingerprint (pin this in clients):", md.root_fingerprint(env))
+    if args.version == 1:
+        print("root fingerprint (pin this in clients):", md.root_fingerprint(env))
+    else:
+        print("clients that trust an earlier root move to this one by themselves after `alloy root import`")
 
 
 def cmd_root_sign(args):
@@ -104,8 +115,86 @@ def cmd_root_import(args):
 
 
 def cmd_repo_create(args):
-    _repo(args).create_repository(args.name, args.type, args.format)
-    print(f"created {args.type} repository {args.name}")
+    config = {}
+    if args.upstream:
+        config["upstream"] = args.upstream
+    if args.arch:
+        config["architectures"] = args.arch
+    for k in ("origin", "label", "description"):
+        if getattr(args, k):
+            config[k] = getattr(args, k)
+    _repo(args).create_repository(args.name, args.type, args.format, config=config)
+    print(f"created {args.type} {args.format} repository {args.name}")
+    if args.format == "apt":
+        cfg = config_mod.load(args.config)
+        print(f"  {cfg.public_url}/apt/{args.name}")
+
+
+def cmd_repo_list(args):
+    for r in _repo(args).db.connect().execute("SELECT * FROM repositories ORDER BY name"):
+        print(f"{r['name']:20} {r['type']:7} {r['format']:5} {r['config']}")
+
+
+def cmd_keys_generate_apt(args):
+    repo = _repo(args)
+    k = repo.apt.generate_key(args.uid, force=args.force, extra_entropy=_extra(args))
+    print(f"apt signing key: {repo.apt.key_path}\npublic:          {repo.cfg.key_dir / 'apt.asc'}")
+    print(f"fingerprint:     {k.fingerprint}")
+    print("Copy apt.asc to the offline machine and certify it in a new root: docs/keys.md, 'apt signing key'.")
+
+
+def _cli_principal():
+    from .auth import Principal
+
+    return Principal(0, "cli", ["admin"])
+
+
+def cmd_apt_upload(args):
+    from .service import Upload
+
+    files = [open(p, "rb") for p in args.files]
+    try:
+        res = _repo(args).apt.upload(_cli_principal(), args.repo, args.dist, args.component,
+                                     [Upload(Path(p).name, f) for p, f in zip(args.files, files)])
+    finally:
+        for f in files:
+            f.close()
+    for r in res:
+        print(f"{r['status']:9} {r['package']}={r['version']} [{r['architecture']}]  {r['filename']}")
+
+
+def cmd_apt_remove(args):
+    n = _repo(args).apt.remove(_cli_principal(), args.repo, args.dist, args.package, args.version, args.arch)
+    print(f"removed {n} package file(s) from {args.repo}/{args.dist}")
+
+
+def cmd_apt_copy(args):
+    n = _repo(args).apt.copy(_cli_principal(), args.repo, args.source, args.dist, args.package, args.version)
+    print(f"copied {n} file(s) of {args.package}={args.version} from {args.source} to {args.dist}")
+
+
+def cmd_apt_list(args):
+    repo = _repo(args)
+    r = repo.repository(args.repo)
+    for d in repo.apt.dists(r["id"]):
+        print(f"{d['dist']}  (generated {d['generated']})")
+        for p in d["packages"]:
+            print(f"  {p['package']:30} {p['version']:20} {p['architecture']:8} {p['component']}")
+
+
+def cmd_cache_stats(args):
+    from .apt import AptProxy
+
+    for s in AptProxy(_repo(args)).stats():
+        print(f"{s['name']:20} {s['files']:7} files {s['bytes'] / 1024**3:8.2f} GiB  last used {s['last_access'] or 'never'}")
+
+
+def cmd_cache_prune(args):
+    from .apt import AptProxy
+
+    max_bytes = int(args.max_gb * 1024**3) if args.max_gb is not None else None
+    n, freed = AptProxy(_repo(args)).prune(max_bytes, args.unused_days)
+    print(f"dropped {n} cached files, {freed / 1024**2:.1f} MiB")
 
 
 def cmd_token_create(args):
@@ -241,6 +330,12 @@ def main(argv=None):
     p.add_argument("--force", action="store_true", help="rotate: replace existing keys (needs a new root)")
     keyopts(p)
     p.set_defaults(fn=cmd_keys_generate_online)
+    p = keys.add_parser("generate-apt", help="generate this server's OpenPGP key for signing hosted apt repositories")
+    p.add_argument("--uid", default="Alloy apt signing key (alloy.tg11.org)")
+    p.add_argument("--force", action="store_true", help="rotate: replace the existing key and re-sign every dist")
+    p.add_argument("--extra-entropy", help="device or file to MIX into os.urandom")
+    p.add_argument("--extra-bytes", type=int, default=64)
+    p.set_defaults(fn=cmd_keys_generate_apt)
 
     root = sub.add_parser("root").add_subparsers(dest="sub", required=True)
     p = root.add_parser("create", help="build and sign root.json (offline)")
@@ -248,6 +343,8 @@ def main(argv=None):
     p.add_argument("--old-root-key", action="append", help="previous root key(s), when rotating")
     p.add_argument("--release-pub", action="append", required=True)
     p.add_argument("--timestamp-pub", action="append", required=True)
+    p.add_argument("--apt-key", action="append",
+                   help="OpenPGP public key (apt.asc from `alloy keys generate-apt`) to certify for apt; repeatable")
     p.add_argument("--version", type=int, default=1)
     p.add_argument("--expires-days", type=int, default=365)
     p.add_argument("--out", default="root.json")
@@ -261,11 +358,49 @@ def main(argv=None):
     p.set_defaults(fn=cmd_root_import)
 
     repo = sub.add_parser("repo").add_subparsers(dest="sub", required=True)
-    p = repo.add_parser("create")
+    p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
-    p.add_argument("--type", default="hosted")
-    p.add_argument("--format", default="raw")
+    p.add_argument("--type", default="hosted", choices=("hosted", "proxy"))
+    p.add_argument("--format", default="raw", choices=("raw", "apt"))
+    p.add_argument("--upstream", help="proxy: upstream base URL")
+    p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
+    p.add_argument("--origin")
+    p.add_argument("--label")
+    p.add_argument("--description")
     p.set_defaults(fn=cmd_repo_create)
+    repo.add_parser("list").set_defaults(fn=cmd_repo_list)
+
+    apt = sub.add_parser("apt", help="hosted apt repositories").add_subparsers(dest="sub", required=True)
+    p = apt.add_parser("upload", help="add .deb files to a distribution")
+    p.add_argument("repo")
+    p.add_argument("files", nargs="+")
+    p.add_argument("--dist", required=True)
+    p.add_argument("--component", default="main")
+    p.set_defaults(fn=cmd_apt_upload)
+    p = apt.add_parser("remove", help="remove a package (all versions unless --version)")
+    p.add_argument("repo")
+    p.add_argument("package")
+    p.add_argument("--dist", required=True)
+    p.add_argument("--version")
+    p.add_argument("--arch")
+    p.set_defaults(fn=cmd_apt_remove)
+    p = apt.add_parser("copy", help="promote package=version from one dist to another")
+    p.add_argument("repo")
+    p.add_argument("package")
+    p.add_argument("version")
+    p.add_argument("--from", dest="source", required=True)
+    p.add_argument("--to", dest="dist", required=True)
+    p.set_defaults(fn=cmd_apt_copy)
+    p = apt.add_parser("list")
+    p.add_argument("repo")
+    p.set_defaults(fn=cmd_apt_list)
+
+    cache = sub.add_parser("cache", help="proxy repository cache").add_subparsers(dest="sub", required=True)
+    cache.add_parser("stats").set_defaults(fn=cmd_cache_stats)
+    p = cache.add_parser("prune")
+    p.add_argument("--max-gb", type=float)
+    p.add_argument("--unused-days", type=int)
+    p.set_defaults(fn=cmd_cache_prune)
 
     tok = sub.add_parser("token").add_subparsers(dest="sub", required=True)
     p = tok.add_parser("create")

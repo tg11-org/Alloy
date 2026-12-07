@@ -29,6 +29,12 @@ class Config:
     keep_versions: int = 10
     max_upload_bytes: int = 2 * 1024**3
     trusted_proxies: list[str] = field(default_factory=lambda: ["127.0.0.1"])
+    # apt hosted repositories: Release files carry Valid-Until this far ahead (re-signed at half-life).
+    apt_release_lifetime: int = 7 * 24 * 3600
+    # Proxy repositories.
+    proxy_metadata_ttl: int = 300           # how long a cached Release/index is served before revalidating
+    proxy_max_cache_bytes: int = 40 * 1024**3
+    proxy_unused_days: int = 90             # drop cached files nobody asked for in this long
 
     @property
     def db_path(self) -> Path:
@@ -41,6 +47,10 @@ class Config:
     @property
     def key_dir(self) -> Path:
         return self.data_dir / "keys"
+
+    @property
+    def cache_dir(self) -> Path:
+        return self.data_dir / "cache"
 
 
 def load(path: str | os.PathLike | None = None) -> Config:
@@ -72,4 +82,11 @@ def from_dict(raw: dict) -> Config:
             setattr(cfg, k, int(signing[k]))
     if "keep_versions" in retention:
         cfg.keep_versions = int(retention["keep_versions"])
+    apt = raw.get("apt", {})
+    if "release_lifetime" in apt:
+        cfg.apt_release_lifetime = int(apt["release_lifetime"])
+    proxy = raw.get("proxy", {})
+    for k in ("metadata_ttl", "max_cache_bytes", "unused_days"):
+        if k in proxy:
+            setattr(cfg, "proxy_" + k, int(proxy[k]))
     return cfg

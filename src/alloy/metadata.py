@@ -153,6 +153,7 @@ def build_root(
     expires: dt.datetime,
     role_holders: dict[str, list[HybridKey]],
     thresholds: dict[str, int] | None = None,
+    openpgp: dict[str, list[str]] | None = None,
 ) -> dict:
     keys: dict[str, Any] = {}
     roles: dict[str, Any] = {}
@@ -168,7 +169,7 @@ def build_root(
                 if k.alg not in algs:
                     algs.append(k.alg)
         roles[role] = {"keyids": sorted(ids), "algorithms": algs, "threshold": (thresholds or {}).get(role, 1)}
-    return {
+    out = {
         "_type": "root",
         "spec_version": SPEC_VERSION,
         "version": version,
@@ -176,6 +177,11 @@ def build_root(
         "keys": keys,
         "roles": roles,
     }
+    if openpgp:
+        # OpenPGP keys the root vouches for, by v4 fingerprint (upper-case hex). "apt" signs the
+        # hosted apt repositories; alloyctl apt-key only installs a key listed here.
+        out["openpgp"] = {use: sorted(f.upper() for f in fprs) for use, fprs in openpgp.items() if fprs}
+    return out
 
 
 def verify_root_update(trusted: dict, new_env: dict, required_families=crypto.DEFAULT_REQUIRED_FAMILIES) -> dict:

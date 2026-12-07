@@ -58,6 +58,22 @@ def main(argv=None):
     p = sub.add_parser("delete", help="delete a version no channel points at")
     p.add_argument("spec")
 
+    p = sub.add_parser("apt-key", help="install the apt signing key, verified against the pinned root")
+    p.add_argument("-o", "--out", default="/etc/apt/keyrings/alloy.asc")
+
+    p = sub.add_parser("apt-upload", help="upload .deb files to a hosted apt repository")
+    p.add_argument("repository")
+    p.add_argument("files", nargs="+", type=Path)
+    p.add_argument("--dist", required=True)
+    p.add_argument("--component", default="main")
+
+    p = sub.add_parser("apt-copy", help="promote: alloyctl apt-copy tg11 mypkg 1.2-1 --from testing --to stable")
+    p.add_argument("repository")
+    p.add_argument("package")
+    p.add_argument("version")
+    p.add_argument("--from", dest="source", required=True)
+    p.add_argument("--to", dest="dest", required=True)
+
     args = ap.parse_args(argv)
     import os
 
@@ -100,6 +116,20 @@ def main(argv=None):
             name, _, version = args.spec.partition("@")
             c.delete(name, version)
             print(f"deleted {name}@{version}")
+        elif args.cmd == "apt-key":
+            fpr, body = c.apt_key()
+            out = Path(args.out)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(body)
+            out.chmod(0o644)
+            print(f"verified apt key {fpr}\nwrote {out}  (use it as Signed-By: {out})")
+        elif args.cmd == "apt-upload":
+            r = c.apt_upload(args.repository, args.dist, args.files, args.component)
+            for p in r["packages"]:
+                print(f"{p['status']:9} {p['package']}={p['version']} [{p['architecture']}]  {p['filename']}")
+        elif args.cmd == "apt-copy":
+            r = c.apt_copy(args.repository, args.package, args.version, args.source, args.dest)
+            print(f"copied {r['copied']} file(s) to {args.dest}")
     except (md.MetadataError, HTTPError, OSError) as e:
         sys.exit(f"alloyctl: {e}")
 

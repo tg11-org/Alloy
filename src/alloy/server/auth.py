@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from ..metadata import iso, utcnow
 
 ACTIONS = ("publish", "promote", "delete")
-SCOPE_RE = re.compile(r"^(admin|(publish|promote|delete):[a-z0-9.*?_\-\[\]]+)$")
+SCOPE_RE = re.compile(r"^(admin|(publish|promote|delete):[a-z0-9.*?_+\-\[\]]+)$")
 
 
 @dataclass

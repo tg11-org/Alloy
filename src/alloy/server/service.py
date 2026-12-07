@@ -21,7 +21,8 @@ NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
 ASSET_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_ ()-]{0,199}$")
 CHANNEL_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
-RESERVED = {"metadata", "packages", "files", "static", "admin", "api", "v1", "root", "timestamp"}
+RESERVED = {"metadata", "packages", "files", "static", "admin", "api", "v1", "root", "timestamp", "keys"}
+REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt")}
 
 
 class AlloyError(Exception):
@@ -65,6 +66,16 @@ class Repository:
         self.storage = LocalStorage(cfg.blob_dir)
         self._sign_lock = threading.RLock()
         self._keys: dict[str, HybridKey] = {}
+        self._apt = None
+
+    @property
+    def apt(self):
+        """apt hosted repositories (alloy.server.apt.AptService)."""
+        if self._apt is None:
+            from .apt import AptService
+
+            self._apt = AptService(self)
+        return self._apt
 
     # --- keys ----------------------------------------------------------------------------
 
@@ -95,6 +106,12 @@ class Repository:
                 ids = {k.keyid for k in self.online_key(role).keys}
                 if not ids <= set(new["roles"][role]["keyids"]):
                     raise AlloyError(f"root does not list this server's {role} key")
+            apt_fprs = (new.get("openpgp") or {}).get("apt")
+            if apt_fprs:
+                mine = self.apt.signing_key_or_none()
+                if mine is None or mine.fingerprint not in apt_fprs:
+                    raise AlloyError("root certifies an apt signing key this server does not hold; "
+                                     "run `alloy keys generate-apt` first and use its apt.asc")
             self._store_meta(conn, "root", "", envelope)
             self.audit(conn, actor, "root.import", f"root v{new['version']}", {})
             # New root may change online keys or algorithms: re-sign everything.
@@ -214,22 +231,39 @@ class Repository:
             if force or done or exp - now < dt.timedelta(seconds=self.cfg.timestamp_lifetime / 2):
                 self._sign_timestamp(conn)
                 done.append("timestamp")
+        done += self.apt.resign_if_needed(force)
         return done
 
     # --- repositories --------------------------------------------------------------------
 
-    def create_repository(self, name: str, type_: str = "hosted", fmt: str = "raw", actor: str = "cli") -> None:
+    def create_repository(self, name: str, type_: str = "hosted", fmt: str = "raw", actor: str = "cli",
+                          config: dict | None = None) -> None:
         check_name("repository name", name, NAME_RE)
-        if type_ != "hosted":
-            raise AlloyError("only hosted repositories exist so far; proxy and group come in phase 2")
+        if (type_, fmt) not in REPO_KINDS:
+            kinds = ", ".join(f"{t} {f}" for t, f in sorted(REPO_KINDS))
+            raise AlloyError(f"{type_} {fmt} repositories are not supported yet (have: {kinds})")
+        config = dict(config or {})
+        if type_ == "proxy":
+            up = str(config.get("upstream", "")).rstrip("/")
+            if not re.match(r"^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$", up):
+                raise AlloyError("a proxy repository needs --upstream http(s)://host/path")
+            config["upstream"] = up
         with self.db.connect() as conn:
             if conn.execute("SELECT 1 FROM repositories WHERE name=?", (name,)).fetchone():
                 raise Conflict(f"repository {name} exists")
             conn.execute(
-                "INSERT INTO repositories (name, type, format, created) VALUES (?,?,?,?)",
-                (name, type_, fmt, md.iso(md.utcnow())),
+                "INSERT INTO repositories (name, type, format, config, created) VALUES (?,?,?,?,?)",
+                (name, type_, fmt, json.dumps(config, sort_keys=True), md.iso(md.utcnow())),
             )
-            self.audit(conn, actor, "repository.create", name, {"type": type_, "format": fmt})
+            self.audit(conn, actor, "repository.create", name, {"type": type_, "format": fmt, **config})
+
+    def repository(self, name: str) -> dict:
+        row = self.db.connect().execute("SELECT * FROM repositories WHERE name=?", (name,)).fetchone()
+        if row is None:
+            raise NotFound(f"no repository {name}")
+        d = dict(row)
+        d["config"] = json.loads(d["config"] or "{}")
+        return d
 
     # --- publishing ----------------------------------------------------------------------
 
@@ -276,8 +310,8 @@ class Repository:
             if pkg is None:
                 repo_name = repository or "raw"
                 repo = conn.execute("SELECT * FROM repositories WHERE name=?", (repo_name,)).fetchone()
-                if repo is None or repo["type"] != "hosted":
-                    raise NotFound(f"no hosted repository {repo_name}")
+                if repo is None or repo["type"] != "hosted" or repo["format"] != "raw":
+                    raise NotFound(f"no hosted raw repository {repo_name}")
                 cur = conn.execute(
                     "INSERT INTO packages (name, repository_id, description, created) VALUES (?,?,?,?)",
                     (package, repo["id"], description or "", now),
@@ -387,7 +421,8 @@ class Repository:
     def _gc_blobs(self, digests: list[str]) -> None:
         conn = self.db.connect()
         for d in set(digests):
-            if not conn.execute("SELECT 1 FROM assets WHERE sha256=?", (d,)).fetchone():
+            if not conn.execute("SELECT 1 FROM assets WHERE sha256=?", (d,)).fetchone() and \
+                    not conn.execute("SELECT 1 FROM apt_packages WHERE sha256=?", (d,)).fetchone():
                 self.storage.delete(d)
 
     def prune(self, keep: int | None = None, actor: str = "cli") -> list[str]:
