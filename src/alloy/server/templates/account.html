@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block title %}{{ u.display_name }} · {{ site_name }}{% endblock %}
+{% block body %}
+<h1>{{ u.display_name }}</h1>
+<p class="muted">Signed in with {{ provider_name }} as <code>{{ u.username }}</code>{% if u.email %} · {{ u.email }}{% endif %}
+{% if u.is_admin %} · <span class="pill">admin</span>{% endif %}</p>
+<h2>Your repositories</h2>
+<div class="panel">{% if owned %}<table>
+  {% for r in owned %}<tr><td><a href="/browse/{{ r.name }}/">{{ r.name }}</a></td>
+    <td class="muted">{{ r.type }} {{ r.format }}</td><td class="muted">{{ r.visibility }}</td></tr>{% endfor %}
+</table>{% else %}<p class="muted">You don't own any repositories yet. Personal hosted and proxy repositories are coming; for now an
+Alloy admin can assign one to you.</p>{% endif %}</div>
+{% if member %}<h2>Shared with you</h2>
+<div class="panel"><table>
+  {% for r in member %}<tr><td><a href="/browse/{{ r.name }}/">{{ r.name }}</a></td>
+    <td class="muted">{{ r.type }} {{ r.format }}</td><td class="muted">{{ r.role }}</td></tr>{% endfor %}
+</table></div>{% endif %}
+{% endblock %}

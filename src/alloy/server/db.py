@@ -146,9 +146,55 @@ CREATE TABLE IF NOT EXISTS proxy_cache (
   content_type TEXT,
   PRIMARY KEY (repository_id, path)
 );
+
+-- People who signed in through the OpenID Connect provider (TG11-Accounts).
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY,
+  issuer TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  username TEXT NOT NULL,
+  email TEXT NOT NULL DEFAULT '',
+  display_name TEXT NOT NULL DEFAULT '',
+  is_admin INTEGER NOT NULL DEFAULT 0,
+  disabled INTEGER NOT NULL DEFAULT 0,
+  created TEXT NOT NULL,
+  last_login TEXT,
+  UNIQUE (issuer, subject)
+);
+-- Browser sessions; only the SHA-256 of the cookie value is stored.
+CREATE TABLE IF NOT EXISTS sessions (
+  hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created TEXT NOT NULL,
+  expires TEXT NOT NULL,
+  ip TEXT
+);
+-- Sign-ins in flight: state -> nonce and PKCE verifier, kept a few minutes.
+CREATE TABLE IF NOT EXISTS login_states (
+  state TEXT PRIMARY KEY,
+  nonce TEXT NOT NULL,
+  verifier TEXT NOT NULL,
+  next TEXT NOT NULL,
+  created TEXT NOT NULL
+);
+-- Who besides the owner may see (read) or publish to (write) a repository.
+CREATE TABLE IF NOT EXISTS repository_members (
+  repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('read', 'write', 'admin')),
+  PRIMARY KEY (repository_id, user_id)
+);
 """
 
-SCHEMA_VERSION = 2
+# Columns added to existing tables, by schema version.
+MIGRATIONS = {
+    3: [
+        ("repositories", "owner_id", "INTEGER REFERENCES users(id)"),
+        ("repositories", "visibility", "TEXT NOT NULL DEFAULT 'public'"),
+    ],
+}
+
+SCHEMA_VERSION = 3
 
 
 class Database:
@@ -159,9 +205,14 @@ class Database:
         c = self.connect()
         c.executescript(SCHEMA)
         with c:
+            for version in sorted(MIGRATIONS):
+                for table, column, decl in MIGRATIONS[version]:
+                    have = {r["name"] for r in c.execute(f"PRAGMA table_info({table})")}
+                    if column not in have:
+                        c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
             if c.execute("SELECT count(*) FROM schema_version").fetchone()[0] == 0:
                 c.execute("INSERT INTO schema_version VALUES (?)", (SCHEMA_VERSION,))
-            else:  # every change so far only added tables, which the script above creates
+            else:  # new tables come from the script above, new columns from MIGRATIONS
                 c.execute("UPDATE schema_version SET version = max(version, ?)", (SCHEMA_VERSION,))
 
     def connect(self) -> sqlite3.Connection:

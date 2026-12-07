@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}Index of /{% for c in crumbs %}{{ c.name }}/{% endfor %} · {{ site_name }}{% endblock %}
+{% block body %}
+<h1 class="index-title">Index of <a href="/browse/">/</a>{% for c in crumbs %}<a href="{{ c.href }}">{{ c.name }}</a>/{% endfor %}</h1>
+{% if top %}
+<p class="muted">Everything Alloy holds, by repository. Proxy repositories show what has been cached so far.
+{% if not viewer %}{% if accounts_enabled %}<a href="/auth/login?next=/browse/">Sign in</a> to also see private repositories you have access to.{% endif %}{% endif %}</p>
+<div class="panel listing"><table>
+  <tr><th>Name</th><th>Kind</th><th>Files</th><th>Size</th><th>Last modified</th></tr>
+  {% for r in repos %}<tr>
+    <td><a href="/browse/{{ r.name | urlencode }}/">{{ r.name }}/</a>
+      {% if r.visibility != "public" %}<span class="pill test">private</span>{% endif %}
+      {% if r.owner %}<span class="muted">· {{ r.owner }}</span>{% endif %}</td>
+    <td><span class="pill {{ 'test' if r.type == 'proxy' else '' }}">{{ r.type }} {{ r.format }}</span></td>
+    <td class="muted">{{ r.files }}</td>
+    <td class="muted">{{ r.size | filesize }}</td>
+    <td class="muted">{{ r.modified[:16] | replace("T", " ") }}</td>
+  </tr>{% else %}<tr><td class="muted" colspan="5">No repositories yet.</td></tr>{% endfor %}
+</table></div>
+{% else %}
+<p class="muted">{{ r.type }} {{ r.format }} repository{% if r.visibility != "public" %} · private{% endif %}.
+{% if r.type == "proxy" %}Only files someone has already pulled through Alloy are listed.{% endif %}
+{% if r.format == "apt" %}<a href="/apt/{{ r.name }}/">How to use it with apt</a>{% endif %}</p>
+<div class="panel listing"><table>
+  <tr><th>Name</th><th>Size</th><th>Last modified</th></tr>
+  <tr><td><a href="{{ parent }}">../</a></td><td class="muted">-</td><td></td></tr>
+  {% for e in entries %}<tr>
+    {% if e.is_dir %}<td><a href="{{ e.href }}">{{ e.name }}/</a></td>
+    <td class="muted">- <span title="{{ e.size | filesize }} in {{ e.count }} files">({{ e.count }})</span></td>
+    {% else %}<td><a href="{{ e.href }}">{{ e.name }}</a></td><td class="muted">{{ e.size | filesize }}</td>{% endif %}
+    <td class="muted">{{ e.modified[:16] | replace("T", " ") }}</td>
+  </tr>{% endfor %}
+</table></div>
+<p class="muted small">{{ entries | length }} {{ "entry" if entries | length == 1 else "entries" }} · <a href="?format=json">JSON</a></p>
+{% endif %}
+{% endblock %}

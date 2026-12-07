@@ -1,0 +1,171 @@
+"""Directory listings of what each repository holds, like a mirror's "Index of /ubuntu/".
+
+/browse/                       repositories the viewer may see
+/browse/<repo>/<dir>/          one directory level; files link to their real download URL
+
+Hosted raw repositories list <package>/<version>/<file>. Hosted apt repositories list their
+generated dists/ indexes and pool/. Proxy repositories list what is in the local cache right now,
+so a guest can see what has been archived without asking upstream for anything.
+Add ?format=json for a machine-readable listing.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from urllib.parse import quote
+
+from fastapi import Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+from .accounts import can_read
+from .service import NotFound
+
+
+@dataclass
+class Entry:
+    name: str
+    is_dir: bool
+    size: int = 0
+    modified: str = ""
+    href: str = ""
+    count: int = 0               # directories: files somewhere below
+    extra: dict = field(default_factory=dict)
+
+
+def _like_prefix(prefix: str) -> str:
+    return prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+
+
+def repo_files(conn, r, prefix: str) -> list[tuple[str, int, str, str]]:
+    """(path, size, modified, download href) for every file under prefix in repository r."""
+    like = _like_prefix(prefix)
+    out: list[tuple[str, int, str, str]] = []
+    if r["format"] == "raw" and r["type"] == "hosted":
+        for a in conn.execute(
+            "SELECT p.name || '/' || v.version || '/' || a.name path, a.size, a.uploaded,"
+            " p.name pkg, v.version ver, a.name file FROM assets a JOIN versions v ON v.id=a.version_id"
+            " JOIN packages p ON p.id=v.package_id WHERE p.repository_id=?"
+            " AND (p.name || '/' || v.version || '/' || a.name) LIKE ? ESCAPE '\\'", (r["id"], like)):
+            href = f"/files/{quote(a['pkg'])}/{quote(a['ver'])}/{quote(a['file'])}"
+            out.append((a["path"], a["size"], a["uploaded"], href))
+    elif r["format"] == "apt" and r["type"] == "hosted":
+        base = f"/apt/{quote(r['name'])}/"
+        for a in conn.execute(
+            "SELECT filename, max(size) size, max(uploaded) uploaded FROM apt_packages WHERE repository_id=?"
+            " AND filename LIKE ? ESCAPE '\\' GROUP BY filename", (r["id"], like)):
+            out.append((a["filename"], a["size"], a["uploaded"], base + quote(a["filename"])))
+        for f in conn.execute(
+            "SELECT 'dists/' || f.dist || '/' || f.path path, length(f.body) size, d.generated FROM apt_files f"
+            " LEFT JOIN apt_dists d ON d.repository_id=f.repository_id AND d.dist=f.dist WHERE f.repository_id=?"
+            " AND ('dists/' || f.dist || '/' || f.path) LIKE ? ESCAPE '\\'", (r["id"], like)):
+            out.append((f["path"], f["size"], f["generated"] or "", base + quote(f["path"])))
+    elif r["type"] == "proxy":
+        base = f"/apt/{quote(r['name'])}/" if r["format"] == "apt" else f"/{r['format']}/{quote(r['name'])}/"
+        for c in conn.execute(
+            "SELECT path, size, fetched FROM proxy_cache WHERE repository_id=? AND path LIKE ? ESCAPE '\\'",
+            (r["id"], like)):
+            out.append((c["path"], c["size"], c["fetched"], base + quote(c["path"])))
+    return out
+
+
+def summary(conn, r) -> dict:
+    if r["type"] == "proxy":  # caches can hold many thousands of files: let SQLite add them up
+        s = conn.execute("SELECT count(*) n, coalesce(sum(size),0) size, coalesce(max(fetched),'') m"
+                         " FROM proxy_cache WHERE repository_id=?", (r["id"],)).fetchone()
+        return {"files": s["n"], "size": s["size"], "modified": s["m"]}
+    files = repo_files(conn, r, "")
+    return {"files": len(files), "size": sum(f[1] for f in files),
+            "modified": max((f[2] or "" for f in files), default="")}
+
+
+def listing(conn, r, path: str) -> tuple[list[Entry], tuple | None]:
+    """Entries directly inside `path` (no leading/trailing slash; '' is the top), or (_, file) if path is a file."""
+    prefix = path + "/" if path else ""
+    dirs: dict[str, Entry] = {}
+    files: list[Entry] = []
+    for p, size, modified, href in repo_files(conn, r, path):
+        if p == path:
+            return [], (p, size, modified, href)
+        if not p.startswith(prefix):  # e.g. "pack-2/..." when listing "pack"
+            continue
+        rest = p[len(prefix):]
+        head, sep, _ = rest.partition("/")
+        if sep:
+            d = dirs.setdefault(head, Entry(head, True, href=quote(head) + "/"))
+            d.size += size
+            d.count += 1
+            d.modified = max(d.modified, modified or "")
+        else:
+            files.append(Entry(head, False, size, modified or "", href))
+    return sorted(dirs.values(), key=lambda e: e.name) + sorted(files, key=lambda e: e.name), None
+
+
+def register(app, templates, repo, viewer):
+    def visible_repo(request: Request, name: str):
+        conn = repo.db.connect()
+        r = conn.execute("SELECT * FROM repositories WHERE name=?", (name,)).fetchone()
+        if r is None or not can_read(conn, viewer(request), r):
+            raise NotFound(f"no repository {name}")
+        return conn, r
+
+    def wants_json(request: Request) -> bool:
+        return request.query_params.get("format") == "json"
+
+    def owner_names(conn) -> dict[int, str]:
+        return {u["id"]: u["username"] for u in conn.execute("SELECT id, username FROM users")}
+
+    @app.get("/browse", include_in_schema=False)
+    def browse_redirect():
+        return RedirectResponse("/browse/", status_code=308)
+
+    @app.get("/browse/", response_class=HTMLResponse)
+    def browse_top(request: Request):
+        conn = repo.db.connect()
+        user = viewer(request)
+        owners = owner_names(conn)
+        rows = []
+        for r in conn.execute("SELECT * FROM repositories ORDER BY name"):
+            if not can_read(conn, user, r):
+                continue
+            rows.append({
+                "name": r["name"], "type": r["type"], "format": r["format"],
+                "visibility": r["visibility"] or "public", "owner": owners.get(r["owner_id"]),
+                **summary(conn, r),
+            })
+        if wants_json(request):
+            return JSONResponse({"repositories": rows})
+        return templates.TemplateResponse(request, "browse.html", {"top": True, "repos": rows, "crumbs": []})
+
+    @app.get("/browse/{name}", include_in_schema=False)
+    def browse_repo_redirect(name: str):
+        return RedirectResponse(f"/browse/{quote(name)}/", status_code=308)
+
+    @app.get("/browse/{name}/{path:path}", response_class=HTMLResponse)
+    def browse_dir(request: Request, name: str, path: str):
+        conn, r = visible_repo(request, name)
+        clean = path.strip("/")
+        if ".." in clean.split("/"):
+            raise NotFound("no such directory")
+        entries, file = listing(conn, r, clean)
+        if file is not None:
+            return RedirectResponse(file[3], status_code=302)
+        if clean and not entries:
+            raise NotFound(f"nothing under {name}/{clean}/")
+        if clean and not path.endswith("/"):
+            return RedirectResponse(f"/browse/{quote(name)}/{quote(clean)}/", status_code=308)
+        if wants_json(request):
+            return JSONResponse({
+                "repository": r["name"], "path": clean,
+                "entries": [{"name": e.name, "type": "dir" if e.is_dir else "file", "size": e.size,
+                             "modified": e.modified, "files": e.count if e.is_dir else None,
+                             "url": None if e.is_dir else e.href} for e in entries],
+            })
+        parts = [p for p in clean.split("/") if p]
+        crumbs = [{"name": r["name"], "href": f"/browse/{quote(r['name'])}/"}]
+        for i, part in enumerate(parts):
+            crumbs.append({"name": part, "href": f"/browse/{quote(r['name'])}/" + "/".join(quote(p) for p in parts[: i + 1]) + "/"})
+        return templates.TemplateResponse(request, "browse.html", {
+            "top": False, "r": dict(r), "entries": entries, "crumbs": crumbs,
+            "parent": crumbs[-2]["href"] if len(crumbs) > 1 else "/browse/",
+            "total": sum(e.size for e in entries),
+        })

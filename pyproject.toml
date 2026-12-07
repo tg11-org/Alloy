@@ -24,6 +24,7 @@ server = [
   "markdown-it-py>=3.0",
   "httpx>=0.27",       # apt proxy upstream client
   "zstandard>=0.22",   # reading zstd-compressed .deb control members (Ubuntu's default)
+  "pyjwt[crypto]>=2.8", # checking ID tokens from TG11-Accounts (OpenID Connect)
 ]
 dev = ["pytest>=8", "httpx>=0.27", "tg11-alloy[server]"]
 
