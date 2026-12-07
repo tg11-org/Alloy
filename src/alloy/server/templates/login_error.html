@@ -1,0 +1,4 @@
+{% extends "base.html" %}
+{% block title %}Sign-in · {{ site_name }}{% endblock %}
+{% block body %}<h1>Sign-in didn't work</h1><p class="muted">{{ message }}</p>
+<p>{% if accounts_enabled %}<a class="btn" href="/auth/login">Try again</a> {% endif %}<a href="/">Back to packages</a></p>{% endblock %}

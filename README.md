@@ -27,6 +27,11 @@ Phase 1 (this code) is enough for the MISERY mods:
 * **Hosted** repositories hold your own `.deb` files. Alloy writes `Packages`, `Release` and `InRelease`, signed
   with an OpenPGP Ed25519 key that the offline root certifies. Promotion between distributions is `apt-copy`.
 
+**Browse and sign-in** ([docs/accounts.md](docs/accounts.md)): `/browse/` lists every file Alloy holds, like a
+mirror's "Index of /" page, including what the apt proxies have cached so far. Sign-in with TG11-Accounts
+(OpenID Connect) is built in and off until configured; repositories can have an owner, members and private
+visibility, the groundwork for personal hosted and proxy repositories.
+
 Groups (one URL over hosted + proxy), other proxies (PyPI, npm, GitHub releases), the Windows feed, S3 storage
 and rate limits come next.
 
@@ -89,6 +94,11 @@ verified first. A file that does not match is never moved into place.
 | DELETE | `/v1/packages/<pkg>/versions/<version>` | `delete:` |
 | GET | `/`, `/packages/<pkg>`, `/packages/<pkg>/<version>`, `/healthz`, `/api/docs` | public |
 | GET | `/apt/<repo>/`, `/apt/<repo>/dists/...`, `/apt/<repo>/pool/...`, `/apt/keys/alloy.asc` | public |
+| GET | `/browse/`, `/browse/<repo>/<dir>/` (`?format=json` for JSON) | public |
+| GET | `/auth/login`, `/auth/callback`, `/auth/me`, `/account`; POST `/auth/logout` | sign-in |
+
+"public" means: anyone, for public repositories. Private repositories answer 404 unless the browser is signed in
+as the owner, a member or an admin, or the request carries a token that may publish, promote or delete the package.
 | POST | `/v1/apt/<repo>/upload` (multipart `files`, `dist`, `component`) | `publish:` |
 | POST | `/v1/apt/<repo>/dists/<dist>/copy` `{"package", "version", "from"}` | `promote:` |
 | DELETE | `/v1/apt/<repo>/dists/<dist>/packages/<pkg>[?version=&arch=]` | `delete:` |

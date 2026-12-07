@@ -11,6 +11,13 @@
 <header class="top"><div class="wrap">
   <a href="/"><img src="/static/logo.svg" alt=""></a>
   <div><a href="/" class="brand">ALLOY</a><div class="tag">Artifact Repository</div></div>
+  <nav class="topnav">
+    <a href="/">Packages</a>
+    <a href="/browse/">Browse</a>
+    {% if viewer %}<a href="/account">{{ viewer.display_name }}</a>
+    <form method="post" action="/auth/logout"><button type="submit" class="linkish">Sign out</button></form>
+    {% elif accounts_enabled %}<a class="btn small" href="/auth/login?next={{ here | urlencode }}">Sign in</a>{% endif %}
+  </nav>
 </div></header>
 <main class="wrap">{% block body %}{% endblock %}</main>
 <footer>One repository. Every ecosystem. &middot; Alloy {{ alloy_version }} &middot; manifests signed with Ed25519 + SLH-DSA</footer>

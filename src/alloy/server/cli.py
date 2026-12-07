@@ -139,8 +139,89 @@ def cmd_repo_create(args):
 
 
 def cmd_repo_list(args):
-    for r in _repo(args).db.connect().execute("SELECT * FROM repositories ORDER BY name"):
-        print(f"{r['name']:20} {r['type']:7} {r['format']:5} {r['config']}")
+    conn = _repo(args).db.connect()
+    owners = {u["id"]: u["username"] for u in conn.execute("SELECT id, username FROM users")}
+    for r in conn.execute("SELECT * FROM repositories ORDER BY name"):
+        owner = owners.get(r["owner_id"], "-")
+        print(f"{r['name']:20} {r['type']:7} {r['format']:5} {r['visibility']:8} {owner:16} {r['config']}")
+
+
+def _user_id(conn, username: str) -> int:
+    rows = conn.execute("SELECT id FROM users WHERE username=?", (username,)).fetchall()
+    if not rows:
+        sys.exit(f"no user {username!r}: they need to sign in once first (see `alloy user list`)")
+    if len(rows) > 1:
+        sys.exit(f"more than one user is called {username!r}")
+    return rows[0]["id"]
+
+
+def _repo_row(conn, name: str):
+    r = conn.execute("SELECT * FROM repositories WHERE name=?", (name,)).fetchone()
+    if r is None:
+        sys.exit(f"no repository {name}")
+    return r
+
+
+def _audit(conn, action: str, target: str, detail: dict) -> None:
+    conn.execute("INSERT INTO audit (ts, actor, action, target, detail) VALUES (?,?,?,?,?)",
+                 (md.iso(md.utcnow()), "cli", action, target, json.dumps(detail, sort_keys=True)))
+
+
+def cmd_repo_set(args):
+    with _repo(args).db.connect() as conn:
+        r = _repo_row(conn, args.name)
+        detail = {}
+        if args.owner is not None:
+            owner = None if args.owner in ("", "none", "-") else _user_id(conn, args.owner)
+            conn.execute("UPDATE repositories SET owner_id=? WHERE id=?", (owner, r["id"]))
+            detail["owner"] = args.owner
+        if args.visibility:
+            conn.execute("UPDATE repositories SET visibility=? WHERE id=?", (args.visibility, r["id"]))
+            detail["visibility"] = args.visibility
+        if not detail:
+            sys.exit("nothing to change: give --owner and/or --visibility")
+        _audit(conn, "repository.update", args.name, detail)
+    print(f"{args.name}: " + ", ".join(f"{k}={v}" for k, v in detail.items()))
+    if args.visibility == "private":
+        print("note: package names in a private raw repository still appear in the signed timestamp.json")
+
+
+def cmd_repo_member(args):
+    with _repo(args).db.connect() as conn:
+        r = _repo_row(conn, args.name)
+        uid = _user_id(conn, args.username)
+        if args.role == "remove":
+            conn.execute("DELETE FROM repository_members WHERE repository_id=? AND user_id=?", (r["id"], uid))
+        else:
+            conn.execute("INSERT INTO repository_members (repository_id, user_id, role) VALUES (?,?,?)"
+                         " ON CONFLICT(repository_id, user_id) DO UPDATE SET role=excluded.role",
+                         (r["id"], uid, args.role))
+        _audit(conn, "repository.member", args.name, {"user": args.username, "role": args.role})
+    print(f"{args.name}: {args.username} -> {args.role}")
+
+
+def cmd_user_list(args):
+    for u in _repo(args).db.connect().execute("SELECT * FROM users ORDER BY username"):
+        flags = ",".join(f for f, on in (("admin", u["is_admin"]), ("disabled", u["disabled"])) if on) or "-"
+        print(f"{u['username']:20} {flags:15} {u['email']:30} last sign-in {u['last_login'] or 'never'}")
+
+
+def cmd_user_set(args):
+    with _repo(args).db.connect() as conn:
+        uid = _user_id(conn, args.username)
+        detail = {}
+        if args.admin is not None:
+            conn.execute("UPDATE users SET is_admin=? WHERE id=?", (int(args.admin == "on"), uid))
+            detail["admin"] = args.admin
+        if args.disabled is not None:
+            conn.execute("UPDATE users SET disabled=? WHERE id=?", (int(args.disabled == "on"), uid))
+            if args.disabled == "on":
+                conn.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+            detail["disabled"] = args.disabled
+        if not detail:
+            sys.exit("nothing to change: give --admin and/or --disabled")
+        _audit(conn, "user.update", args.username, detail)
+    print(f"{args.username}: " + ", ".join(f"{k}={v}" for k, v in detail.items()))
 
 
 def cmd_keys_generate_apt(args):
@@ -382,6 +463,24 @@ def main(argv=None):
     p.add_argument("--description")
     p.set_defaults(fn=cmd_repo_create)
     repo.add_parser("list").set_defaults(fn=cmd_repo_list)
+    p = repo.add_parser("set", help="change a repository's owner or visibility")
+    p.add_argument("name")
+    p.add_argument("--owner", help="username (after their first sign-in), or none")
+    p.add_argument("--visibility", choices=("public", "private"))
+    p.set_defaults(fn=cmd_repo_set)
+    p = repo.add_parser("member", help="let a signed-in user see (read) or publish to (write) a repository")
+    p.add_argument("name")
+    p.add_argument("username")
+    p.add_argument("role", choices=("read", "write", "admin", "remove"))
+    p.set_defaults(fn=cmd_repo_member)
+
+    user = sub.add_parser("user", help="people who signed in with TG11-Accounts").add_subparsers(dest="sub", required=True)
+    user.add_parser("list").set_defaults(fn=cmd_user_list)
+    p = user.add_parser("set")
+    p.add_argument("username")
+    p.add_argument("--admin", choices=("on", "off"))
+    p.add_argument("--disabled", choices=("on", "off"), help="on also ends their sessions")
+    p.set_defaults(fn=cmd_user_set)
 
     apt = sub.add_parser("apt", help="hosted apt repositories").add_subparsers(dest="sub", required=True)
     p = apt.add_parser("upload", help="add .deb files to a distribution")

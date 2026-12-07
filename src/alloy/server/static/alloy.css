@@ -36,3 +36,18 @@ code, .hash { font-family: var(--mono); font-size: 12.5px; }
 .readme pre { background: #0b0e11; padding: 12px; border-radius: 8px; overflow-x: auto; }
 .cmd { font-family: var(--mono); background: #0b0e11; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; overflow-x: auto; white-space: nowrap; }
 footer { color: var(--muted); font-size: 12px; text-align: center; padding: 30px 0 40px; }
+
+/* top navigation, sign-in, directory listings */
+nav.topnav { margin-left: auto; display: flex; align-items: center; gap: 16px; font-size: 14px; }
+nav.topnav a { color: var(--silver); }
+nav.topnav a:hover { color: var(--cyan); }
+nav.topnav form { margin: 0; }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--muted); cursor: pointer; }
+.linkish:hover { color: var(--cyan); }
+.btn.small { padding: 5px 12px; color: #04191a; }
+nav.topnav a.btn.small:hover { color: #04191a; }
+.index-title { font-family: var(--mono); font-size: 22px; word-break: break-all; }
+.index-title a { color: var(--text); }
+.index-title a:hover { color: var(--cyan); }
+.listing td:first-child { font-family: var(--mono); font-size: 13.5px; white-space: normal; word-break: break-all; }
+.small { font-size: 12px; }

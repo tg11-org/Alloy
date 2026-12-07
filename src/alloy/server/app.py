@@ -9,15 +9,18 @@ import json
 import logging
 from pathlib import Path
 
+import httpx
 from fastapi import FastAPI, File, Form, Header, Request, UploadFile
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markdown_it import MarkdownIt
 
 from .. import __version__
 from ..config import Config
-from . import auth
+from . import auth, browse
+from .accounts import Accounts, LoginFailed, SESSION_COOKIE, STATE_COOKIE, can_read, check_package_readable, \
+    readable_repo_ids, safe_next
 from .service import AlloyError, Forbidden, NotFound, Repository, Upload
 
 log = logging.getLogger("alloy")
@@ -26,8 +29,9 @@ _md = MarkdownIt("commonmark", {"html": False, "linkify": False})
 
 
 def create_app(cfg: Config, repo: Repository | None = None, resign_interval: float = 3600,
-               upstream_transport=None) -> FastAPI:
+               upstream_transport=None, oidc_transport=None) -> FastAPI:
     repo = repo or Repository(cfg)
+    accounts = Accounts(cfg, repo.db, oidc_transport)
     from .apt import AptProxy
 
     proxy = AptProxy(repo, upstream_transport)
@@ -60,8 +64,20 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     app = FastAPI(title="Alloy", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.repo = repo
     app.state.proxy = proxy
+    app.state.accounts = accounts
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
-    templates = Jinja2Templates(directory=HERE / "templates")
+
+    def viewer(request: Request):
+        """The signed-in user for this request, or None for guests."""
+        if not hasattr(request.state, "viewer"):
+            request.state.viewer = accounts.user_for_session(request.cookies.get(SESSION_COOKIE))
+        return request.state.viewer
+
+    def page_context(request: Request) -> dict:
+        return {"viewer": viewer(request), "accounts_enabled": accounts.enabled,
+                "provider_name": cfg.accounts.provider_name, "here": request.url.path}
+
+    templates = Jinja2Templates(directory=HERE / "templates", context_processors=[page_context])
     templates.env.filters["markdown"] = lambda text: _md.render(text or "")
     templates.env.filters["filesize"] = _filesize
     templates.env.globals["site_name"] = cfg.site_name
@@ -90,6 +106,15 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             raise Forbidden("invalid or revoked token")
         return p
 
+    def optional_principal(authorization: str | None) -> auth.Principal | None:
+        try:
+            return principal(authorization) if authorization else None
+        except Forbidden:
+            return None
+
+    def check_readable(request: Request, package: str, authorization: str | None = None) -> None:
+        check_package_readable(repo.db.connect(), viewer(request), package, optional_principal(authorization))
+
     @app.exception_handler(AlloyError)
     async def alloy_error(request: Request, exc: AlloyError):
         return JSONResponse({"error": str(exc)}, status_code=exc.status)
@@ -113,11 +138,13 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         return meta_response(repo.latest_meta("timestamp"), 30)
 
     @app.get("/v1/metadata/packages/{package}.json")
-    def package_meta(package: str):
+    def package_meta(request: Request, package: str, authorization: str | None = Header(None)):
+        check_readable(request, package, authorization)
         return meta_response(repo.latest_meta("package", package), 30)
 
     @app.get("/v1/metadata/packages/{package}/{version}.json")
-    def package_meta_version(package: str, version: int):
+    def package_meta_version(request: Request, package: str, version: int, authorization: str | None = Header(None)):
+        check_readable(request, package, authorization)
         return meta_response(repo.meta_version("package", version, package), 86400)
 
     # --- write API ---------------------------------------------------------------------
@@ -168,11 +195,13 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         }
 
     @app.get("/v1/{package}/{channel}/latest")
-    def latest(package: str, channel: str):
+    def latest(request: Request, package: str, channel: str, authorization: str | None = Header(None)):
+        check_readable(request, package, authorization)
         return JSONResponse(describe(package, channel), headers={"Cache-Control": "public, max-age=30"})
 
     @app.get("/files/{package}/{version}/{name}")
-    def download(package: str, version: str, name: str):
+    def download(request: Request, package: str, version: str, name: str, authorization: str | None = Header(None)):
+        check_readable(request, package, authorization)
         a, path = repo.asset(package, version, name)
         if not path.is_file():
             raise NotFound("file missing from storage")
@@ -223,17 +252,17 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                                     str(body.get("package", "")), str(body.get("version", "")), client_ip(request))
         return {"copied": n}
 
-    def apt_repo(name: str):
-        row = repo.db.connect().execute(
-            "SELECT * FROM repositories WHERE name=? AND format='apt'", (name,)).fetchone()
-        if row is None:
+    def apt_repo(name: str, request: Request | None = None):
+        conn = repo.db.connect()
+        row = conn.execute("SELECT * FROM repositories WHERE name=? AND format='apt'", (name,)).fetchone()
+        if row is None or (request is not None and not can_read(conn, viewer(request), row)):
             raise NotFound(f"no apt repository {name}")
         return row
 
     @app.get("/apt/{repository}/", response_class=HTMLResponse)
     @app.get("/apt/{repository}", response_class=HTMLResponse)
     def apt_page(request: Request, repository: str):
-        r = apt_repo(repository)
+        r = apt_repo(repository, request)
         rc = json.loads(r["config"] or "{}")
         key = repo.apt.signing_key_or_none()
         return templates.TemplateResponse(request, "apt.html", {
@@ -242,8 +271,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         })
 
     @app.get("/apt/{repository}/{path:path}")
-    async def apt_get(repository: str, path: str):
-        r = apt_repo(repository)
+    async def apt_get(request: Request, repository: str, path: str):
+        r = apt_repo(repository, request)
         if r["type"] == "proxy":
             return await proxy.get(r, path)
         parts = path.split("/")
@@ -271,15 +300,18 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     @app.get("/", response_class=HTMLResponse)
     def index(request: Request):
         conn = repo.db.connect()
+        readable = readable_repo_ids(conn, viewer(request))
         rows = conn.execute(
-            "SELECT p.name, p.description, r.name repo,"
+            "SELECT p.name, p.description, r.name repo, r.id repo_id,"
             " (SELECT v.version FROM channels c JOIN versions v ON v.id=c.version_id WHERE c.package_id=p.id AND c.name='stable') stable,"
             " (SELECT max(created) FROM versions WHERE package_id=p.id) updated,"
             " (SELECT coalesce(sum(count),0) FROM downloads WHERE package_id=p.id) downloads"
             " FROM packages p JOIN repositories r ON r.id=p.repository_id ORDER BY p.name"
         ).fetchall()
+        rows = [r for r in rows if r["repo_id"] in readable]
         apt_repos = [dict(r) for r in conn.execute(
-            "SELECT name, type, config FROM repositories WHERE format='apt' ORDER BY type, name")]
+            "SELECT id, name, type, config FROM repositories WHERE format='apt' ORDER BY type, name")
+            if r["id"] in readable]
         for a in apt_repos:
             a["upstream"] = json.loads(a.pop("config") or "{}").get("upstream")
         return templates.TemplateResponse(request, "index.html", {"packages": [dict(r) for r in rows],
@@ -293,7 +325,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             "SELECT p.*, r.name repo FROM packages p JOIN repositories r ON r.id=p.repository_id WHERE p.name=?",
             (package,),
         ).fetchone()
-        if p is None:
+        if p is None or not can_read(conn, viewer(request), conn.execute(
+                "SELECT * FROM repositories WHERE id=?", (p["repository_id"],)).fetchone()):
             return templates.TemplateResponse(request, "404.html", {"what": package}, status_code=404)
         channels = [dict(r) for r in conn.execute(
             "SELECT c.name, v.version, c.updated FROM channels c JOIN versions v ON v.id=c.version_id"
@@ -319,6 +352,76 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             "assets": assets, "readme": readme,
             "on_channels": [c["name"] for c in channels if c["version"] == chosen["version"]],
         })
+
+    browse.register(app, templates, repo, viewer)
+
+    # --- sign-in (TG11-Accounts, OpenID Connect) -------------------------------------------------
+    def set_cookie(resp: Response, name: str, value: str, max_age: int) -> None:
+        resp.set_cookie(name, value, max_age=max_age, httponly=True, samesite="lax",
+                        secure=accounts.secure_cookies, path="/")
+
+    def login_error(request: Request, message: str, status: int = 400):
+        return templates.TemplateResponse(request, "login_error.html", {"message": message}, status_code=status)
+
+    @app.get("/auth/login", include_in_schema=False)
+    async def login(request: Request, next: str = "/"):
+        if not accounts.enabled:
+            return login_error(request, "Sign-in is not set up on this server yet.", 404)
+        try:
+            url, state = await accounts.login_url(safe_next(next))
+        except (LoginFailed, httpx.HTTPError) as e:
+            log.warning("sign-in start failed: %s", e)
+            return login_error(request, f"Could not reach {cfg.accounts.provider_name}: {e}", 502)
+        resp = RedirectResponse(url, status_code=303)
+        set_cookie(resp, STATE_COOKIE, state, 600)
+        return resp
+
+    @app.get("/auth/callback", include_in_schema=False)
+    async def login_callback(request: Request, code: str | None = None, state: str | None = None,
+                             error: str | None = None, error_description: str | None = None):
+        if not accounts.enabled:
+            return login_error(request, "Sign-in is not set up on this server yet.", 404)
+        if error:
+            return login_error(request, f"{cfg.accounts.provider_name} said: {error_description or error}")
+        if not code or not state:
+            return login_error(request, "The sign-in response was missing its code.")
+        try:
+            uid, dest = await accounts.finish_login(code, state, request.cookies.get(STATE_COOKIE), client_ip(request))
+        except (LoginFailed, httpx.HTTPError) as e:
+            log.warning("sign-in failed: %s", e)
+            return login_error(request, str(e))
+        resp = RedirectResponse(dest, status_code=303)
+        resp.delete_cookie(STATE_COOKIE, path="/")
+        set_cookie(resp, SESSION_COOKIE, accounts.start_session(uid, client_ip(request)),
+                   cfg.accounts.session_days * 86400)
+        return resp
+
+    @app.post("/auth/logout", include_in_schema=False)
+    def logout(request: Request):
+        accounts.end_session(request.cookies.get(SESSION_COOKIE))
+        resp = RedirectResponse("/", status_code=303)
+        resp.delete_cookie(SESSION_COOKIE, path="/")
+        return resp
+
+    @app.get("/auth/me")
+    def me(request: Request):
+        u = viewer(request)
+        if u is None:
+            return JSONResponse({"signed_in": False, "accounts_enabled": accounts.enabled})
+        return {"signed_in": True, "username": u.username, "name": u.display_name, "admin": u.is_admin}
+
+    @app.get("/account", response_class=HTMLResponse)
+    def account_page(request: Request):
+        u = viewer(request)
+        if u is None:
+            return RedirectResponse("/auth/login?next=/account", status_code=303)
+        conn = repo.db.connect()
+        owned = [dict(r) for r in conn.execute(
+            "SELECT name, type, format, visibility FROM repositories WHERE owner_id=? ORDER BY name", (u.id,))]
+        member = [dict(r) for r in conn.execute(
+            "SELECT r.name, r.type, r.format, r.visibility, m.role FROM repository_members m"
+            " JOIN repositories r ON r.id=m.repository_id WHERE m.user_id=? ORDER BY r.name", (u.id,))]
+        return templates.TemplateResponse(request, "account.html", {"u": u, "owned": owned, "member": member})
 
     return app
 

@@ -16,6 +16,31 @@ DEFAULT_PATHS = ("./alloy.toml", "/etc/alloy/alloy.toml")
 
 
 @dataclass
+class AccountsConfig:
+    """Sign-in through an OpenID Connect provider (TG11-Accounts). Off until issuer and client_id are set."""
+    issuer: str = ""
+    client_id: str = ""
+    client_secret: str = ""
+    client_secret_file: str = ""
+    scopes: list[str] = field(default_factory=lambda: ["openid", "profile", "email"])
+    provider_name: str = "TG11 Account"
+    # Who becomes a site admin on sign-in: listed subjects, or members of admin_group in groups_claim.
+    admin_subjects: list[str] = field(default_factory=list)
+    admin_group: str = ""
+    groups_claim: str = "groups"
+    session_days: int = 14
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.issuer and self.client_id)
+
+    def secret(self) -> str:
+        if self.client_secret_file:
+            return Path(self.client_secret_file).read_text().strip()
+        return self.client_secret
+
+
+@dataclass
 class Config:
     data_dir: Path = Path("/var/lib/alloy")
     public_url: str = "http://127.0.0.1:8000"
@@ -35,6 +60,7 @@ class Config:
     proxy_metadata_ttl: int = 300           # how long a cached Release/index is served before revalidating
     proxy_max_cache_bytes: int = 40 * 1024**3
     proxy_unused_days: int = 90             # drop cached files nobody asked for in this long
+    accounts: AccountsConfig = field(default_factory=AccountsConfig)
 
     @property
     def db_path(self) -> Path:
@@ -89,4 +115,9 @@ def from_dict(raw: dict) -> Config:
     for k in ("metadata_ttl", "max_cache_bytes", "unused_days"):
         if k in proxy:
             setattr(cfg, "proxy_" + k, int(proxy[k]))
+    accounts = raw.get("accounts", {})
+    for k in AccountsConfig.__dataclass_fields__:
+        if k in accounts:
+            setattr(cfg.accounts, k, accounts[k])
+    cfg.accounts.issuer = str(cfg.accounts.issuer).rstrip("/")
     return cfg

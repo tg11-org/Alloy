@@ -30,3 +30,16 @@ release_lifetime = 604800         # 7 days
 metadata_ttl = 300
 max_cache_bytes = 42949672960     # 40 GiB, least recently used files go first
 unused_days = 90
+
+[accounts]
+# Sign-in with TG11-Accounts (OpenID Connect). Sign-in stays off until issuer and client_id are set.
+# Register Alloy at the provider with redirect URI https://alloy.tg11.org/auth/callback. See docs/accounts.md.
+# issuer = "https://accounts.tg11.org"
+# client_id = "alloy"
+# client_secret_file = "/etc/alloy/oidc-client-secret"   # readable by the alloy user only
+# scopes = ["openid", "profile", "email"]
+# provider_name = "TG11 Account"
+# admin_subjects = []          # provider `sub` values that are Alloy admins
+# admin_group = ""             # or: members of this group (from the groups claim) are admins
+# groups_claim = "groups"
+# session_days = 14
