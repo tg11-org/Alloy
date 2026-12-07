@@ -7,8 +7,9 @@ import json
 import sys
 from pathlib import Path
 
-from .. import __version__, metadata as md
-from .api import DEFAULT_SERVER, Client, HTTPError
+from .. import __version__, formats, metadata as md
+from . import bundle
+from .api import DEFAULT_SERVER, Client, HTTPError, export_bundle, token_dir
 
 
 def _split(spec: str) -> tuple[str, str]:
@@ -22,12 +23,13 @@ def main(argv=None):
     ap = argparse.ArgumentParser(prog="alloyctl", description="Alloy client: verified downloads and publishing")
     ap.add_argument("--server", default=None, help=f"default {DEFAULT_SERVER} (or ALLOY_SERVER)")
     ap.add_argument("--token", help="publisher token (or ALLOY_TOKEN)")
+    ap.add_argument("--token-file", help=f"a .altoken file (default: the matching one in {token_dir()})")
     ap.add_argument("--version", action="version", version=f"alloyctl {__version__}")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     p = sub.add_parser("trust", help="pin the server's root of trust (once)")
     g = p.add_mutually_exclusive_group(required=True)
-    g.add_argument("--root", type=Path, help="root.json obtained out of band")
+    g.add_argument("--root", type=Path, help=".alroot (or root.json) obtained out of band")
     g.add_argument("--fingerprint", help="SHA-256 root fingerprint published by the operator")
 
     p = sub.add_parser("pull", help="download and verify: alloyctl pull misery-pack@stable")
@@ -58,6 +60,27 @@ def main(argv=None):
     p = sub.add_parser("delete", help="delete a version no channel points at")
     p.add_argument("spec")
 
+    p = sub.add_parser("export", help="save a verified release as one offline .alloy bundle")
+    p.add_argument("spec", help="package@channel or package@version")
+    p.add_argument("-o", "--out", help="default <package>-<version>.alloy")
+
+    for name, text in (("verify", "check an .alloy bundle offline"),
+                       ("install", "verify an .alloy bundle offline and extract its files")):
+        p = sub.add_parser(name, help=text)
+        p.add_argument("bundle", type=Path)
+        if name == "install":
+            p.add_argument("-o", "--out", default=".")
+        p.add_argument("--fingerprint", help="root fingerprint, if this machine has never run `alloyctl trust`")
+        p.add_argument("--allow-expired", action="store_true", help="accept expired signed metadata (old USB copies)")
+
+    p = sub.add_parser("token", help="manage .altoken files")
+    tsub = p.add_subparsers(dest="tcmd", required=True)
+    p = tsub.add_parser("save", help="save a token (from a file or stdin) as a .altoken in ~/.alloy")
+    p.add_argument("--name", required=True, help="e.g. misery-build")
+    p.add_argument("--from", dest="src", type=Path, help="existing token file (plain or .altoken); default stdin")
+    p.add_argument("--out", type=Path, help=f"default {token_dir()}/<name>.altoken")
+    p = tsub.add_parser("show", help="show which token alloyctl would use (never prints the secret)")
+
     p = sub.add_parser("apt-key", help="install the apt signing key, verified against the pinned root")
     p.add_argument("-o", "--out", default="/etc/apt/keyrings/alloy.asc")
 
@@ -77,7 +100,14 @@ def main(argv=None):
     args = ap.parse_args(argv)
     import os
 
-    c = Client(args.server or os.environ.get("ALLOY_SERVER") or DEFAULT_SERVER, token=args.token)
+    server = args.server or os.environ.get("ALLOY_SERVER")
+    if args.cmd in ("verify", "install") and not server:
+        try:
+            with bundle._open(args.bundle) as z:
+                server = json.loads(z.read("bundle.json"))["server"]
+        except (OSError, KeyError, ValueError, md.MetadataError) as e:
+            sys.exit(f"alloyctl: {e}")
+    c = Client(server or DEFAULT_SERVER, token=args.token, token_file=args.token_file)
     try:
         if args.cmd == "trust":
             r = c.bootstrap(args.root, args.fingerprint)
@@ -112,6 +142,39 @@ def main(argv=None):
             name, _, version = args.spec.partition("@")
             c.promote(name, version, args.channel)
             print(f"{name}:{args.channel} -> {version}")
+        elif args.cmd == "export":
+            name, ref = _split(args.spec)
+            out = args.out
+            if out is None:
+                version = c.resolve(c.manifest(name), ref)
+                out = f"{name}-{version}{formats.EXT_BUNDLE}"
+            info = export_bundle(c, name, ref, out)
+            print(f"wrote {out}: {info['package']}@{info['version']}, {len(info['files'])} file(s), verified")
+        elif args.cmd in ("verify", "install"):
+            if args.cmd == "verify":
+                v = bundle.verify(args.bundle, c.trust, args.fingerprint, args.allow_expired)
+            else:
+                v, paths = bundle.install(args.bundle, args.out, c.trust, args.fingerprint, args.allow_expired)
+            for w in v.warnings:
+                print(f"warning: {w}", file=sys.stderr)
+            print(f"verified  {v.info['package']}@{v.info['version']}  root v{v.root['version']}  "
+                  f"manifest v{v.manifest['version']}  exported {v.info['exported']}")
+            for a in v.assets:
+                print(f"  {a['sha256']}  {a['name']}")
+            if args.cmd == "install":
+                for p in paths:
+                    print(f"installed {p}")
+        elif args.cmd == "token":
+            if args.tcmd == "save":
+                raw = args.src.read_text(encoding="utf-8-sig") if args.src else sys.stdin.read()
+                tok = formats.TokenFile.loads(raw)
+                tok.name = tok.name or args.name
+                tok.server = tok.server or c.server
+                out = args.out or token_dir() / f"{args.name}{formats.EXT_TOKEN}"
+                tok.save(out)
+                print(f"saved {out} for {tok.server}")
+            else:
+                print("token found" if c.token else f"no token for {c.server}")
         elif args.cmd == "delete":
             name, _, version = args.spec.partition("@")
             c.delete(name, version)
@@ -130,7 +193,7 @@ def main(argv=None):
         elif args.cmd == "apt-copy":
             r = c.apt_copy(args.repository, args.package, args.version, args.source, args.dest)
             print(f"copied {r['copied']} file(s) to {args.dest}")
-    except (md.MetadataError, HTTPError, OSError) as e:
+    except (md.MetadataError, HTTPError, OSError, formats.FormatError) as e:
         sys.exit(f"alloyctl: {e}")
 
 

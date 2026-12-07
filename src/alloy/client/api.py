@@ -21,7 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Iterable
 
-from .. import __version__, crypto
+from .. import __version__, crypto, formats
 from .trust import TrustError, TrustStore
 
 DEFAULT_SERVER = "https://alloy.tg11.org"
@@ -103,14 +103,60 @@ class _Multipart:
                 yield p
 
 
+def token_dir() -> Path:
+    """Where .altoken files live: ~/.alloy (a plain home folder, so sandboxed apps such as the
+    Store build of a desktop app do not redirect it the way they redirect AppData)."""
+    return Path(os.environ.get("ALLOY_TOKEN_DIR") or Path.home() / ".alloy")
+
+
+def find_token(server: str, token_file: str | os.PathLike | None = None) -> str | None:
+    """Token lookup order: explicit file, ALLOY_TOKEN, ALLOY_TOKEN_FILE, then the one
+    ~/.alloy/*.altoken whose server matches (or the only one that names no server)."""
+    if token_file:
+        return formats.TokenFile.load(token_file).token
+    if os.environ.get("ALLOY_TOKEN"):
+        return os.environ["ALLOY_TOKEN"].strip()
+    if os.environ.get("ALLOY_TOKEN_FILE"):
+        return formats.TokenFile.load(os.environ["ALLOY_TOKEN_FILE"]).token
+    d = token_dir()
+    if not d.is_dir():
+        return None
+    matches, unnamed = [], []
+    for p in sorted(d.glob("*" + formats.EXT_TOKEN)):
+        try:
+            tf = formats.TokenFile.load(p)
+        except (OSError, formats.FormatError):
+            continue
+        if tf.server and tf.server.rstrip("/") == server:
+            matches.append(tf)
+        elif not tf.server:
+            unnamed.append(tf)
+    if len(matches) == 1:
+        return matches[0].token
+    if len(matches) > 1:
+        raise TrustError(f"several .altoken files in {d} match {server}; pick one with --token-file")
+    return unnamed[0].token if len(unnamed) == 1 else None
+
+
 class Client:
     def __init__(self, server: str = DEFAULT_SERVER, state_dir: Path | None = None, transport=None,
-                 token: str | None = None):
+                 token: str | None = None, token_file: str | os.PathLike | None = None):
         self.server = server.rstrip("/")
         self.t = transport or UrllibTransport(self.server)
         slug = hashlib.sha256(self.server.encode()).hexdigest()[:12]
         self.trust = TrustStore(state_dir or config_dir() / "trust" / slug)
-        self.token = token or os.environ.get("ALLOY_TOKEN")
+        self._token = token
+        self._token_file = token_file
+
+    @property
+    def token(self) -> str | None:
+        if self._token is None:
+            self._token = find_token(self.server, self._token_file)
+        return self._token
+
+    @token.setter
+    def token(self, value: str | None) -> None:
+        self._token = value
 
     # --- trust -----------------------------------------------------------------------------
     def _get(self, path: str) -> bytes | None:
@@ -123,14 +169,14 @@ class Client:
 
     def bootstrap(self, root_file: Path | None = None, fingerprint: str | None = None) -> dict:
         if root_file is not None:
-            env = json.loads(Path(root_file).read_text())
+            env = formats.load_root(root_file)
         elif fingerprint:
             body = self._get("/v1/metadata/1.root.json")
             if body is None:
                 raise TrustError("server has no root v1")
             env = json.loads(body)
         else:
-            raise TrustError("give a root.json file or the root fingerprint")
+            raise TrustError("give a .alroot file or the root fingerprint")
         self.trust.bootstrap(env, fingerprint)
         return self.refresh()
 
@@ -144,6 +190,9 @@ class Client:
         return {"root": root, "timestamp": ts}
 
     def manifest(self, package: str, refreshed: dict | None = None) -> dict:
+        return self._manifest_with_body(package, refreshed)[0]
+
+    def _manifest_with_body(self, package: str, refreshed: dict | None = None) -> tuple[dict, bytes]:
         r = refreshed or self.refresh()
         entry = r["timestamp"]["manifests"].get(package)
         if entry is None:
@@ -151,7 +200,7 @@ class Client:
         body = self._get(f"/v1/metadata/packages/{package}/{entry['version']}.json")
         if body is None:
             raise TrustError(f"manifest for {package} missing")
-        return self.trust.verify_manifest(r["root"], r["timestamp"], package, body)
+        return self.trust.verify_manifest(r["root"], r["timestamp"], package, body), body
 
     @staticmethod
     def resolve(manifest: dict, ref: str) -> str:
@@ -204,7 +253,7 @@ class Client:
     # --- write -----------------------------------------------------------------------------
     def _auth(self) -> dict:
         if not self.token:
-            raise TrustError("no token: set ALLOY_TOKEN or pass --token")
+            raise TrustError(f"no token: put a .altoken file in {token_dir()}, set ALLOY_TOKEN, or pass --token-file")
         return {"Authorization": f"Bearer {self.token}"}
 
     def _check(self, status: int, body: bytes) -> dict:
@@ -275,3 +324,45 @@ class Client:
                                       json.dumps({"package": package, "version": version, "from": src}).encode(),
                                       {**self._auth(), "Content-Type": "application/json"})
         return self._check(status, resp)
+
+# --- .alloy offline bundles -----------------------------------------------------------------
+
+def _download_to(client: "Client", package: str, version: str, asset: dict, dest_dir: Path) -> Path:
+    fd, tmp = tempfile.mkstemp(dir=dest_dir, prefix=".alloy-")
+    with os.fdopen(fd, "wb") as f:
+        status = client.t.download(
+            f"/files/{package}/{urllib.parse.quote(version)}/{urllib.parse.quote(asset['name'])}", f)
+    if status != 200:
+        os.unlink(tmp)
+        raise HTTPError(status, f"download of {asset['name']} failed")
+    return Path(tmp)
+
+
+def export_bundle(client: "Client", package: str, ref: str, out: Path | str) -> dict:
+    """Verify a release online, then write it with its whole trust chain to one .alloy file."""
+    from . import bundle
+
+    refreshed = client.refresh()
+    manifest, body = client._manifest_with_body(package, refreshed)
+    version = client.resolve(manifest, ref)
+    roots = []
+    for v in range(1, refreshed["root"]["version"] + 1):
+        rb = client._get(f"/v1/metadata/{v}.root.json")
+        if rb is None:
+            raise TrustError(f"server is missing root v{v}")
+        roots.append(rb)
+    ts = client._get("/v1/metadata/timestamp.json") or b""
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    work = Path(tempfile.mkdtemp(dir=out.parent, prefix=".alloy-export-"))
+    try:
+        files = []
+        for a in manifest["versions"][version]["assets"]:
+            p = _download_to(client, package, version, a, work)
+            if p.stat().st_size != a["size"] or bundle.sha256_file(p) != a["sha256"]:
+                raise TrustError(f"{a['name']}: size or SHA-256 does not match the signed manifest")
+            files.append((a["name"], p))
+        info = bundle.write(out, client.server, package, version, ref, roots, body, ts, files)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return info
