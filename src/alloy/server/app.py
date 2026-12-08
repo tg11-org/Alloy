@@ -7,6 +7,7 @@ import contextlib
 import ipaddress
 import json
 import logging
+import urllib.parse
 from pathlib import Path
 
 import httpx
@@ -19,7 +20,7 @@ from markdown_it import MarkdownIt
 from .. import __version__
 from ..openpgp import armored_keyring, keyring
 from ..config import Config
-from . import auth, browse, highlight
+from . import auth, browse, highlight, personal
 from .accounts import Accounts, LoginFailed, SESSION_COOKIE, STATE_COOKIE, can_read, check_package_readable, \
     readable_repo_ids, safe_next
 from .service import AlloyError, Forbidden, NotFound, Repository, Upload
@@ -474,18 +475,147 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             return JSONResponse({"signed_in": False, "accounts_enabled": accounts.enabled})
         return {"signed_in": True, "username": u.username, "name": u.display_name, "admin": u.is_admin}
 
-    @app.get("/account", response_class=HTMLResponse)
-    def account_page(request: Request):
-        u = viewer(request)
-        if u is None:
-            return RedirectResponse("/auth/login?next=/account", status_code=303)
+    def account_context(request: Request, u) -> dict:
         conn = repo.db.connect()
         owned = [dict(r) for r in conn.execute(
             "SELECT name, type, format, visibility FROM repositories WHERE owner_id=? ORDER BY name", (u.id,))]
         member = [dict(r) for r in conn.execute(
             "SELECT r.name, r.type, r.format, r.visibility, m.role FROM repository_members m"
             " JOIN repositories r ON r.id=m.repository_id WHERE m.user_id=? ORDER BY r.name", (u.id,))]
-        return templates.TemplateResponse(request, "account.html", {"u": u, "owned": owned, "member": member})
+        return {"u": u, "owned": owned, "member": member, "tokens": personal.list_for(conn, u.id),
+                "writable": personal.writable_repos(conn, u), "csrf": personal.csrf_token(request.cookies.get(SESSION_COOKIE)),
+                "expiry_choices": personal.EXPIRY_CHOICES, "default_expiry": personal.DEFAULT_EXPIRY,
+                "actions": personal.ACTIONS}
+
+    @app.get("/account", response_class=HTMLResponse)
+    def account_page(request: Request):
+        u = viewer(request)
+        if u is None:
+            return RedirectResponse("/auth/login?next=/account", status_code=303)
+        return templates.TemplateResponse(request, "account.html", account_context(request, u))
+
+    # --- personal tokens (like GitHub's personal access tokens) ----------------------------------
+    @app.post("/account/tokens", response_class=HTMLResponse, include_in_schema=False)
+    def account_token_create(request: Request, csrf: str = Form(""), name: str = Form(""),
+                             actions: list[str] = Form([]), pattern: str = Form("*"),
+                             repos: list[int] = Form([]), days: int = Form(personal.DEFAULT_EXPIRY)):
+        u = viewer(request)
+        if u is None:
+            return RedirectResponse("/auth/login?next=/account", status_code=303)
+        ctx_extra: dict = {"form": {"name": name, "actions": actions, "pattern": pattern, "repos": repos, "days": days}}
+        status = 200
+        try:
+            personal.check_csrf(request.cookies.get(SESSION_COOKIE), csrf)
+            with repo.db.connect() as conn:
+                token, info = personal.create(conn, u, name, actions, pattern, repos, days, client_ip(request))
+            ctx_extra = {"new_token": token, "new_info": info}
+        except AlloyError as e:
+            ctx_extra["error"] = str(e)
+            status = e.status
+        ctx = account_context(request, u)
+        ctx.update(ctx_extra)
+        resp = templates.TemplateResponse(request, "account.html", ctx, status_code=status)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/account/tokens/{token_id}/revoke", include_in_schema=False)
+    def account_token_revoke(request: Request, token_id: int, csrf: str = Form("")):
+        u = viewer(request)
+        if u is None:
+            return RedirectResponse("/auth/login?next=/account", status_code=303)
+        personal.check_csrf(request.cookies.get(SESSION_COOKIE), csrf)
+        with repo.db.connect() as conn:
+            personal.revoke(conn, u, token_id, client_ip(request))
+        return RedirectResponse("/account#tokens", status_code=303)
+
+    @app.get("/v1/tokens/current")
+    def token_current(authorization: str | None = Header(None)):
+        """Who this bearer token is: name, user, scopes, repositories, expiry. Never the secret."""
+        p = principal(authorization)
+        return personal.describe_principal(repo.db.connect(), p)
+
+    @app.delete("/v1/tokens/current")
+    def token_revoke_current(request: Request, authorization: str | None = Header(None)):
+        """`alloyctl logout`: a token can always revoke itself."""
+        p = principal(authorization)
+        with repo.db.connect() as conn:
+            conn.execute("UPDATE tokens SET revoked=1 WHERE id=?", (p.token_id,))
+            repo.audit(conn, p.actor, "token.revoke", p.name, {"self": True}, client_ip(request))
+        return {"revoked": p.name}
+
+    # --- alloyctl login (device authorization against this Alloy, signed in with TG11-Accounts) ---
+    def require_accounts():
+        if not accounts.enabled:
+            raise NotFound("sign-in is not set up on this server")
+
+    @app.post("/v1/cli/login")
+    async def cli_login_start(request: Request):
+        require_accounts()
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        with repo.db.connect() as conn:
+            r = personal.start_login(conn, str((body or {}).get("client_name", "")), client_ip(request))
+        r["verification_uri"] = f"{cfg.public_url}/cli/activate"
+        r["verification_uri_complete"] = f"{cfg.public_url}/cli/activate?code={r['user_code']}"
+        return JSONResponse(r, headers={"Cache-Control": "no-store"})
+
+    @app.post("/v1/cli/login/token")
+    async def cli_login_poll(request: Request):
+        require_accounts()
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        try:
+            with repo.db.connect() as conn:
+                r = personal.poll(conn, str((body or {}).get("device_code", "")), client_ip(request))
+        except personal.LoginPending as e:
+            return JSONResponse({"error": e.code, "error_description": str(e)}, status_code=400,
+                                headers={"Cache-Control": "no-store"})
+        r["server"] = cfg.public_url
+        return JSONResponse(r, headers={"Cache-Control": "no-store"})
+
+    @app.get("/cli/activate", response_class=HTMLResponse, include_in_schema=False)
+    def cli_activate_page(request: Request, code: str = ""):
+        if not accounts.enabled:
+            return login_error(request, "Sign-in is not set up on this server yet.", 404)
+        u = viewer(request)
+        if u is None:
+            c = personal.normalize_user_code(code)
+            nxt = "/cli/activate" + (f"?code={c}" if c else "")
+            return RedirectResponse("/auth/login?" + urllib.parse.urlencode({"next": nxt}), status_code=303)
+        conn = repo.db.connect()
+        login = personal.pending(conn, code) if code else None
+        ctx = account_context(request, u)
+        ctx.update({"code": personal.normalize_user_code(code) or code, "login": login,
+                    "unknown": bool(code) and login is None})
+        resp = templates.TemplateResponse(request, "cli_activate.html", ctx)
+        resp.headers["Cache-Control"] = "no-store"
+        return resp
+
+    @app.post("/cli/activate", response_class=HTMLResponse, include_in_schema=False)
+    def cli_activate(request: Request, csrf: str = Form(""), code: str = Form(""), decision: str = Form(""),
+                     name: str = Form(""), actions: list[str] = Form([]), pattern: str = Form("*"),
+                     repos: list[int] = Form([]), days: int = Form(personal.DEFAULT_EXPIRY)):
+        u = viewer(request)
+        if u is None:
+            return RedirectResponse("/auth/login?next=/cli/activate", status_code=303)
+        personal.check_csrf(request.cookies.get(SESSION_COOKIE), csrf)
+        try:
+            with repo.db.connect() as conn:
+                row = personal.decide(conn, u, code, decision == "approve", name, actions, pattern, repos, days,
+                                      client_ip(request))
+        except AlloyError as e:
+            ctx = account_context(request, u)
+            conn = repo.db.connect()
+            ctx.update({"code": personal.normalize_user_code(code) or code, "login": personal.pending(conn, code),
+                        "unknown": personal.pending(conn, code) is None, "error": str(e),
+                        "form": {"name": name, "actions": actions, "pattern": pattern, "repos": repos, "days": days}})
+            return templates.TemplateResponse(request, "cli_activate.html", ctx, status_code=e.status)
+        return templates.TemplateResponse(request, "cli_done.html",
+                                          {"approved": decision == "approve", "client_name": row["client_name"]})
 
     return app
 

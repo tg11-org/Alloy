@@ -81,6 +81,13 @@ def main(argv=None):
     p.add_argument("--out", type=Path, help=f"default {token_dir()}/<name>.altoken")
     p = tsub.add_parser("show", help="show which token alloyctl would use (never prints the secret)")
 
+    p = sub.add_parser("login", help="sign in with your account in a browser and save a personal token")
+    p.add_argument("--name", help="token name shown on your account page (default: alloyctl on <this host>)")
+    p.add_argument("--out", type=Path, help=f"where to save it (default {token_dir()}/<name>.altoken)")
+    p.add_argument("--no-browser", action="store_true", help="only print the link, don't try to open a browser")
+    sub.add_parser("logout", help="revoke the token alloyctl uses for this server and delete its file")
+    sub.add_parser("whoami", help="show which account, repositories and scopes the current token has")
+
     p = sub.add_parser("apt-key", help="install the apt signing key, verified against the pinned root")
     p.add_argument("-o", "--out", default="/etc/apt/keyrings/alloy.asc")
 
@@ -179,6 +186,23 @@ def main(argv=None):
             name, _, version = args.spec.partition("@")
             c.delete(name, version)
             print(f"deleted {name}@{version}")
+        elif args.cmd == "login":
+            _login(c, args)
+        elif args.cmd == "whoami":
+            w = c.whoami()
+            who = f"{w['user']} (personal token)" if w.get("user") else "server token"
+            print(f"{c.server}: {w['name']}, {who}")
+            print(f"  scopes:       {' '.join(w['scopes'])}")
+            if w.get("repositories") is not None:
+                print(f"  repositories: {', '.join(w['repositories']) or '(none it may still use)'}")
+            print(f"  expires:      {w.get('expires') or 'never'}")
+        elif args.cmd == "logout":
+            r = c.revoke_current()
+            gone = _forget_token_files(c.server, c.token)
+            if args.token_file and Path(args.token_file).is_file():
+                Path(args.token_file).unlink()
+                gone.append(Path(args.token_file))
+            print(f"revoked {r['revoked']}" + (f"; deleted {', '.join(str(p) for p in gone)}" if gone else ""))
         elif args.cmd == "apt-key":
             fprs, body = c.apt_key()
             out = Path(args.out)
@@ -197,6 +221,60 @@ def main(argv=None):
             print(f"copied {r['copied']} file(s) to {args.dest}")
     except (md.MetadataError, HTTPError, OSError, formats.FormatError) as e:
         sys.exit(f"alloyctl: {e}")
+
+
+def _login(c: Client, args) -> None:
+    import re
+    import socket
+    import webbrowser
+
+    name = args.name or f"alloyctl on {socket.gethostname()}"[:64]
+
+    def show(start):
+        print(f"Open {start['verification_uri']} and enter the code:\n\n    {start['user_code']}\n")
+        print(f"(direct link: {start['verification_uri_complete']})")
+        if not args.no_browser:
+            try:
+                webbrowser.open(start["verification_uri_complete"])
+            except Exception:  # a headless box has no browser; the link above is enough
+                pass
+        print("Waiting for you to approve it in the browser...", flush=True)
+
+    info = c.login(name, on_code=show)
+    out = args.out or token_dir() / (re.sub(r"[^A-Za-z0-9._-]+", "-", info["name"]).strip("-") + formats.EXT_TOKEN)
+    formats.TokenFile(info["token"], c.server, info["name"], info["scopes"]).save(out)
+    print(f"signed in as {info['user']}: token {info['name']!r} for {', '.join(info['repositories'])}"
+          f" ({' '.join(info['scopes'])}), expires {info.get('expires') or 'never'}")
+    print(f"saved {out}")
+    others = [p for p in _matching_token_files(c.server) if p.resolve() != Path(out).resolve()]
+    if others:
+        print(f"note: {', '.join(str(p) for p in others)} also hold(s) a token for {c.server}; alloyctl will ask you to"
+              f" pick one with --token-file until only one is left (alloyctl logout --token-file OLD removes one)")
+
+
+def _matching_token_files(server: str) -> list[Path]:
+    d = token_dir()
+    out = []
+    for p in sorted(d.glob("*" + formats.EXT_TOKEN)) if d.is_dir() else []:
+        try:
+            tf = formats.TokenFile.load(p)
+        except (OSError, formats.FormatError):
+            continue
+        if tf.server and tf.server.rstrip("/") == server:
+            out.append(p)
+    return out
+
+
+def _forget_token_files(server: str, token: str | None) -> list[Path]:
+    gone = []
+    for p in _matching_token_files(server):
+        try:
+            if formats.TokenFile.load(p).token == token:
+                p.unlink()
+                gone.append(p)
+        except (OSError, formats.FormatError):
+            pass
+    return gone
 
 
 if __name__ == "__main__":

@@ -15,4 +15,39 @@ Alloy admin can assign one to you.</p>{% endif %}</div>
   {% for r in member %}<tr><td><a href="/browse/{{ r.name }}/">{{ r.name }}</a></td>
     <td class="muted">{{ r.type }} {{ r.format }}</td><td class="muted">{{ r.role }}</td></tr>{% endfor %}
 </table></div>{% endif %}
+
+<h2 id="tokens">Personal tokens</h2>
+{% if new_token %}<div class="notice"><strong>Token “{{ new_info.name }}” created.</strong> Copy it now; Alloy keeps only a hash and
+can't show it again.
+<div class="secret" style="margin:10px 0">{{ new_token }}</div>
+Save it for alloyctl (paste the token when asked):
+<div class="cmd">alloyctl token save --name {{ new_info.name|replace(' ', '-') }}</div></div>{% endif %}
+{% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+<div class="panel">
+<p class="muted" style="margin-top:0">Like GitHub's personal access tokens: for <code>alloyctl publish</code>, <code>promote</code>,
+<code>apt-upload</code> and tools that wrap it. A token works only in the repositories you pick, and only while your account
+still has write access there. Quickest from a terminal: <code>alloyctl login</code>.</p>
+{% if tokens %}<table>
+  <tr><th>Name</th><th>Repositories</th><th>Scopes</th><th>Expires</th><th>Last used</th><th></th></tr>
+  {% for t in tokens %}<tr>
+    <td>{{ t.name }}{% if t.state != 'active' %} <span class="pill test">{{ t.state }}</span>{% endif %}</td>
+    <td>{{ t.repositories|join(', ') }}</td>
+    <td class="hash">{{ t.scopes|join(' ') }}</td>
+    <td class="muted">{{ (t.expires or 'never')[:10] }}</td>
+    <td class="muted">{{ (t.last_used or 'never')[:16]|replace('T', ' ') }}</td>
+    <td>{% if t.state == 'active' %}<form method="post" action="/account/tokens/{{ t.id }}/revoke" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Revoke</button></form>{% endif %}</td>
+  </tr>{% endfor %}
+</table>{% endif %}
+{% if writable %}
+<details {% if error or not tokens %}open{% endif %} style="margin-top:14px"><summary style="cursor:pointer">New token</summary>
+<form class="stack" method="post" action="/account/tokens" style="margin-top:12px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label class="field">Name <input type="text" name="name" value="{{ (form or {}).name or '' }}" placeholder="e.g. laptop, work-wsl, ci" required></label>
+  {% include "_token_fields.html" %}
+  <div><button class="btn" type="submit">Create token</button></div>
+</form></details>
+{% else %}<p class="muted">To make a token you need to own, or have write access to, a repository. An Alloy admin can
+make you a repository's owner with <code>alloy repo set NAME --owner {{ u.username }}</code>.</p>{% endif %}
+</div>
 {% endblock %}

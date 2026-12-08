@@ -341,6 +341,8 @@ class Repository:
                 repo = conn.execute("SELECT * FROM repositories WHERE name=?", (repo_name,)).fetchone()
                 if repo is None or repo["type"] != "hosted" or repo["format"] != "raw":
                     raise NotFound(f"no hosted raw repository {repo_name}")
+                if not who.may_use_repo(repo["id"], "publish"):
+                    raise Forbidden(f"token may not publish to repository {repo_name}")
                 cur = conn.execute(
                     "INSERT INTO packages (name, repository_id, description, created) VALUES (?,?,?,?)",
                     (package, repo["id"], description or "", now),
@@ -349,6 +351,8 @@ class Repository:
                 self.audit(conn, who.actor, "package.create", package, {"repository": repo_name}, ip)
             else:
                 pkg_id = pkg["id"]
+                if not who.may_use_repo(pkg["repository_id"], "publish"):
+                    raise Forbidden(f"token may not publish {package}")
                 if repository and conn.execute(
                     "SELECT name FROM repositories WHERE id=?", (pkg["repository_id"],)
                 ).fetchone()["name"] != repository:
@@ -376,6 +380,12 @@ class Repository:
         return {"package": package, "version": version, "assets": [
             {"name": n, "sha256": d, "size": s} for n, d, s in stored]}
 
+    @staticmethod
+    def _check_repo_right(conn, who: Principal, pkg_id: int, action: str, package: str) -> None:
+        rid = conn.execute("SELECT repository_id FROM packages WHERE id=?", (pkg_id,)).fetchone()["repository_id"]
+        if not who.may_use_repo(rid, action):
+            raise Forbidden(f"token may not {action} {package}")
+
     def _check_new_version(self, conn, package: str, version: str) -> None:
         if conn.execute(
             "SELECT 1 FROM versions v JOIN packages p ON p.id=v.package_id WHERE p.name=? AND v.version=?",
@@ -396,6 +406,7 @@ class Repository:
             raise Forbidden(f"token may not move channels of {package}")
         with self.db.connect() as conn:
             pkg_id, vid = self._find_version(conn, package, version)
+            self._check_repo_right(conn, who, pkg_id, "promote", package)
             old = conn.execute(
                 "SELECT v.version FROM channels c JOIN versions v ON v.id=c.version_id WHERE c.package_id=? AND c.name=?",
                 (pkg_id, channel),
@@ -411,6 +422,7 @@ class Repository:
             raise Forbidden(f"token may not delete versions of {package}")
         with self.db.connect() as conn:
             pkg_id, vid = self._find_version(conn, package, version)
+            self._check_repo_right(conn, who, pkg_id, "delete", package)
             ch = [r["name"] for r in conn.execute("SELECT name FROM channels WHERE version_id=?", (vid,))]
             if ch:
                 raise Conflict(f"{package}@{version} is on channel(s) {', '.join(ch)}; move them first")

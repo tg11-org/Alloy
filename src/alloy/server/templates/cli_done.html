@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+{% block title %}alloyctl · {{ site_name }}{% endblock %}
+{% block body %}
+{% if approved %}<h1>alloyctl is signed in</h1>
+<p class="muted">Go back to your terminal: <code>{{ client_name }}</code> picks up its token in a few seconds.
+You can revoke it any time on your <a href="/account#tokens">account page</a>.</p>
+{% else %}<h1>Declined</h1><p class="muted">No token was made for <code>{{ client_name }}</code>.</p>{% endif %}
+{% endblock %}

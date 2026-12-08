@@ -84,3 +84,23 @@ pre.code-block .code-lang { position: absolute; top: 7px; right: 12px; font: 600
 pre.code-block::-webkit-scrollbar { height: 8px; }
 pre.code-block::-webkit-scrollbar-track { background: transparent; }
 pre.code-block::-webkit-scrollbar-thumb { background: #3a434d; border-radius: 8px; }
+
+/* forms: personal tokens, alloyctl login */
+form.stack { display: grid; gap: 14px; }
+form.stack label.field { display: grid; gap: 4px; font-size: 13px; color: var(--silver); }
+input[type=text], select { background: #0b0e11; color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  padding: 7px 10px; font: inherit; max-width: 420px; }
+input[type=text]:focus, select:focus { outline: 2px solid rgba(0,171,173,.5); border-color: var(--cyan); }
+fieldset { border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px 10px; margin: 0; }
+legend { color: var(--silver); font-size: 13px; padding: 0 4px; }
+.checks { display: flex; flex-wrap: wrap; gap: 6px 18px; }
+.checks label { display: inline-flex; align-items: center; gap: 6px; }
+button.btn { border: 0; cursor: pointer; font: inherit; font-weight: 600; }
+button.btn.ghost { background: transparent; color: var(--silver); border: 1px solid var(--line); }
+button.btn.ghost:hover { color: var(--text); border-color: var(--silver); }
+button.danger { background: none; border: 1px solid #5a2a2f; color: #ff9aa5; border-radius: 6px; padding: 2px 10px; cursor: pointer; font: inherit; font-size: 12px; }
+.notice { border-radius: 10px; padding: 12px 16px; margin: 14px 0; border: 1px solid rgba(0,171,173,.45); background: rgba(0,171,173,.08); }
+.notice.error { border-color: #7a3540; background: rgba(255,90,110,.08); color: #ffc2c9; }
+.secret { font-family: var(--mono); font-size: 14px; background: #0b0e11; border: 1px dashed var(--cyan); border-radius: 8px;
+  padding: 10px 12px; word-break: break-all; user-select: all; }
+.usercode { font-family: var(--mono); font-size: 30px; letter-spacing: .2em; color: var(--cyan); }
