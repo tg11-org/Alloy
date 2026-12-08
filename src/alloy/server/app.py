@@ -20,7 +20,7 @@ from markdown_it import MarkdownIt
 from .. import __version__
 from ..openpgp import armored_keyring, keyring
 from ..config import Config
-from . import auth, browse, highlight, personal
+from . import auth, browse, highlight, personal, site
 from .accounts import Accounts, LoginFailed, SESSION_COOKIE, STATE_COOKIE, can_read, check_package_readable, \
     readable_repo_ids, safe_next
 from .service import AlloyError, Forbidden, NotFound, Repository, Upload
@@ -106,6 +106,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         except ValueError:
             pass
         return ip
+
+    site.register(app, templates, repo, cfg, viewer, client_ip)
 
     def principal(authorization: str | None) -> auth.Principal:
         if not authorization or not authorization.lower().startswith("bearer "):

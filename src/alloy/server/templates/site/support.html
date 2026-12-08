@@ -1,0 +1,35 @@
+{% extends "site/_page.html" %}
+{% block page %}
+<h1>Contact support</h1>
+{% if sent %}
+<div class="notice">Thanks, your message is in. A person reads every one and replies by email, usually within a few days.</div>
+<p><a href="/">Back to packages</a></p>
+{% else %}
+<p>Found a bug, stuck on something, want a repository, or need to report a problem? Tell us what happened. The page you
+came from and the Alloy version are attached for us.</p>
+{% if error %}<div class="notice error">{{ error }}</div>{% endif %}
+<form method="post" action="/support" class="stack support-form">
+  <input type="hidden" name="from_page" value="{{ from_page }}">
+  <label class="field">What kind of message is this?
+    <select name="category">
+      {% for value, label in categories %}<option value="{{ value }}"{% if value == category %} selected{% endif %}>{{ label }}</option>{% endfor %}
+    </select>
+  </label>
+  <label class="field"><span>Your email <span class="muted small">(we reply here)</span></span>
+    <input type="email" name="email" required maxlength="320" value="{{ email }}" placeholder="you@example.com">
+  </label>
+  <label class="field">What happened?
+    <textarea name="message" rows="8" maxlength="{{ max_chars }}" required
+      placeholder="What you were doing, what you expected, and what happened instead. Exact commands and error messages help a lot.">{{ message }}</textarea>
+  </label>
+  <label class="hp" aria-hidden="true">Leave this empty <input type="text" name="website" tabindex="-1" autocomplete="off"></label>
+  <label class="hp" aria-hidden="true">Company <input type="text" name="company" tabindex="-1" autocomplete="off"></label>
+  <div class="row">
+    <button type="submit" class="btn">Send message</button>
+    <span class="muted small">Or email <a href="mailto:{{ support_email }}">{{ support_email }}</a> directly.{% if security_email != support_email %}
+      Security problems: <a href="mailto:{{ security_email }}">{{ security_email }}</a>.{% endif %}</span>
+  </div>
+</form>
+{% if from_page %}<p class="muted small">Reporting about: <code>{{ from_page }}</code></p>{% endif %}
+{% endif %}
+{% endblock %}

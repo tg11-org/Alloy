@@ -1,0 +1,52 @@
+{% extends "site/_page.html" %}
+{% block page %}
+<h1>Third-Party Services</h1>
+<p>{{ site_name }} runs on TG11's own server and keeps its data there. These are the outside services it relies on or
+talks to, what each one sees, and when. The <a href="/privacy">privacy policy</a> is the canonical description of
+data handling.</p>
+
+<h2>Cloudflare</h2>
+<p>DNS for {{ public_url | replace("https://", "") }}, the encrypted tunnel to the server and protection against
+attacks. All traffic passes through Cloudflare, which sees request details (IP address, URL, headers) to deliver
+them. Cloudflare's own privacy policy applies to what it processes.</p>
+
+<h2>Hosting</h2>
+<p>The server is a virtual machine at Linode (Akamai). Files, the database and keys other than the offline root are
+stored on it.</p>
+
+<h2>TG11 Accounts</h2>
+<p>Sign-in uses TG11 Accounts over OpenID Connect. TG11 Accounts tells {{ site_name }} who you are (an identifier,
+username, display name and email). {{ site_name }} never sees your TG11 password, and TG11 Accounts cannot read
+{{ site_name }}'s database. It is optional: downloading from public repositories needs no account.</p>
+
+<h2>Proxy upstreams</h2>
+<p>Proxy repositories fetch from these upstreams when a file is not cached yet, from the server's own address. Your
+IP address is not passed on, except for Hugging Face model weights, described below.</p>
+{% if upstreams %}
+<table class="panel tight">
+  <tr><th>Repository</th><th>Kind</th><th>Upstream</th></tr>
+  {% for u in upstreams %}
+  <tr><td><code>{{ u.name }}</code></td><td>{{ u.format }}</td><td>{{ u.host }}</td></tr>
+  {% endfor %}
+</table>
+{% else %}
+<p class="muted">No public proxy repositories are configured on this server right now.</p>
+{% endif %}
+<p>Upstream content keeps its publishers' signatures and licences. apt checks the distribution's own keys exactly as
+it would without {{ site_name }}.</p>
+
+<h2>Hugging Face Hub</h2>
+<p>The Hugging Face proxy caches model and dataset metadata and small files. Files larger than the cache limit, which
+means model weights, are not relayed: your client receives a redirect to the Hub's CDN and downloads from it
+directly. Hugging Face therefore sees your IP address for those downloads, and its terms and privacy policy apply.
+If you use a Hugging Face token for gated models, it is sent on to the Hub with your requests and is not stored by
+{{ site_name }}.</p>
+
+<h2>GitHub</h2>
+<p>The source code is published on GitHub. {{ site_name }} does not send GitHub any data about you; links to the code
+simply go there.</p>
+
+<h2>What is not here</h2>
+<p>No analytics, advertising, tracking, error-reporting or email-marketing services. Support messages are stored on
+{{ site_name }}'s own server and answered by a person.</p>
+{% endblock %}

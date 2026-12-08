@@ -1,0 +1,53 @@
+## 0.6.0 — 2026-12-08
+
+**Site pages.** About, FAQ, Guidelines, Terms of Service, Privacy Policy, Third-Party Services, Status, Changelog and
+Contact / Support pages, linked from every page's footer. Terms, Privacy and Guidelines start at version 1.0.
+
+**Support form.** `/support` takes a message from anyone, signed in or not, with the page it was sent from and the
+Alloy version attached. Messages are stored on the server only (no mail service), listed with `alloy support list`
+and closed with `alloy support close`. Hidden honeypot fields and a per-address hourly limit keep spam out.
+
+**Status page.** `/status` checks the database, the signing root's expiry and the freshness of the signed timestamp,
+the three things that decide whether clients can update.
+
+## 0.5.0 — 2026-12-08
+
+**Personal tokens.** Signed-in users make their own tokens on the Account page, limited to chosen scopes,
+repositories and an expiry. A personal token can never do more than its owner currently may.
+
+**alloyctl login.** `alloyctl login` signs the CLI in through the browser with a short code on `/cli/activate`;
+`alloyctl whoami` and `alloyctl logout` go with it.
+
+## 0.4.0 — 2026-12-08
+
+**Hugging Face proxy.** `export HF_ENDPOINT=https://alloy.tg11.org/hf/huggingface` and `hf download`,
+`transformers` and vLLM go through Alloy. Repository info, file lists and small files are cached; model weights are
+handed out as a redirect to the Hub's CDN so they never fill the server's disk.
+
+## 0.3.0 — 2026-12-07
+
+**Sign-in with TG11 Accounts.** OpenID Connect sign-in, repository owners, members and private visibility.
+
+**Browse.** `/browse/` lists every file Alloy holds, including what the apt proxies have cached so far.
+
+**apt sources.** Every generated deb822 source says `Enabled: yes`; a `tg11-archive-keyring` package carries every
+certified apt key.
+
+**Key rollover.** Old online and apt keys keep verifying while new ones roll in, and the newest key verifies older
+artifacts. The root is renewed yearly with `alloy root renew`.
+
+## 0.2.0 — 2026-12-07
+
+**apt repositories.** Proxies for Ubuntu and Debian mirrors (upstream signatures untouched) and hosted repositories
+for TG11's own `.deb` files, signed with an Ed25519 OpenPGP key that the offline root certifies.
+
+**File formats.** `.alloy` signed offline bundles (`alloyctl export`, `verify`, `install`), `.alroot`, `.alkey` and
+`.altoken`.
+
+**Code colours.** Code blocks on package pages are highlighted, with a choice of colour themes in the footer.
+
+## 0.1.0 — 2026-12-07
+
+**First release.** Hosted raw repositories with immutable versions and channels, manifests signed with Ed25519 and
+SLH-DSA under a TUF-style offline root, scoped tokens, an audit log, download pages, and the verifying `alloyctl`
+client. Live at alloy.tg11.org.

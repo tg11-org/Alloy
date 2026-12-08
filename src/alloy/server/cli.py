@@ -426,6 +426,34 @@ def cmd_user_set(args):
     print(f"{args.username}: " + ", ".join(f"{k}={v}" for k, v in detail.items()))
 
 
+def cmd_support_list(args):
+    conn = _repo(args).db.connect()
+    where = "" if args.all else "WHERE status='open'"
+    rows = conn.execute(f"SELECT * FROM support_messages {where} ORDER BY id DESC LIMIT ?", (args.limit,)).fetchall()
+    if not rows:
+        print("no open support messages" if not args.all else "no support messages")
+    for r in rows:
+        print(f"#{r['id']}  {r['created']}  [{r['status']}] {r['category']}  {r['email']}  from {r['from_page'] or '-'}"
+              f"  ip {r['ip'] or '-'}  v{r['alloy_version']}")
+        if not args.short:
+            for line in r["message"].splitlines() or [""]:
+                print("    " + line)
+            print()
+
+
+def cmd_support_close(args):
+    with _repo(args).db.connect() as conn:
+        status = "open" if args.reopen else "closed"
+        n = conn.execute(f"UPDATE support_messages SET status=? WHERE id IN ({','.join('?' * len(args.ids))})",
+                         (status, *args.ids)).rowcount
+        if args.delete:
+            n = conn.execute(f"DELETE FROM support_messages WHERE id IN ({','.join('?' * len(args.ids))})",
+                             tuple(args.ids)).rowcount
+            status = "deleted"
+        _audit(conn, "support." + status, ",".join(map(str, args.ids)), {})
+    print(f"{n} message(s) {status}")
+
+
 def cmd_keys_generate_apt(args):
     repo = _repo(args)
     k = repo.apt.generate_key(args.uid, force=args.force, extra_entropy=_extra(args))
@@ -722,6 +750,18 @@ def main(argv=None):
     p.add_argument("--admin", choices=("on", "off"))
     p.add_argument("--disabled", choices=("on", "off"), help="on also ends their sessions")
     p.set_defaults(fn=cmd_user_set)
+
+    support = sub.add_parser("support", help="messages sent through the /support form").add_subparsers(dest="sub", required=True)
+    p = support.add_parser("list", help="newest first; open ones unless --all")
+    p.add_argument("--all", action="store_true")
+    p.add_argument("--short", action="store_true", help="one line each, without the message")
+    p.add_argument("--limit", type=int, default=50)
+    p.set_defaults(fn=cmd_support_list)
+    p = support.add_parser("close", help="mark messages handled (or --reopen, or --delete them)")
+    p.add_argument("ids", nargs="+", type=int)
+    p.add_argument("--reopen", action="store_true")
+    p.add_argument("--delete", action="store_true", help="remove them for good, e.g. on a deletion request")
+    p.set_defaults(fn=cmd_support_close)
 
     apt = sub.add_parser("apt", help="hosted apt repositories").add_subparsers(dest="sub", required=True)
     p = apt.add_parser("upload", help="add .deb files to a distribution")

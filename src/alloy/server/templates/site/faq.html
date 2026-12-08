@@ -1,0 +1,64 @@
+{% extends "site/_page.html" %}
+{% block page %}
+<h1>Frequently asked questions</h1>
+
+<h2>What is {{ site_name }}?</h2>
+<p>TG11's artifact repository. It hosts TG11's own packages (MISERY mods, tools, <code>.deb</code> files), and proxies
+apt mirrors and the Hugging Face Hub so machines install from one nearby place. The <a href="/about">about page</a>
+has the longer version.</p>
+
+<h2>Do I need an account to download?</h2>
+<p>No. Everything in a public repository downloads without signing in. An account is for publishing to your own
+repositories, seeing private ones you are a member of, and making tokens.</p>
+
+<h2>How do I install alloyctl and check what I download?</h2>
+<pre class="code-block"><code class="code">pip install "tg11-alloy @ git+{{ source_url }}"
+alloyctl trust --fingerprint {{ root_fingerprint or "<root fingerprint>" }}   # once
+alloyctl pull misery-tg11@stable -o mods/</code></pre>
+<p><code>trust</code> pins {{ site_name }}'s root of trust{% if root_fingerprint %} (the fingerprint above is root
+version 1, which every later root chains back to){% endif %}. After that, <code>pull</code> refuses any file whose
+hashes and signatures do not check out, and any metadata that is older than what it has already seen.</p>
+
+<h2>Why two signatures on everything?</h2>
+<p>Ed25519 is fast, small and well understood today. SLH-DSA (FIPS 205) is built only from hash functions and is
+expected to survive large quantum computers. Requiring both means an attacker has to break both, and if either one is
+ever broken, the other still holds while keys are rotated.</p>
+
+<h2>Can I install without a network connection?</h2>
+<p>Yes. <code>alloyctl export package@stable</code> writes one signed <code>.alloy</code> bundle; copy it by USB and
+<code>alloyctl install bundle.alloy -o dir/</code> verifies it against the pinned root with no network at all.</p>
+
+<h2>How do I use the apt repositories?</h2>
+<p>Each one has its own page with copy-paste setup, linked from the <a href="/">home page</a>. For the Ubuntu proxy,
+change only the <code>URIs:</code> line of your sources to {{ site_name }}; apt keeps checking Ubuntu's own
+signatures. For TG11's own packages, install the <code>tg11-archive-keyring</code> package, or fetch the key with
+<code>alloyctl apt-key</code>, which checks it against the signed root first.</p>
+
+<h2>How do I use the Hugging Face proxy?</h2>
+<pre class="code-block"><code class="code">export HF_ENDPOINT={{ public_url }}/hf/huggingface
+hf download &lt;org&gt;/&lt;model&gt;</code></pre>
+<p>Model cards, file lists and small files come from {{ site_name }}'s cache. Files over
+{{ (cfg.hf_max_file_bytes / 1048576) | round | int }} MiB (the weights) are handed to the Hub's own CDN, so they
+download straight to your machine instead of filling the server's disk. Gated models still need your own Hugging
+Face token.</p>
+
+<h2>Can I publish my own packages?</h2>
+<p>If you have a repository that you own or can write to, yes: sign in, make a personal token on your
+<a href="/account">account page</a> (or run <code>alloyctl login</code>), and publish with alloyctl. To get a repository,
+<a href="/support?category=publishing">ask support</a>.</p>
+
+<h2>Can I change or replace a version I already published?</h2>
+<p>No, versions are immutable, on purpose: a client that downloaded <code>1.2.0</code> yesterday and a client that
+downloads it tomorrow get the same bytes. Publish <code>1.2.1</code> and move the channel to it.</p>
+
+<h2>How long do proxy caches keep files?</h2>
+<p>A cached file is dropped after {{ cfg.proxy_unused_days }} days without a request, and the oldest files go first
+when the cache passes its size limit. Indexes are re-checked against the upstream every few minutes.</p>
+
+<h2>Is it free?</h2>
+<p>Yes. If that ever changes you will get notice first, and nothing you published gets held hostage.</p>
+
+<h2>Something is broken.</h2>
+<p>Check the <a href="/status">status page</a>, then tell us through <a href="/support?from_page=/faq">support</a>.
+It works without signing in, and it records the page you came from and the Alloy version for us.</p>
+{% endblock %}

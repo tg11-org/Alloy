@@ -1,0 +1,80 @@
+{% extends "site/_page.html" %}
+{% block page %}
+<h1>Terms of Service</h1>
+{% include "site/_policy_meta.html" %}
+<p>{{ site_name }} is operated by {{ operator }} ("we", "us"). By using {{ site_name }}, by browsing it, downloading
+from it, signing in or publishing to it, you agree to these terms. If you do not agree, please do not use the service.</p>
+
+<h2>1. Accounts and tokens</h2>
+<ul>
+  <li>Anyone may download from public repositories without an account. Signing in uses your TG11 account; we never
+    see its password.</li>
+  <li>Tokens (personal tokens, CLI logins and publish tokens) act as you. Keep them secret, give them the narrowest
+    scope that works, and revoke one as soon as you think it leaked. You are responsible for what is done with them.</li>
+  <li>You must meet the minimum age for digital consent where you live.</li>
+  <li>We may suspend an account or revoke a token that breaks these terms or endangers the service.</li>
+</ul>
+
+<h2>2. What you publish</h2>
+<ul>
+  <li>You keep the rights to what you publish. You give us only the permission the service needs: to store it, sign
+    its metadata, serve it to the people your repository's visibility allows, cache and back it up.</li>
+  <li>Only publish what you have the right to distribute, under a licence that lets others download it.</li>
+  <li>Versions are immutable. Fixing a mistake means publishing a new version. A deleted version's files go away, but
+    the signed history keeps its name and hashes, because that history is what stops rollback attacks.</li>
+  <li>A valid signature proves that a file is what was published here. It does not prove that the file is safe, works,
+    or is fit for any purpose. Decide for yourself what you run.</li>
+</ul>
+
+<h2>3. Proxied and mirrored content</h2>
+<p>Proxy repositories cache packages, models and files from their upstream publishers (for example Ubuntu, Debian and
+the Hugging Face Hub). That content belongs to its publishers, their licences and terms apply to it, and we make
+no promise about it. Gated or licence-restricted models stay subject to their own conditions. The upstreams in use
+are listed on the <a href="/third-party-services">Third-Party Services</a> page.</p>
+
+<h2>4. Acceptable use</h2>
+<p>Do not use {{ site_name }} to break the law, to distribute malware or stolen material, to impersonate another
+project, to attack the service or its users, or to consume bandwidth or storage in a way that degrades it for others.
+The <a href="/guidelines">guidelines</a> spell this out.</p>
+
+<h2>5. Takedowns</h2>
+<p>If something here infringes your rights, write to <a href="mailto:{{ support_email }}">{{ support_email }}</a> or
+use the <a href="/support?category=takedown">support form</a> with the URL and the reason. We may remove content
+that breaks these terms or the law, and we remove cached copies of upstream content that its publisher withdrew.</p>
+
+<h2>6. Availability</h2>
+<p>{{ site_name }} is provided "as is" and "as available". Features can change and there is no uptime guarantee.
+Interruptions are reported on the <a href="/status">status page</a> and notable changes in the
+<a href="/changelog">changelog</a>. Keep your own copies of anything you cannot afford to lose; <code>alloyctl
+export</code> writes a signed <code>.alloy</code> bundle of any version.</p>
+
+<h2>7. Fees</h2>
+<p>{{ site_name }} is currently free to use. If that ever changes, existing accounts get notice before any charge,
+and nothing you already published gets held hostage.</p>
+
+<h2>8. Ending it</h2>
+<p>You can stop using {{ site_name }} whenever you like and ask us to delete your account (see the
+<a href="/privacy">privacy policy</a>). We may suspend or end access if you break these terms or put the service or
+its users at risk.</p>
+
+<h2>9. Liability</h2>
+<p>To the fullest extent the law allows, TG11 LLC is not liable for indirect, incidental, special, consequential or
+punitive damages arising from your use of {{ site_name }}, and our total liability is limited to what you paid us for
+the service in the twelve months before the claim.</p>
+
+<h2>10. The software itself</h2>
+<p>The Alloy software is free software under the MIT licence. These terms cover the hosted service at
+{{ public_url | replace("https://", "") }}; the licence covers the code, and nothing here takes away a right the
+licence gives you.</p>
+
+<h2>11. Changes</h2>
+<p>We may update these terms. The version and date at the top change when we do, material changes are noted in the
+<a href="/changelog">changelog</a>, and continuing to use {{ site_name }} after that means the new terms apply.</p>
+
+<h2>12. Governing law</h2>
+<p>These terms are governed by the law of the operator's primary jurisdiction in the United States, except where
+non-waivable local consumer law says otherwise.</p>
+
+<h2>13. Contact</h2>
+<p><a href="mailto:{{ support_email }}">{{ support_email }}</a>, or the <a href="/support?from_page=/terms">support form</a>.</p>
+{% endblock %}

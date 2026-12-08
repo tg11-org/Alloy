@@ -47,6 +47,11 @@ class Config:
     host: str = "127.0.0.1"
     port: int = 8000
     site_name: str = "Alloy"
+    # Shown on the About, Terms, Privacy, Guidelines and Support pages.
+    operator: str = "TG11 LLC, doing business as VulpFin"
+    support_email: str = "support@tg11.org"
+    security_email: str = "support@tg11.org"
+    source_url: str = "https://github.com/tg11-org/alloy"
     # Signed metadata lifetimes, in seconds.
     timestamp_lifetime: int = 24 * 3600
     manifest_lifetime: int = 30 * 24 * 3600
@@ -102,7 +107,8 @@ def from_dict(raw: dict) -> Config:
     retention = raw.get("retention", {})
     if "data_dir" in storage:
         cfg.data_dir = Path(storage["data_dir"])
-    for k in ("public_url", "host", "port", "site_name", "max_upload_bytes", "trusted_proxies"):
+    for k in ("public_url", "host", "port", "site_name", "max_upload_bytes", "trusted_proxies",
+              "operator", "support_email", "security_email", "source_url"):
         if k in server:
             setattr(cfg, k, server[k])
     cfg.public_url = cfg.public_url.rstrip("/")

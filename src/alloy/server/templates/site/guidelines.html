@@ -1,0 +1,63 @@
+{% extends "site/_page.html" %}
+{% block page %}
+<h1>Guidelines</h1>
+{% include "site/_policy_meta.html" %}
+<p>Most people only download from {{ site_name }}, and for them this page is short: be a good guest. The rest covers
+the places where what you do reaches somebody else: publishing, repositories you share, tokens and the proxies.</p>
+
+<h2>Publishing</h2>
+<ul>
+  <li>Only publish what you have the right to distribute, and say what licence it is under.</li>
+  <li>Name things honestly. No package names that imitate another project, and no typo-squatting.</li>
+  <li>No malware, exploit kits aimed at people who did not ask for them, cryptominers, or stolen credentials, including
+    inside archives and installers.</li>
+  <li>Never publish secrets. Check a build for <code>.env</code> files, keys and tokens before it goes out: a published
+    version is immutable and may already be mirrored.</li>
+  <li>Use channels as intended: <code>test</code> for things that might break, <code>stable</code> for things people
+    should get by default.</li>
+  <li>Made a mistake? Publish a fixed version and move the channel. Ask support to delete a version only when it must
+    not be downloaded at all.</li>
+</ul>
+
+<h2>Repositories you share</h2>
+<ul>
+  <li>Give members the lowest role that works: <code>read</code> to download, <code>write</code> to publish.</li>
+  <li>Do not put somebody else's private information in a package or a description without their agreement.</li>
+  <li>A private repository is private from the public, not from its members or the site administrators.</li>
+</ul>
+
+<h2>Tokens</h2>
+<ul>
+  <li>One token per machine or job, with the narrowest scope, repositories and lifetime that work.</li>
+  <li>Never put a token in a public repository, a log or a screenshot. If one leaks, revoke it on the
+    <a href="/account">account page</a> first and ask questions afterwards.</li>
+  <li>Do not share your tokens or let other people publish as you.</li>
+</ul>
+
+<h2>Using the proxies</h2>
+<ul>
+  <li>The apt and Hugging Face proxies are there to make installs and downloads faster and more reliable for TG11
+    machines and the people who use them. Do not use them as a bulk mirror, a bandwidth relay or a way around an
+    upstream's rate limits.</li>
+  <li>Upstream terms still apply. Gated and licence-restricted models remain subject to their own conditions.</li>
+</ul>
+
+<h2>Being a good guest on the service</h2>
+<ul>
+  <li>No scraping at high rates, credential stuffing, or automated hammering of the API, the update checks or
+    <a href="/browse/">/browse/</a>. Clients that poll should do it minutes apart, not seconds.</li>
+  <li>No probing for vulnerabilities against the live service. If you find one, tell us: email
+    <a href="mailto:{{ security_email }}">{{ security_email }}</a> with enough detail to reproduce it, give us a reasonable
+    chance to fix it, and do not take other people's data while you look. A problem with the signature checks or the
+    key handling is exactly what we want to hear about.</li>
+</ul>
+
+<h2>What happens when something goes wrong</h2>
+<p>Most problems are a misunderstanding and end with an email. Beyond that, and in proportion to what happened: a
+warning, removal of the offending version or package, a revoked token, losing publishing rights, suspension of the
+account, and, for anything illegal or aimed at hurting people, immediate removal and a report where the law
+requires one. If you think we got it wrong, reply to the notice or write to <a href="/support">support</a>; a person reads it.</p>
+
+<p class="muted">These guidelines are not a complete list. We may act on behaviour that clearly harms the service or
+the people using it even if it is not written here word for word.</p>
+{% endblock %}

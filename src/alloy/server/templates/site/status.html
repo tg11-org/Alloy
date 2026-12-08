@@ -1,0 +1,29 @@
+{% extends "site/_page.html" %}
+{% block page %}
+<h1>Service status</h1>
+<div class="status-head {{ 'ok' if overall == 'OK' else 'bad' }}">
+  <span class="status-dot"></span><strong>{{ overall }}</strong>
+  <span class="muted">checked {{ checked }} &middot; Alloy {{ alloy_version }}</span>
+</div>
+<table class="panel tight status-table">
+  {% for c in checks %}
+  <tr><td><span class="pill {{ 'ok' if c.ok else ('bad' if c.ok is sameas false else 'test') }}">{{ 'OK' if c.ok else ('Problem' if c.ok is sameas false else 'Not set up') }}</span></td>
+      <td><strong>{{ c.name }}</strong><br><span class="muted">{{ c.detail }}</span></td></tr>
+  {% endfor %}
+</table>
+
+<h2>What this page checks</h2>
+<p>That the application is serving this page and its database answers; that the signing root is in date (an expired
+root makes every client refuse updates); and that the signed timestamp is fresh, which is what clients check first on
+every update. It reports a summary on purpose: detailed diagnostics stay with the operator.</p>
+
+<h2>What it cannot tell you</h2>
+<p>Whether an upstream such as the Ubuntu archive or the Hugging Face Hub is having an outage. A file that is not cached
+yet comes from the upstream, so a failure there shows up as an error on that download, not here. Check the upstream's
+own status page.</p>
+
+<h2>Where interruptions get announced</h2>
+<p>Planned work and anything notable that broke is written up in the <a href="/changelog">changelog</a>. For anything
+else, <a href="/support?from_page=/status">support</a> reaches a person and works without signing in.</p>
+<p class="muted">Machine-readable: <a href="/healthz">/healthz</a>.</p>
+{% endblock %}

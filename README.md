@@ -38,6 +38,11 @@ mirror's "Index of /" page, including what the apt proxies have cached so far. S
 (OpenID Connect) is built in and off until configured; repositories can have an owner, members and private
 visibility, the groundwork for personal hosted and proxy repositories.
 
+**Site pages**: About, FAQ, Guidelines, Terms, Privacy, Third-Party Services, Status (`/status`: database, root expiry,
+timestamp freshness), Changelog (`src/alloy/server/changelog.md`) and a Support form. Support messages stay on the
+server: `alloy support list` and `alloy support close <id>`. Contact addresses and the operator name are
+`[server]` settings in `alloy.toml`.
+
 Groups (one URL over hosted + proxy), other proxies (PyPI, npm, GitHub releases), the Windows feed, S3 storage
 and rate limits come next.
 
