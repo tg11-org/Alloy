@@ -498,9 +498,18 @@ def cmd_token_create(args):
 
 
 def cmd_token_list(args):
-    for r in _repo(args).db.connect().execute("SELECT * FROM tokens ORDER BY id"):
-        state = "revoked" if r["revoked"] else "active"
-        print(f"{r['id']:4}  {r['name']:24} {state:8} {r['scopes']}  last used {r['last_used'] or 'never'}")
+    conn = _repo(args).db.connect()
+    now = md.iso(md.utcnow())
+    users = {u["id"]: u["username"] for u in conn.execute("SELECT id, username FROM users")}
+    repos = {r["id"]: r["name"] for r in conn.execute("SELECT id, name FROM repositories")}
+    for r in conn.execute("SELECT * FROM tokens ORDER BY id"):
+        state = "revoked" if r["revoked"] else ("expired" if r["expires"] and r["expires"] <= now else "active")
+        owner = f"user:{users.get(r['user_id'], '?')}" if r["user_id"] is not None else "server"
+        where = ""
+        if r["repositories"]:
+            where = " in " + ",".join(repos.get(i, f"#{i}") for i in json.loads(r["repositories"]))
+        print(f"{r['id']:4}  {r['name']:24} {state:8} {owner:16} {r['scopes']}{where}"
+              f"  expires {(r['expires'] or 'never')[:10]}  last used {r['last_used'] or 'never'}")
 
 
 def cmd_token_revoke(args):

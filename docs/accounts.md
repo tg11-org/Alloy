@@ -64,9 +64,54 @@ tokens that may publish, promote or delete a package can also read it, so `alloy
 
 This is groundwork for personal repositories (Forge Foundation). Not done yet:
 
-* Users cannot create repositories or tokens themselves; an admin does it with `alloy repo create` and
-  `alloy repo set --owner`.
-* Member roles `write` and `admin` are stored but publishing still goes through API tokens and their scopes.
+* Users cannot create repositories themselves; an admin does it with `alloy repo create` and
+  `alloy repo set --owner`. (They can make their own tokens: see below.)
 * The signed `timestamp.json` lists every package name, private ones included, so a private raw repository
   hides its files but not its package names.
 * apt clients have no way to send a session; private apt repositories are browser-only for now.
+
+## Personal tokens and `alloyctl login`
+
+Like GitHub's personal access tokens: anyone who signed in can make tokens for the repositories they own or
+are a `write` / `admin` member of (site admins: any hosted repository). Two ways:
+
+* **Account page** (`/account`, "Personal tokens", "New token"): name, repositories, actions
+  (`publish`, `promote`, `delete`), package glob (default `*`), expiry (30, 90 or 365 days, or never). The
+  token is shown once; save it with `alloyctl token save --name NAME` (paste it) or put it in `ALLOY_TOKEN`.
+* **From a terminal**, no copy and paste:
+
+  ```
+  $ alloyctl login --name work-wsl
+  Open https://alloy.tg11.org/cli/activate and enter the code:
+
+      LTWK-VPJS
+
+  Waiting for you to approve it in the browser...
+  signed in as trentongage11: token 'work-wsl' for userpkg (publish:* promote:*), expires 2027-03-08
+  saved /home/gage/.alloy/work-wsl.altoken
+  ```
+
+  Open the link on any device (phone too), sign in with TG11-Accounts, check the code and machine name,
+  pick repositories and actions, Approve. It is a device authorization flow (RFC 8628 style) run by Alloy
+  itself, so it works over SSH and in WSL and needs nothing new on the TG11-Accounts side. The code lives
+  10 minutes; the token is handed out once.
+
+  `alloyctl whoami` shows the account, repositories, scopes and expiry of the token in use;
+  `alloyctl logout` revokes it on the server and deletes its file.
+
+What a personal token may do is its scopes **and** its owner's rights right now:
+
+* only in the repositories picked when it was made (a package that lives elsewhere is refused, even if the
+  glob matches);
+* only while the user still owns the repository or is a `write`/`admin` member; removing them, or
+  `alloy user set NAME --disabled on`, stops their tokens on the next request;
+* `delete` also needs owner or `admin` membership; the `admin` scope is never available;
+* expired or revoked tokens fail; the audit log records `user:<name>/token:<token name>`.
+
+Admin-made tokens (`alloy token create`) are unchanged: their scopes are all there is. `alloy token list`
+shows both kinds. Forms that change things carry a per-session CSRF token.
+
+API: `POST /v1/cli/login` `{"client_name"}` → `device_code`, `user_code`, `verification_uri(_complete)`,
+`interval`, `expires_in`; `POST /v1/cli/login/token` `{"device_code"}` → `400 {"error": "authorization_pending"
+| "slow_down" | "access_denied" | "expired_token"}` or `200 {"token", "name", "user", "scopes", "repositories",
+"expires"}`; `GET /v1/tokens/current` and `DELETE /v1/tokens/current` (bearer).

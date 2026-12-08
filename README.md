@@ -12,6 +12,7 @@ Phase 1 (this code) is enough for the MISERY mods:
   TUF-style offline root, online release/timestamp keys, versions and expiry against rollback and freeze attacks.
   See [docs/keys.md](docs/keys.md).
 * **Scoped tokens**: e.g. the build machine gets `publish:misery-*`; `promote:` and `delete:` are separate; `admin`.
+  Signed-in users make their own personal tokens for their repositories (Account page or `alloyctl login`).
   Only token hashes are stored. Every publish, promote, delete and prune is in the audit log.
 * **Download pages** per package (readme, versions, channels, changelog, hashes) and the update check
   `GET /v1/<package>/<channel>/latest`.
@@ -75,7 +76,9 @@ From Python:
     from alloy.client.api import Client
     Client("https://alloy.tg11.org").pull("misery-loader", "stable", "loader/")
 
-Publishing finds its token in `~/.alloy/*.altoken` (or `--token-file`, `ALLOY_TOKEN`).
+Publishing finds its token in `~/.alloy/*.altoken` (or `--token-file`, `ALLOY_TOKEN`). With sign-in set up,
+`alloyctl login` gets a personal token for your own repositories through the browser, like `gh auth login`;
+`alloyctl whoami` and `alloyctl logout` go with it ([docs/accounts.md](docs/accounts.md)).
 
 Every download is checked against the size and SHA-256 in a manifest whose signatures, version and expiry were
 verified first. A file that does not match is never moved into place.
@@ -96,6 +99,8 @@ verified first. A file that does not match is never moved into place.
 | GET | `/apt/<repo>/`, `/apt/<repo>/dists/...`, `/apt/<repo>/pool/...`, `/apt/keys/alloy.asc` | public |
 | GET | `/browse/`, `/browse/<repo>/<dir>/` (`?format=json` for JSON) | public |
 | GET | `/auth/login`, `/auth/callback`, `/auth/me`, `/account`; POST `/auth/logout` | sign-in |
+| POST | `/v1/cli/login`, `/v1/cli/login/token` (`alloyctl login`); GET/POST `/cli/activate`; POST `/account/tokens` | sign-in |
+| GET, DELETE | `/v1/tokens/current` | any token |
 
 "public" means: anyone, for public repositories. Private repositories answer 404 unless the browser is signed in
 as the owner, a member or an admin, or the request carries a token that may publish, promote or delete the package.

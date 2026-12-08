@@ -1,0 +1,21 @@
+{# Shared by the Account page and /cli/activate. `form` holds values to keep after an error. #}
+{% set f = form or {} %}
+<fieldset><legend>Repositories it may use</legend>
+  {% if writable %}<div class="checks">{% for r in writable %}
+    <label><input type="checkbox" name="repos" value="{{ r.id }}"
+      {% if (f.repos and r.id in f.repos) or (not f.repos and writable|length == 1) %}checked{% endif %}>
+      <code>{{ r.name }}</code> <span class="muted small">{{ r.format }} · {{ r.role }}</span></label>
+  {% endfor %}</div>
+  {% else %}<p class="muted">You don't own or have write access to any repository yet, so there's nothing to make a token
+  for. An Alloy admin can make you a repository's owner (<code>alloy repo set NAME --owner {{ u.username }}</code>).</p>{% endif %}
+</fieldset>
+<fieldset><legend>What it may do</legend><div class="checks">
+  {% for a in actions %}<label><input type="checkbox" name="actions" value="{{ a }}"
+    {% if (f.actions and a in f.actions) or (not f.actions and a in ('publish', 'promote')) %}checked{% endif %}> {{ a }}</label>{% endfor %}
+</div><p class="muted small" style="margin:6px 0 0">publish = upload new versions or .deb files · promote = move channels / copy between apt
+dists · delete = remove versions (repository owners and admins only)</p></fieldset>
+<label class="field">Packages (name or glob)
+  <input type="text" name="pattern" value="{{ f.pattern or '*' }}" placeholder="*" spellcheck="false"></label>
+<label class="field">Expires
+  <select name="days">{% for d in expiry_choices %}<option value="{{ d }}" {% if (f.days or default_expiry) == d %}selected{% endif %}>
+    {% if d %}in {{ d }} days{% else %}never{% endif %}</option>{% endfor %}</select></label>

@@ -288,7 +288,9 @@ class AptService:
         if not uploads:
             raise AlloyError("no .deb files given")
         with self.repo.db.connect() as conn:
-            self._hosted(conn, repo_name)
+            r = self._hosted(conn, repo_name)
+        if not who.may_use_repo(r["id"], "publish"):
+            raise Forbidden(f"token may not upload to {repo_name}")
         self.signing_key()
 
         stored = []
@@ -356,6 +358,8 @@ class AptService:
             raise Forbidden(f"token may not delete {package}")
         with self.repo.db.connect() as conn:
             r = self._hosted(conn, repo_name)
+            if not who.may_use_repo(r["id"], "delete"):
+                raise Forbidden(f"token may not delete from {repo_name}")
             q = "SELECT id, sha256, version, architecture, component FROM apt_packages WHERE repository_id=? AND dist=? AND package=?"
             args: list = [r["id"], dist, package]
             if version:
@@ -384,6 +388,8 @@ class AptService:
             raise Forbidden(f"token may not promote {package}")
         with self.repo.db.connect() as conn:
             r = self._hosted(conn, repo_name)
+            if not who.may_use_repo(r["id"], "promote"):
+                raise Forbidden(f"token may not promote in {repo_name}")
             rows = conn.execute("SELECT * FROM apt_packages WHERE repository_id=? AND dist=? AND package=? AND version=?",
                                 (r["id"], src, package, version)).fetchall()
             if not rows:

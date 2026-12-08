@@ -184,6 +184,23 @@ CREATE TABLE IF NOT EXISTS repository_members (
   role TEXT NOT NULL CHECK (role IN ('read', 'write', 'admin')),
   PRIMARY KEY (repository_id, user_id)
 );
+-- `alloyctl login` in flight (device authorization, RFC 8628 style). The CLI holds device_code
+-- (only its hash is stored); the person types user_code on /cli/activate while signed in.
+CREATE TABLE IF NOT EXISTS cli_logins (
+  device_hash TEXT PRIMARY KEY,
+  user_code TEXT NOT NULL UNIQUE,
+  client_name TEXT NOT NULL,
+  created TEXT NOT NULL,
+  expires TEXT NOT NULL,
+  ip TEXT,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'denied')),
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  token_name TEXT,
+  scopes TEXT,
+  repositories TEXT,
+  token_expires TEXT,
+  last_poll TEXT
+);
 """
 
 # Columns added to existing tables, by schema version.
@@ -192,9 +209,14 @@ MIGRATIONS = {
         ("repositories", "owner_id", "INTEGER REFERENCES users(id)"),
         ("repositories", "visibility", "TEXT NOT NULL DEFAULT 'public'"),
     ],
+    4: [
+        ("tokens", "user_id", "INTEGER REFERENCES users(id)"),   # personal token of this user
+        ("tokens", "repositories", "TEXT"),                       # JSON list of repository ids it may use
+        ("tokens", "expires", "TEXT"),
+    ],
 }
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 class Database:

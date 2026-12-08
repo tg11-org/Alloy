@@ -86,7 +86,8 @@ def check_package_readable(conn, user: User | None, package: str, principal=None
                      (package,)).fetchone()
     if r is None or can_read(conn, user, r):
         return
-    if principal is not None and any(principal.allows(a, package) for a in ("publish", "promote", "delete")):
+    if principal is not None and principal.may_use_repo(r["id"], "read") \
+            and any(principal.allows(a, package) for a in ("publish", "promote", "delete")):
         return
     raise NotFound(f"no package {package}")
 

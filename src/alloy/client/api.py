@@ -291,6 +291,59 @@ class Client:
                                       None, self._auth())
         return self._check(status, resp)
 
+    # --- sign-in (alloyctl login) -----------------------------------------------------------
+    def login_start(self, client_name: str) -> dict:
+        """Start a device login: returns device_code (keep secret), user_code, verification_uri, interval."""
+        status, resp = self.t.request("POST", "/v1/cli/login", json.dumps({"client_name": client_name}).encode(),
+                                      {"Content-Type": "application/json"})
+        if status == 404:
+            raise HTTPError(404, "this server has no sign-in set up; ask its admin for a token instead")
+        return self._check(status, resp)
+
+    def login_poll(self, device_code: str) -> tuple[str | None, dict]:
+        """One poll. Returns (None, token info) once approved, else (error code, details)."""
+        status, resp = self.t.request("POST", "/v1/cli/login/token", json.dumps({"device_code": device_code}).encode(),
+                                      {"Content-Type": "application/json"})
+        try:
+            data = json.loads(resp) if resp else {}
+        except ValueError:
+            data = {}
+        if status == 200 and data.get("token"):
+            return None, data
+        if status == 400 and data.get("error"):
+            return data["error"], data
+        raise HTTPError(status, data.get("error_description") or data.get("error") or resp[:200].decode(errors="replace"))
+
+    def login(self, client_name: str, on_code=None, sleep=None, clock=None) -> dict:
+        """Run the whole device login. `on_code(start_info)` shows the code to the person."""
+        import time
+
+        sleep = sleep or time.sleep
+        clock = clock or time.monotonic
+        start = self.login_start(client_name)
+        if on_code:
+            on_code(start)
+        interval = max(1, int(start.get("interval", 3)))
+        deadline = clock() + int(start.get("expires_in", 600))
+        while clock() < deadline:
+            sleep(interval)
+            err, data = self.login_poll(start["device_code"])
+            if err is None:
+                return data
+            if err == "slow_down":
+                interval += 2
+            elif err != "authorization_pending":
+                raise HTTPError(400, data.get("error_description") or err)
+        raise HTTPError(400, "the code expired before it was approved; run alloyctl login again")
+
+    def whoami(self) -> dict:
+        status, resp = self.t.request("GET", "/v1/tokens/current", None, self._auth())
+        return self._check(status, resp)
+
+    def revoke_current(self) -> dict:
+        status, resp = self.t.request("DELETE", "/v1/tokens/current", None, self._auth())
+        return self._check(status, resp)
+
     # --- apt -------------------------------------------------------------------------------
     def apt_key(self) -> tuple[list[str], bytes]:
         """The server's apt signing keys, keeping only those the verified root certifies.

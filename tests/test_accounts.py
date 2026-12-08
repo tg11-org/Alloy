@@ -290,5 +290,5 @@ def test_existing_database_gains_owner_columns(tmp_path):
     db = Database(path)
     row = db.connect().execute("SELECT * FROM repositories").fetchone()
     assert row["visibility"] == "public" and row["owner_id"] is None
-    assert db.connect().execute("SELECT version FROM schema_version").fetchone()[0] == 3
+    assert db.connect().execute("SELECT version FROM schema_version").fetchone()[0] >= 3
     Database(path)  # second open is a no-op
