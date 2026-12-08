@@ -60,6 +60,9 @@ class Config:
     proxy_metadata_ttl: int = 300           # how long a cached Release/index is served before revalidating
     proxy_max_cache_bytes: int = 40 * 1024**3
     proxy_unused_days: int = 90             # drop cached files nobody asked for in this long
+    # Hugging Face proxy: files up to this size are cached on the server; bigger ones (weights) are
+    # handed to the client as a redirect to the Hub's CDN, so they never fill the server's disk.
+    hf_max_file_bytes: int = 512 * 1024**2
     accounts: AccountsConfig = field(default_factory=AccountsConfig)
 
     @property
@@ -115,6 +118,9 @@ def from_dict(raw: dict) -> Config:
     for k in ("metadata_ttl", "max_cache_bytes", "unused_days"):
         if k in proxy:
             setattr(cfg, "proxy_" + k, int(proxy[k]))
+    hf = raw.get("huggingface", {})
+    if "max_file_bytes" in hf:
+        cfg.hf_max_file_bytes = int(hf["max_file_bytes"])
     accounts = raw.get("accounts", {})
     for k in AccountsConfig.__dataclass_fields__:
         if k in accounts:

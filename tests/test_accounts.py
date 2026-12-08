@@ -14,6 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi.testclient import TestClient
 
 from alloy.server import cli
+from alloy.server.db import SCHEMA_VERSION
 from alloy.server.accounts import safe_next
 from alloy.server.app import create_app
 
@@ -290,5 +291,5 @@ def test_existing_database_gains_owner_columns(tmp_path):
     db = Database(path)
     row = db.connect().execute("SELECT * FROM repositories").fetchone()
     assert row["visibility"] == "public" and row["owner_id"] is None
-    assert db.connect().execute("SELECT version FROM schema_version").fetchone()[0] == 3
+    assert db.connect().execute("SELECT version FROM schema_version").fetchone()[0] == SCHEMA_VERSION
     Database(path)  # second open is a no-op

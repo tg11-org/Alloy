@@ -31,6 +31,11 @@ metadata_ttl = 300
 max_cache_bytes = 42949672960     # 40 GiB, least recently used files go first
 unused_days = 90
 
+[huggingface]
+# Files up to this size (configs, tokenizers, small models) are cached by the Hugging Face proxy.
+# Bigger files are not stored here: clients get the Hub's own CDN redirect. See docs/huggingface.md.
+max_file_bytes = 536870912        # 512 MiB
+
 [accounts]
 # Sign-in with TG11-Accounts (OpenID Connect). Sign-in stays off until issuer and client_id are set.
 # Register Alloy at the provider with redirect URI https://alloy.tg11.org/auth/callback. See docs/accounts.md.
