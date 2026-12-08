@@ -201,6 +201,20 @@ CREATE TABLE IF NOT EXISTS cli_logins (
   token_expires TEXT,
   last_poll TEXT
 );
+-- Messages sent through the /support form (anyone, signed in or not).
+CREATE TABLE IF NOT EXISTS support_messages (
+  id INTEGER PRIMARY KEY,
+  created TEXT NOT NULL,
+  category TEXT NOT NULL,
+  email TEXT NOT NULL,
+  message TEXT NOT NULL,
+  from_page TEXT NOT NULL DEFAULT '',
+  user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+  ip TEXT,
+  user_agent TEXT NOT NULL DEFAULT '',
+  alloy_version TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed'))
+);
 """
 
 # Columns added to existing tables, by schema version.
@@ -219,7 +233,7 @@ MIGRATIONS = {
     ],
 }
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 
 class Database:

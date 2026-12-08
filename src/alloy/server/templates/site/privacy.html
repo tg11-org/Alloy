@@ -1,0 +1,87 @@
+{% extends "site/_page.html" %}
+{% block page %}
+<h1>Privacy Policy</h1>
+{% include "site/_policy_meta.html" %}
+<p>{{ site_name }} is operated by {{ operator }}. This page says what the service stores, why, who else can see it
+and how to get rid of it. There is no advertising here, no analytics script, and nothing is sold to anyone.</p>
+
+<h2>1. What we store</h2>
+<ul>
+  <li><strong>If you only download:</strong> nothing tied to you. Download counts are kept per package, per version
+    and per day, with no IP address or identity attached. Proxy caches remember when a file was last asked for, not who
+    asked.</li>
+  <li><strong>Account</strong>, once you sign in: the identifier TG11 Accounts gives us, your username, display name
+    and email address as TG11 Accounts reports them, whether you are an administrator, and when you joined and last
+    signed in. Never a password.</li>
+  <li><strong>Sessions:</strong> a hash of your session cookie (never the cookie itself), its expiry, and the IP address
+    it was created from.</li>
+  <li><strong>Tokens:</strong> a hash of each token (the token itself is shown to you once and never stored), its name,
+    scopes, repositories, expiry and when it was last used. An <code>alloyctl login</code> request also records the
+    device name the CLI sent and the IP address it came from, for the few minutes it is open.</li>
+  <li><strong>What you publish:</strong> the files, readme, descriptions and metadata, which are public if the
+    repository is public.</li>
+  <li><strong>Audit log:</strong> every publish, promotion, deletion, token and membership change, with who did it, when,
+    and the IP address it came from. This is how we can tell what happened to a package, and it is kept for as long as
+    the package history is.</li>
+  <li><strong>Support messages</strong> you send: your email address, your message, the category, the page you came
+    from, your browser's user agent, the Alloy version, your account if you were signed in, and your IP address (used
+    to stop the form being flooded).</li>
+  <li><strong>Server logs:</strong> the web server records IP address, time, URL and user agent of requests, for
+    operations and abuse handling.</li>
+</ul>
+
+<h2>2. Cookies and local storage</h2>
+<ul>
+  <li><code>alloy_session</code>: keeps you signed in, for up to two weeks or until you sign out. Only set when you sign in.</li>
+  <li><code>alloy_login</code>: lives for a few minutes during sign-in so the reply from TG11 Accounts can be checked.</li>
+  <li><code>alloy-code-theme</code> in your browser's local storage: the code colour theme you picked. It never leaves your browser.</li>
+</ul>
+<p>No third-party cookies, no tracking cookies.</p>
+
+<h2>3. What leaves the server</h2>
+<p>This is the part worth reading carefully.</p>
+<ul>
+  <li><strong>Cloudflare</strong> carries all traffic to {{ public_url | replace("https://", "") }}, so it sees the
+    requests you make (IP address, URL, headers) as part of delivering them.</li>
+  <li><strong>Upstream mirrors.</strong> When a proxy repository does not have a file cached yet, Alloy fetches it
+    from the upstream (for example the Ubuntu archive) from the server's own address. Your IP address is not passed on.</li>
+  <li><strong>Hugging Face.</strong> Metadata and small files are fetched by Alloy. Large model weights are not: your
+    client is redirected to the Hub's own CDN and downloads from it directly, so Hugging Face sees your IP address for
+    those downloads. Their privacy policy applies to that request.</li>
+  <li><strong>TG11 Accounts.</strong> Signing in exchanges an identity token; {{ site_name }} never sees your TG11
+    password, and no other TG11 service can read this one's database.</li>
+</ul>
+<p>Nothing else is shared, except where the law requires it or to protect the service and its users. The full list of
+outside services is on the <a href="/third-party-services">Third-Party Services</a> page.</p>
+
+<h2>4. Who can see what</h2>
+<ul>
+  <li>Anything in a public repository can be seen by anyone, including the name of the package and when it was published.</li>
+  <li>A private repository is visible to its owner, its members and the site administrators.</li>
+  <li>Your email address is not shown on any public page.</li>
+  <li>Administrators can see accounts, tokens (names and scopes, not the secrets), the audit log and support messages,
+    to run the service.</li>
+</ul>
+
+<h2>5. Getting rid of it</h2>
+<ul>
+  <li>Sign out to end a session. Revoke tokens on your <a href="/account">account page</a> at any time.</li>
+  <li>To delete your account, write to <a href="mailto:{{ support_email }}">{{ support_email }}</a> or use the
+    <a href="/support?category=account">support form</a>. We delete your account, sessions and tokens. Packages you
+    published stay published unless you ask us to remove them too, and audit-log entries keep your username, because
+    the record of who published what is part of the package history.</li>
+  <li>Backups roll over on their own schedule, so deleted data can remain in a backup for a while before it is gone.</li>
+</ul>
+
+<h2>6. Security</h2>
+<p>Session cookies and tokens are stored only as hashes. Traffic is encrypted in transit. Signing keys for published
+metadata are separate from the root key, which is kept offline. If you find a security problem, email
+<a href="mailto:{{ security_email }}">{{ security_email }}</a>; see the <a href="/guidelines">guidelines</a>.</p>
+
+<h2>7. Changes</h2>
+<p>When this policy changes, the version and date above change, and material changes are noted in the
+<a href="/changelog">changelog</a>.</p>
+
+<h2>8. Contact</h2>
+<p><a href="mailto:{{ support_email }}">{{ support_email }}</a>, or the <a href="/support?from_page=/privacy">support form</a>.</p>
+{% endblock %}

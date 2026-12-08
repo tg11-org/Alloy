@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · {{ site_name }}{% endblock %}
+{% block body %}
+<article class="prose">
+{% block page %}{% endblock %}
+</article>
+<script>(function(){var seen={};document.querySelectorAll(".prose h2, .prose h3").forEach(function(h){
+if(!h.id){var id=h.textContent.toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"")||"section";
+while(seen[id])id+="-";h.id=id}seen[h.id]=1;var a=document.createElement("a");a.href="#"+h.id;a.className="anchor";
+a.setAttribute("aria-label","Link to this section");a.textContent="#";h.appendChild(a)})})();</script>
+{% endblock %}

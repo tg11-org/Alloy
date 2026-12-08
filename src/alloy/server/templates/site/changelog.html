@@ -1,0 +1,5 @@
+{% extends "site/_page.html" %}
+{% block page %}
+<h1>Changelog</h1>
+<div class="changelog">{{ changelog | markdown | safe }}</div>
+{% endblock %}

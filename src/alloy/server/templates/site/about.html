@@ -1,0 +1,50 @@
+{% extends "site/_page.html" %}
+{% block page %}
+<h1>About {{ site_name }}</h1>
+<p class="lead">{{ site_name }} is TG11's artifact repository: one place to publish, mirror and download the files other
+machines depend on, with every manifest signed so a client can prove it got exactly what was published.
+One repository. Every ecosystem.</p>
+
+<h2>What it does</h2>
+<ul>
+  <li><strong>Hosted packages.</strong> Packages with immutable versions, assets with sizes and SHA-256 hashes, and
+    channels such as <code>stable</code> and <code>test</code> that point at a version. Promoting is moving a pointer;
+    a published version is never edited in place.</li>
+  <li><strong>apt repositories.</strong> Proxies that cache Ubuntu and Debian mirrors (their own signatures pass through
+    untouched), and hosted repositories for TG11's own <code>.deb</code> files, signed with Alloy's apt key.</li>
+  <li><strong>Hugging Face proxy.</strong> Point <code>HF_ENDPOINT</code> at Alloy and model metadata and small files
+    are cached here; large weights are handed to the Hub's own CDN so they download straight to your machine.</li>
+  <li><strong>Browse.</strong> <a href="/browse/">/browse/</a> lists every file Alloy holds, like a mirror's
+    "Index of /" page.</li>
+  <li><strong>alloyctl</strong>, a command-line client that refuses anything whose signatures do not check out, and
+    <code>.alloy</code> bundles that can be verified and installed with no network at all.</li>
+  <li><strong>Sign-in and tokens.</strong> Sign in with your TG11 account, make personal tokens for your own
+    repositories, and log the CLI in with <code>alloyctl login</code>.</li>
+</ul>
+
+<h2>Why the signatures matter</h2>
+<p>Every manifest is signed twice: once with Ed25519 and once with SLH-DSA (FIPS 205), a hash-based signature
+expected to hold up against quantum computers. Clients need both to agree. Keys are arranged the way
+<a href="https://theupdateframework.io/" rel="noopener">TUF</a> arranges them: an offline root that never touches
+the server, online keys that sign day-to-day releases, and expiry dates and version numbers that stop an attacker
+from replaying old metadata or freezing a mirror.</p>
+
+<h2>How it is built</h2>
+<p>A small Python application: FastAPI and SQLite, server-rendered pages, no build step and no JavaScript framework.
+The code is MIT-licensed and published at <a href="{{ source_url }}" rel="noopener">{{ source_url | replace("https://", "") }}</a>.</p>
+
+<h2>Things it deliberately does not do</h2>
+<ul>
+  <li>No advertising, no tracking pixels, no analytics scripts, and nothing is sold to anyone. Download counts are
+    per package and per day, with nobody's identity attached.</li>
+  <li>alloyctl sends no telemetry. It talks to the server you point it at and nothing else.</li>
+  <li>Alloy never re-signs other people's packages. A proxied Ubuntu package still carries Ubuntu's signature, so your
+    machine keeps checking the distribution's own keys.</li>
+</ul>
+
+<h2>Who runs it</h2>
+<p>{{ site_name }} is operated by {{ operator }}. It shares a sign-in with the other TG11 services through
+TG11 Accounts, so one identity works across them, and each service keeps its own data.</p>
+<p>Questions, bugs and requests: <a href="/support?from_page=/about">contact support</a> or email
+<a href="mailto:{{ support_email }}">{{ support_email }}</a>.</p>
+{% endblock %}
