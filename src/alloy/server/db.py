@@ -210,13 +210,16 @@ MIGRATIONS = {
         ("repositories", "visibility", "TEXT NOT NULL DEFAULT 'public'"),
     ],
     4: [
+        ("proxy_cache", "headers", "TEXT"),   # Hugging Face proxy: upstream headers replayed on a cache hit
+    ],
+    5: [
         ("tokens", "user_id", "INTEGER REFERENCES users(id)"),   # personal token of this user
         ("tokens", "repositories", "TEXT"),                       # JSON list of repository ids it may use
         ("tokens", "expires", "TEXT"),
     ],
 }
 
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 
 
 class Database:

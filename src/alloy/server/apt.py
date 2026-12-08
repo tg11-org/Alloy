@@ -525,6 +525,15 @@ def classify(path: str) -> str | None:
     return "mutable"
 
 
+def cached_path(cfg, fmt: str, name: str, path: str) -> Path:
+    """Where a proxy repository of format `fmt` keeps the cached file for `path`."""
+    if fmt == "hf":
+        from .hf import cache_file
+
+        return cache_file(cfg.cache_dir / "hf", name, path)
+    return cfg.cache_dir / fmt / name / path
+
+
 class AptProxy:
     """Pull-through cache in front of an upstream Debian/Ubuntu mirror."""
 
@@ -672,7 +681,7 @@ class AptProxy:
         cutoff = md.iso(md.utcnow() - dt.timedelta(days=unused_days))
         conn = self.repo.db.connect()
         rows = conn.execute(
-            "SELECT c.repository_id, c.path, c.size, c.last_access, r.name FROM proxy_cache c "
+            "SELECT c.repository_id, c.path, c.size, c.last_access, r.name, r.format FROM proxy_cache c "
             "JOIN repositories r ON r.id=c.repository_id ORDER BY c.last_access, c.size DESC").fetchall()
         total = sum(x["size"] for x in rows)
         drop = []
@@ -683,7 +692,7 @@ class AptProxy:
         freed = 0
         with conn:
             for x in drop:
-                p = self.root / x["name"] / x["path"]
+                p = cached_path(self.cfg, x["format"], x["name"], x["path"])
                 if p.exists():
                     p.unlink()
                 conn.execute("DELETE FROM proxy_cache WHERE repository_id=? AND path=?", (x["repository_id"], x["path"]))
@@ -692,7 +701,7 @@ class AptProxy:
 
     def stats(self) -> list[dict]:
         return [dict(x) for x in self.repo.db.connect().execute(
-            "SELECT r.name, count(c.path) files, coalesce(sum(c.size),0) bytes, max(c.last_access) last_access "
+            "SELECT r.name, r.format, count(c.path) files, coalesce(sum(c.size),0) bytes, max(c.last_access) last_access "
             "FROM repositories r LEFT JOIN proxy_cache c ON c.repository_id=r.id WHERE r.type='proxy' GROUP BY r.id")]
 
 

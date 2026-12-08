@@ -326,11 +326,18 @@ def cmd_repo_create(args):
     for k in ("origin", "label", "description"):
         if getattr(args, k):
             config[k] = getattr(args, k)
+    if args.format == "hf":
+        config.setdefault("upstream", "https://huggingface.co")
+        if args.max_file_mb is not None:
+            config["max_file_bytes"] = int(args.max_file_mb * 1024**2)
     _repo(args).create_repository(args.name, args.type, args.format, config=config)
     print(f"created {args.type} {args.format} repository {args.name}")
     if args.format == "apt":
         cfg = config_mod.load(args.config)
         print(f"  {cfg.public_url}/apt/{args.name}")
+    if args.format == "hf":
+        cfg = config_mod.load(args.config)
+        print(f"  export HF_ENDPOINT={cfg.public_url}/hf/{args.name}")
 
 
 def cmd_repo_list(args):
@@ -688,12 +695,13 @@ def main(argv=None):
     p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
     p.add_argument("--type", default="hosted", choices=("hosted", "proxy"))
-    p.add_argument("--format", default="raw", choices=("raw", "apt"))
+    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf"), help="hf = Hugging Face Hub proxy")
     p.add_argument("--upstream", help="proxy: upstream base URL")
     p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
     p.add_argument("--origin")
     p.add_argument("--label")
     p.add_argument("--description")
+    p.add_argument("--max-file-mb", type=float, help="hf proxy: cache files up to this size (default 512); bigger ones redirect to the Hub CDN")
     p.set_defaults(fn=cmd_repo_create)
     repo.add_parser("list").set_defaults(fn=cmd_repo_list)
     p = repo.add_parser("set", help="change a repository's owner or visibility")

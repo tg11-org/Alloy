@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}huggingface / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">Hugging Face proxy</span></h1>
+<p class="muted">Caching proxy for the Hugging Face Hub at <code>{{ upstream }}</code>. Repo info, file lists and files up to
+{{ (max_file_bytes / 1048576) | round | int }} MiB (configs, tokenizers, small models) are cached here. Larger files such as
+model weights are not stored on this server: the client is sent to the Hub's own download servers for them, with the
+same checksums the Hub gives, so they land on your machine and are checked there.</p>
+<h2>Use it</h2>
+<p class="muted">Point the Hub client (<code>hf</code>, <code>huggingface_hub</code>, <code>transformers</code>, vLLM...) at Alloy:</p>
+{% filter code("sh") %}export HF_ENDPOINT={{ public_url }}/hf/{{ r.name }}
+hf download Qwen/Qwen3-0.6B --local-dir ./Qwen3-0.6B{% endfilter %}
+<p class="muted">PowerShell:</p>
+{% filter code("powershell") %}$env:HF_ENDPOINT = "{{ public_url }}/hf/{{ r.name }}"
+hf download Qwen/Qwen3-0.6B --local-dir D:\models\Qwen3-0.6B{% endfilter %}
+<p class="muted">Gated or private Hub repositories work too (<code>hf auth login</code> first): requests that carry a Hub token are
+passed straight through and never cached, so a token never unlocks a file for anyone else.</p>
+<p class="muted"><a href="/browse/{{ r.name | urlencode }}/">What is cached so far</a></p>
+{% endblock %}

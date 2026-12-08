@@ -64,7 +64,7 @@ def repo_files(conn, r, prefix: str) -> list[tuple[str, int, str, str]]:
         for c in conn.execute(
             "SELECT path, size, fetched FROM proxy_cache WHERE repository_id=? AND path LIKE ? ESCAPE '\\'",
             (r["id"], like)):
-            out.append((c["path"], c["size"], c["fetched"], base + quote(c["path"])))
+            out.append((c["path"], c["size"], c["fetched"], base + quote(c["path"], safe="/?=&")))
     return out
 
 
