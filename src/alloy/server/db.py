@@ -192,9 +192,12 @@ MIGRATIONS = {
         ("repositories", "owner_id", "INTEGER REFERENCES users(id)"),
         ("repositories", "visibility", "TEXT NOT NULL DEFAULT 'public'"),
     ],
+    4: [
+        ("proxy_cache", "headers", "TEXT"),   # Hugging Face proxy: upstream headers replayed on a cache hit
+    ],
 }
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 
 class Database:

@@ -35,7 +35,10 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     accounts = Accounts(cfg, repo.db, oidc_transport)
     from .apt import AptProxy
 
+    from .hf import HfProxy
+
     proxy = AptProxy(repo, upstream_transport)
+    hf_proxy = HfProxy(repo, upstream_transport)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -64,6 +67,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         if task:
             task.cancel()
         await proxy.close()
+        await hf_proxy.close()
 
     app = FastAPI(title="Alloy", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.repo = repo
@@ -316,6 +320,32 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                                          "X-Alloy-SHA256": found[0]["sha256"]})
         raise NotFound(f"no {path}")
 
+    def hf_repo(name: str, request: Request):
+        conn = repo.db.connect()
+        row = conn.execute("SELECT * FROM repositories WHERE name=? AND format='hf'", (name,)).fetchone()
+        if row is None or not can_read(conn, viewer(request), row):
+            raise NotFound(f"no Hugging Face repository {name}")
+        return row
+
+    @app.get("/hf/{repository}/", response_class=HTMLResponse)
+    @app.get("/hf/{repository}", response_class=HTMLResponse)
+    def hf_page(request: Request, repository: str):
+        r = hf_repo(repository, request)
+        rc = json.loads(r["config"] or "{}")
+        return templates.TemplateResponse(request, "hf.html", {
+            "r": dict(r), "upstream": rc.get("upstream", "https://huggingface.co"),
+            "max_file_bytes": int(rc.get("max_file_bytes", cfg.hf_max_file_bytes)),
+        })
+
+    @app.api_route("/hf/{repository}/{path:path}", methods=["GET", "HEAD"])
+    async def hf_get(request: Request, repository: str, path: str):
+        r = hf_repo(repository, request)
+        # The raw path keeps the client's encoding (revisions like refs%2Fpr%2F1 must reach the Hub as sent).
+        raw = request.scope.get("raw_path", b"").decode("latin-1")
+        prefix = f"/hf/{repository}/"
+        raw = raw[len(prefix):] if raw.startswith(prefix) else path
+        return await hf_proxy.handle(r, request.method, raw, request.url.query, request.headers)
+
     @app.get("/healthz")
     def healthz():
         repo.db.connect().execute("SELECT 1")
@@ -343,7 +373,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         ).fetchall()
         rows = [r for r in rows if r["repo_id"] in readable]
         apt_repos = [dict(r) for r in conn.execute(
-            "SELECT id, name, type, config FROM repositories WHERE format='apt' ORDER BY type, name")
+            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf')"
+            " ORDER BY format, type, name")
             if r["id"] in readable]
         for a in apt_repos:
             a["upstream"] = json.loads(a.pop("config") or "{}").get("upstream")

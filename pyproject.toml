@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tg11-alloy"
-version = "0.3.0"
+version = "0.4.0"
 description = "Alloy: one repository, every ecosystem. Hybrid-signed artifact repository for TG11."
 readme = "README.md"
 requires-python = ">=3.10"

@@ -27,6 +27,11 @@ Phase 1 (this code) is enough for the MISERY mods:
 * **Hosted** repositories hold your own `.deb` files. Alloy writes `Packages`, `Release` and `InRelease`, signed
   with an OpenPGP Ed25519 key that the offline root certifies. Promotion between distributions is `apt-copy`.
 
+**Hugging Face** ([docs/huggingface.md](docs/huggingface.md)): `export HF_ENDPOINT=https://alloy.tg11.org/hf/huggingface`
+and `hf download`, `transformers`, vLLM and friends go through Alloy. Repo info, file lists and small files are cached;
+model weights are handed out as the Hub's own CDN redirect, so they download straight to the machine that asked and
+never fill the server's disk.
+
 **Browse and sign-in** ([docs/accounts.md](docs/accounts.md)): `/browse/` lists every file Alloy holds, like a
 mirror's "Index of /" page, including what the apt proxies have cached so far. Sign-in with TG11-Accounts
 (OpenID Connect) is built in and off until configured; repositories can have an owner, members and private
@@ -94,6 +99,7 @@ verified first. A file that does not match is never moved into place.
 | DELETE | `/v1/packages/<pkg>/versions/<version>` | `delete:` |
 | GET | `/`, `/packages/<pkg>`, `/packages/<pkg>/<version>`, `/healthz`, `/api/docs` | public |
 | GET | `/apt/<repo>/`, `/apt/<repo>/dists/...`, `/apt/<repo>/pool/...`, `/apt/keys/alloy.asc` | public |
+| GET, HEAD | `/hf/<repo>/api/models/...`, `/hf/<repo>/<org>/<model>/resolve/<rev>/<file>` (Hub API subset) | public |
 | GET | `/browse/`, `/browse/<repo>/<dir>/` (`?format=json` for JSON) | public |
 | GET | `/auth/login`, `/auth/callback`, `/auth/me`, `/account`; POST `/auth/logout` | sign-in |
 
