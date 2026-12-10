@@ -53,7 +53,7 @@ and rate limits come next.
 ## Install
 
 Python 3.10+, on Linux, macOS or Windows. Full guide: [alloy.tg11.org/install](https://alloy.tg11.org/install)
-and the [documentation](https://alloy.readthedocs.io/) ([docs/install.md](docs/install.md)).
+and the [documentation](https://tg11-alloy.readthedocs.io/) ([docs/install.md](docs/install.md)).
 
 | Way | Command |
 |---|---|

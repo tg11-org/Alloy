@@ -53,7 +53,7 @@ class Config:
     security_email: str = "support@tg11.org"
     source_url: str = "https://github.com/tg11-org/alloy"
     # Where the Sphinx documentation (docs/) is published; linked as "Docs" in the header.
-    docs_url: str = "https://alloy.readthedocs.io/"
+    docs_url: str = "https://tg11-alloy.readthedocs.io/"
     # Signed metadata lifetimes, in seconds.
     timestamp_lifetime: int = 24 * 3600
     manifest_lifetime: int = 30 * 24 * 3600

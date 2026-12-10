@@ -134,5 +134,5 @@ def test_install_page_lists_every_way(env):
 
 def test_header_links_install_and_docs(env):
     t = env.tc.get("/").text
-    assert 'href="/install"' in t and 'href="https://alloy.readthedocs.io/"' in t
+    assert 'href="/install"' in t and 'href="https://tg11-alloy.readthedocs.io/"' in t
     assert 'pip install &#34;git+' in t or 'pip install "git+' in t
