@@ -12,7 +12,7 @@ trusted_proxies = ["127.0.0.1"]
 # support_email = "support@tg11.org"
 # security_email = "support@tg11.org"
 # source_url = "https://github.com/tg11-org/alloy"
-# docs_url = "https://alloy.readthedocs.io/"   # "Docs" link in the header; "" hides it
+# docs_url = "https://tg11-alloy.readthedocs.io/"   # "Docs" link in the header; "" hides it
 
 [storage]
 data_dir = "/var/lib/alloy"

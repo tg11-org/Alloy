@@ -25,7 +25,7 @@ dependencies = [
 
 [project.urls]
 Homepage = "https://alloy.tg11.org"
-Documentation = "https://alloy.readthedocs.io/"
+Documentation = "https://tg11-alloy.readthedocs.io/"
 Source = "https://github.com/tg11-org/alloy"
 Changelog = "https://alloy.tg11.org/changelog"
 
