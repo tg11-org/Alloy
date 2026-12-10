@@ -1,3 +1,13 @@
+## 0.7.1 — 2026-12-10
+
+**Install page.** `/install` lists every way to install Alloy: pip from git (pinned or not), pipx and uv, a downloaded
+zip, a clone, the server, and PyPI once it is published. The home page shows the one-line install, and the header and
+footer link Install and Docs.
+
+**Documentation site.** A Sphinx site in `docs/` for Read the Docs: installing, a quickstart, publishing, apt,
+Hugging Face, accounts, a reference for every `alloyctl` and `alloy` command, the Python API, the HTTP API, file
+formats, running a server and the key ceremony. The header's Docs link is the `docs_url` server setting.
+
 ## 0.7.0 — 2026-12-10
 
 **Admin panel.** `/admin`, for site admins only: an overview, users (make or remove admins, disable an account,

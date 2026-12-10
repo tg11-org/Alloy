@@ -19,7 +19,7 @@ def _split(spec: str) -> tuple[str, str]:
     return spec, "stable"
 
 
-def main(argv=None):
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="alloyctl", description="Alloy client: verified downloads and publishing")
     ap.add_argument("--server", default=None, help=f"default {DEFAULT_SERVER} (or ALLOY_SERVER)")
     ap.add_argument("--token", help="publisher token (or ALLOY_TOKEN)")
@@ -104,7 +104,11 @@ def main(argv=None):
     p.add_argument("--from", dest="source", required=True)
     p.add_argument("--to", dest="dest", required=True)
 
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
     import os
 
     server = args.server or os.environ.get("ALLOY_SERVER")

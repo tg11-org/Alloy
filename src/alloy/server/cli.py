@@ -697,7 +697,7 @@ def cmd_serve(args):
                 proxy_headers=True, forwarded_allow_ips=",".join(cfg.trusted_proxies), workers=1)
 
 
-def main(argv=None):
+def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="alloy", description="Alloy repository server")
     ap.add_argument("-c", "--config", help="path to alloy.toml")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -923,7 +923,11 @@ def main(argv=None):
     p.add_argument("--port", type=int)
     p.set_defaults(fn=cmd_serve)
 
-    args = ap.parse_args(argv)
+    return ap
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
     from .service import AlloyError
 
     try:

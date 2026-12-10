@@ -1,6 +1,6 @@
 """`.alloy` bundles: one release plus everything needed to verify it with no network.
 
-Layout (after the b"ALLOY-BUNDLE 1\\n" magic line, a standard zip):
+Layout (after the b"ALLOY-BUNDLE 1\\n" magic line, a standard zip)::
 
   bundle.json                 what this is: server, package, version, the ref it was exported from
   metadata/root/<n>.root.json every root version 1..N, exactly as the server signed them

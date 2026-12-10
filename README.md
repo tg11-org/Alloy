@@ -1,4 +1,4 @@
-<p align="center"><img src="src/alloy/server/static/logo.svg" width="96" alt=""></p>
+<p align="center"><img src="https://raw.githubusercontent.com/tg11-org/alloy/main/src/alloy/server/static/logo.svg" width="96" alt=""></p>
 
 # Alloy
 
@@ -42,7 +42,7 @@ mirror's "Index of /" page, including what the apt proxies have cached so far. S
 (OpenID Connect) is built in and off until configured; repositories can have an owner, members and private
 visibility, the groundwork for personal hosted and proxy repositories.
 
-**Site pages**: About, FAQ, Guidelines, Terms, Privacy, Third-Party Services, Status (`/status`: database, root expiry,
+**Site pages**: Install (`/install`, every way to install), About, FAQ, Guidelines, Terms, Privacy, Third-Party Services, Status (`/status`: database, root expiry,
 timestamp freshness), Changelog (`src/alloy/server/changelog.md`) and a Support form. Support messages stay on the
 server: `alloy support list` and `alloy support close <id>`. Contact addresses and the operator name are
 `[server]` settings in `alloy.toml`.
@@ -52,11 +52,29 @@ and rate limits come next.
 
 ## Install
 
-    python3 -m venv .venv && .venv/bin/pip install ".[server]"     # server
-    pip install tg11-alloy                                          # client only (alloyctl)
+Python 3.10+, on Linux, macOS or Windows. Full guide: [alloy.tg11.org/install](https://alloy.tg11.org/install)
+and the [documentation](https://alloy.readthedocs.io/) ([docs/install.md](docs/install.md)).
 
-Python 3.10+. SLH-DSA comes from the `slh-dsa` package (pure Python, mypyc-compiled wheels), checked in
+| Way | Command |
+|---|---|
+| pip, from git | `pip install "git+https://github.com/tg11-org/alloy.git"` |
+| pip, pinned | `pip install "tg11-alloy @ git+https://github.com/tg11-org/alloy.git@<branch, tag or commit>"` |
+| Just the `alloyctl` command | `pipx install "git+https://github.com/tg11-org/alloy.git"` or `uv tool install ...` |
+| A downloaded zip (no git) | `pip install https://github.com/tg11-org/alloy/archive/refs/heads/main.zip` |
+| From a clone | `git clone https://github.com/tg11-org/alloy.git && cd alloy && pip install -e ".[dev]"` |
+| The server | `pip install "tg11-alloy[server] @ git+https://github.com/tg11-org/alloy.git"` |
+| PyPI | `pip install tg11-alloy` (not published yet) |
+
+SLH-DSA comes from the `slh-dsa` package (pure Python, mypyc-compiled wheels), checked in
 `tests/test_vectors.py` against NIST ACVP vectors; Ed25519 from `cryptography`.
+
+## Documentation
+
+The Sphinx site in [docs/](docs/) (Read the Docs config in `.readthedocs.yaml`) covers installing, a quickstart,
+publishing, apt, Hugging Face, accounts, every `alloyctl` and `alloy` command, the Python API, the HTTP API, file
+formats, running a server and the key ceremony. Build it locally:
+
+    pip install -r docs/requirements.txt && sphinx-build docs docs/_build/html
 
 ## Server
 
@@ -116,12 +134,12 @@ verified first. A file that does not match is never moved into place.
 | GET | `/auth/login`, `/auth/callback`, `/auth/me`, `/account`; POST `/auth/logout` | sign-in |
 | POST | `/v1/cli/login`, `/v1/cli/login/token` (`alloyctl login`); GET/POST `/cli/activate`; POST `/account/tokens` | sign-in |
 | GET, DELETE | `/v1/tokens/current` | any token |
-
-"public" means: anyone, for public repositories. Private repositories answer 404 unless the browser is signed in
-as the owner, a member or an admin, or the request carries a token that may publish, promote or delete the package.
 | POST | `/v1/apt/<repo>/upload` (multipart `files`, `dist`, `component`) | `publish:` |
 | POST | `/v1/apt/<repo>/dists/<dist>/copy` `{"package", "version", "from"}` | `promote:` |
 | DELETE | `/v1/apt/<repo>/dists/<dist>/packages/<pkg>[?version=&arch=]` | `delete:` |
+
+"public" means: anyone, for public repositories. Private repositories answer 404 unless the browser is signed in
+as the owner, a member or an admin, or the request carries a token that may publish, promote or delete the package.
 
 ## Tests
 

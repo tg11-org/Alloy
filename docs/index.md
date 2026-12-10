@@ -1,0 +1,92 @@
+# Alloy
+
+**One repository. Every ecosystem.**
+
+Alloy is TG11's artifact repository, running at [alloy.tg11.org](https://alloy.tg11.org). It hosts packages with
+immutable versions and channels, proxies apt mirrors and the Hugging Face Hub, and signs every manifest twice, with
+Ed25519 and with the post-quantum SLH-DSA, so a client can prove it got exactly what was published.
+
+This documentation covers `alloyctl` (the verifying command-line client and Python library) and `alloy` (the server).
+
+
+```{toctree}
+:hidden:
+:maxdepth: 2
+:caption: Getting started
+
+install
+quickstart
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 2
+:caption: Guides
+
+publishing
+apt
+huggingface
+accounts
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 2
+:caption: Reference
+
+cli
+python
+http-api
+formats
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 2
+:caption: Running a server
+
+server
+admin
+keys
+```
+
+```{toctree}
+:hidden:
+:maxdepth: 1
+:caption: Project
+
+changelog
+GitHub repository <https://github.com/tg11-org/alloy>
+alloy.tg11.org <https://alloy.tg11.org>
+```
+
+## At a glance
+
+```console
+$ pip install "git+https://github.com/tg11-org/alloy.git"
+$ alloyctl trust --fingerprint c1b71648be47bfe71bf9f4b34765610860fdccd7492d5ce2fa64f34afe25143b
+$ alloyctl pull misery-tg11@stable -o mods/
+```
+
+```python
+from alloy.client.api import Client
+
+Client("https://alloy.tg11.org").pull("misery-loader", "stable", "loader/")
+```
+
+## What's inside
+
+- **Hosted packages** with immutable versions, assets with sizes and SHA-256 hashes, and channels (`stable`,
+  `test`, ...) that point at a version. Promoting is moving a pointer.
+- **Hybrid-signed metadata**: Ed25519 *and* SLH-DSA (FIPS 205), with a TUF-style offline root, online
+  release and timestamp keys, versions and expiry against rollback and freeze attacks. See {doc}`keys`.
+- **apt**: proxies of Ubuntu and Debian mirrors, and hosted repositories for your own `.deb` files. See {doc}`apt`.
+- **Hugging Face proxy**: `HF_ENDPOINT` support for `hf`, `transformers`, vLLM and friends. See {doc}`huggingface`.
+- **Offline bundles**: `.alloy` files that verify and install with no network. See {doc}`formats`.
+- **Sign-in and personal tokens** with TG11 Accounts and `alloyctl login`. See {doc}`accounts`.
+
+## Where to go next
+
+- New here? {doc}`install`, then the {doc}`quickstart`.
+- Publishing packages: {doc}`publishing`. Every command: {doc}`cli`. The library: {doc}`python`.
+- Running your own server: {doc}`server` and {doc}`keys`.

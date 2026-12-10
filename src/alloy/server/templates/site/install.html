@@ -1,0 +1,76 @@
+{% extends "site/_page.html" %}
+{% block page %}
+{% set git = "git+" ~ source_url ~ ".git" %}
+<h1>Install {{ site_name }}</h1>
+<p class="lead">One Python package, <code>tg11-alloy</code>, holds both halves: <code>alloyctl</code>, the verifying
+client and library, and <code>alloy</code>, the server. Python 3.10 or newer, on Linux, macOS or Windows.
+{% if docs_url %}The <a href="{{ docs_url }}" rel="noopener">documentation</a> has the full guide.{% endif %}</p>
+
+<div class="panel">
+<table class="tight">
+  <tr><th>Way</th><th>Command</th><th>Good for</th></tr>
+  <tr><td><a href="#from-git-with-pip">pip from git</a></td><td><code>pip install "{{ git }}"</code></td><td>Most people</td></tr>
+  <tr><td><a href="#as-a-standalone-tool-pipx-or-uv">pipx or uv</a></td><td><code>pipx install "{{ git }}"</code></td><td>Just the <code>alloyctl</code> command</td></tr>
+  <tr><td><a href="#from-a-downloaded-zip">Downloaded zip</a></td><td><code>pip install alloy-main.zip</code></td><td>No git on the machine</td></tr>
+  <tr><td><a href="#from-a-clone">From a clone</a></td><td><code>git clone</code>, then <code>pip install -e .</code></td><td>Working on {{ site_name }} itself</td></tr>
+  <tr><td><a href="#the-server">The server</a></td><td><code>pip install "tg11-alloy[server] @ {{ git }}"</code></td><td>Running your own copy</td></tr>
+  <tr><td><a href="#from-pypi">PyPI</a></td><td><code>pip install tg11-alloy</code></td><td>Not published yet</td></tr>
+</table>
+</div>
+
+<h2>From git with pip</h2>
+<p>pip can install straight from the GitHub repository. This gets the latest code on <code>main</code>:</p>
+<pre class="code-block"><code class="code">pip install "{{ git }}"</code></pre>
+<p>Pin it to a branch, tag or commit with <code>@</code>, so every machine gets the same code:</p>
+<pre class="code-block"><code class="code">pip install "tg11-alloy @ {{ git }}@main"
+pip install "tg11-alloy @ {{ git }}@&lt;commit&gt;"</code></pre>
+<p>In a <code>requirements.txt</code> or a <code>pyproject.toml</code> dependency list, write the same thing:
+<code>tg11-alloy @ {{ git }}@main</code>. Upgrade later with <code>pip install --upgrade --force-reinstall "{{ git }}"</code>.</p>
+<p>On Windows, use <code>py -m pip install ...</code> if <code>pip</code> is not on your PATH.</p>
+
+<h2>As a standalone tool (pipx or uv)</h2>
+<p>If you only want the <code>alloyctl</code> command, install it into its own environment so it never clashes with
+other Python packages:</p>
+<pre class="code-block"><code class="code">pipx install "{{ git }}"
+# or
+uv tool install "{{ git }}"</code></pre>
+
+<h2>From a downloaded zip</h2>
+<p>No git needed: pip installs a source archive directly, either from the URL or from a file you downloaded or copied
+over by USB.</p>
+<pre class="code-block"><code class="code">pip install {{ source_url }}/archive/refs/heads/main.zip
+# or, after downloading it:
+pip install alloy-main.zip</code></pre>
+
+<h2>From a clone</h2>
+<pre class="code-block"><code class="code">git clone {{ source_url }}.git
+cd alloy
+python3 -m venv .venv
+.venv/bin/pip install -e ".[dev]"     # Windows: .venv\Scripts\pip install -e ".[dev]"
+.venv/bin/pytest</code></pre>
+<p><code>-e</code> makes it an editable install: changes to the code take effect without reinstalling. Leave out
+<code>[dev]</code> if you don't need the test tools.</p>
+
+<h2>The server</h2>
+<p>The server's extra dependencies (FastAPI, uvicorn and friends) come with the <code>server</code> extra:</p>
+<pre class="code-block"><code class="code">python3 -m venv /opt/alloy/venv
+/opt/alloy/venv/bin/pip install "tg11-alloy[server] @ {{ git }}"</code></pre>
+<p>Then follow the server setup in the {% if docs_url %}<a href="{{ docs_url }}" rel="noopener">documentation</a>{% else %}README{% endif %}:
+configuration, the offline root key ceremony and <code>alloy serve</code>.</p>
+
+<h2>From PyPI</h2>
+<p><code>pip install tg11-alloy</code> will work once the package is published to PyPI. Until then, use one of the
+ways above; they install exactly the same package.</p>
+
+<h2>Check it worked</h2>
+<pre class="code-block"><code class="code">alloyctl --version
+alloyctl trust --fingerprint {{ root_fingerprint or "<root fingerprint>" }}   # once per machine
+alloyctl pull misery-tg11@stable -o mods/</code></pre>
+<p><code>trust</code> pins {{ site_name }}'s root of trust. After that, every download is checked against signed,
+unexpired metadata before it is moved into place. If <code>alloyctl</code> is not found, run it as
+<code>python -m alloy.client.cli</code>, or add pip's scripts folder to your PATH.</p>
+
+<h2>Other ecosystems</h2>
+<p>You don't need <code>alloyctl</code> to use the apt repositories or the Hugging Face proxy; each one's page, linked
+from the <a href="/">home page</a>, has copy-paste setup for the tools you already have.</p>
+{% endblock %}

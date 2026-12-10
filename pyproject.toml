@@ -4,16 +4,30 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tg11-alloy"
-version = "0.7.0"
+version = "0.7.1"
 description = "Alloy: one repository, every ecosystem. Hybrid-signed artifact repository for TG11."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
+authors = [{ name = "TG11 LLC" }]
+keywords = ["artifact repository", "package repository", "apt", "signing", "slh-dsa", "tuf"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "Operating System :: OS Independent",
+  "Topic :: Software Development :: Build Tools",
+  "Topic :: System :: Software Distribution",
+]
 dependencies = [
   "cryptography>=46",
   "slh-dsa>=0.2.5,<0.3",
   "tomli>=2; python_version < \"3.11\"",
 ]
+
+[project.urls]
+Homepage = "https://alloy.tg11.org"
+Documentation = "https://alloy.readthedocs.io/"
+Source = "https://github.com/tg11-org/alloy"
+Changelog = "https://alloy.tg11.org/changelog"
 
 [project.optional-dependencies]
 server = [

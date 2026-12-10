@@ -7,7 +7,7 @@ import pytest
 from alloy import metadata as md
 from alloy.server import cli as server_cli
 
-PAGES = ["/about", "/terms", "/privacy", "/guidelines", "/faq", "/status", "/changelog",
+PAGES = ["/install", "/about", "/terms", "/privacy", "/guidelines", "/faq", "/status", "/changelog",
          "/third-party-services", "/support"]
 
 
@@ -120,3 +120,19 @@ def test_support_cli_list_and_close(env, capsys, tmp_path):
     server_cli.main(["--config", str(cfg_file), "support", "close", "1"])
     server_cli.main(["--config", str(cfg_file), "support", "list"])
     assert "no open support messages" in capsys.readouterr().out
+
+
+def test_install_page_lists_every_way(env):
+    r = env.tc.get("/install")
+    assert r.status_code == 200
+    t = r.text
+    assert 'pip install "git+https://github.com/tg11-org/alloy.git"' in t
+    assert "pipx install" in t and "uv tool install" in t and "archive/refs/heads/main.zip" in t
+    assert "tg11-alloy[server] @ git+" in t
+    assert f"alloyctl trust --fingerprint {md.root_fingerprint(env.root)}" in t
+
+
+def test_header_links_install_and_docs(env):
+    t = env.tc.get("/").text
+    assert 'href="/install"' in t and 'href="https://alloy.readthedocs.io/"' in t
+    assert 'pip install &#34;git+' in t or 'pip install "git+' in t
