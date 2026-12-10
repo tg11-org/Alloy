@@ -52,6 +52,8 @@ class Config:
     support_email: str = "support@tg11.org"
     security_email: str = "support@tg11.org"
     source_url: str = "https://github.com/tg11-org/alloy"
+    # Where the Sphinx documentation (docs/) is published; linked as "Docs" in the header.
+    docs_url: str = "https://alloy.readthedocs.io/"
     # Signed metadata lifetimes, in seconds.
     timestamp_lifetime: int = 24 * 3600
     manifest_lifetime: int = 30 * 24 * 3600
@@ -108,7 +110,7 @@ def from_dict(raw: dict) -> Config:
     if "data_dir" in storage:
         cfg.data_dir = Path(storage["data_dir"])
     for k in ("public_url", "host", "port", "site_name", "max_upload_bytes", "trusted_proxies",
-              "operator", "support_email", "security_email", "source_url"):
+              "operator", "support_email", "security_email", "source_url", "docs_url"):
         if k in server:
             setattr(cfg, k, server[k])
     cfg.public_url = cfg.public_url.rstrip("/")

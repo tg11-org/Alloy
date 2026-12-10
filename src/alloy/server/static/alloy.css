@@ -136,3 +136,5 @@ textarea { max-width: 100%; resize: vertical; }
 input[type=email]:focus, textarea:focus { outline: 2px solid rgba(0,171,173,.5); border-color: var(--cyan); }
 .support-form .row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
 .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+.install-strip { margin: 14px 0 22px; }
+.install-strip pre.code-block { margin: 8px 0; }

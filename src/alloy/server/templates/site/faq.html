@@ -12,12 +12,13 @@ has the longer version.</p>
 repositories, seeing private ones you are a member of, and making tokens.</p>
 
 <h2>How do I install alloyctl and check what I download?</h2>
-<pre class="code-block"><code class="code">pip install "tg11-alloy @ git+{{ source_url }}"
+<pre class="code-block"><code class="code">pip install "git+{{ source_url }}.git"
 alloyctl trust --fingerprint {{ root_fingerprint or "<root fingerprint>" }}   # once
 alloyctl pull misery-tg11@stable -o mods/</code></pre>
 <p><code>trust</code> pins {{ site_name }}'s root of trust{% if root_fingerprint %} (the fingerprint above is root
 version 1, which every later root chains back to){% endif %}. After that, <code>pull</code> refuses any file whose
-hashes and signatures do not check out, and any metadata that is older than what it has already seen.</p>
+hashes and signatures do not check out, and any metadata that is older than what it has already seen. The <a href="/install">install page</a> lists the
+other ways to install (pipx, uv, a downloaded zip, a clone, the server).</p>
 
 <h2>Why two signatures on everything?</h2>
 <p>Ed25519 is fast, small and well understood today. SLH-DSA (FIPS 205) is built only from hash functions and is

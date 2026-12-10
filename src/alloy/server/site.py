@@ -1,4 +1,4 @@
-"""The site's own pages: About, Terms, Privacy, Guidelines, FAQ, Support, Status, Changelog, Third-Party Services."""
+"""The site's own pages: Install, About, Terms, Privacy, Guidelines, FAQ, Support, Status, Changelog, Third-Party Services."""
 
 from __future__ import annotations
 
@@ -41,6 +41,7 @@ SUPPORT_PER_HOUR = 5          # per IP address, honest senders never get near it
 _EMAIL = re.compile(r"^[^@\s]{1,64}@[^@\s]{1,255}\.[^@\s]{2,}$")
 
 PAGES = {  # path -> (template, title)
+    "/install": ("install.html", "Install"),
     "/about": ("about.html", "About"),
     "/terms": ("terms.html", "Terms of Service"),
     "/privacy": ("privacy.html", "Privacy Policy"),
@@ -104,7 +105,7 @@ def register(app: FastAPI, templates: Jinja2Templates, repo: Repository, cfg: Co
              viewer: Callable[[Request], object], client_ip: Callable[[Request], str | None]) -> None:
     env = templates.env
     env.globals.update(operator=cfg.operator, support_email=cfg.support_email,
-                       security_email=cfg.security_email, source_url=cfg.source_url,
+                       security_email=cfg.security_email, source_url=cfg.source_url, docs_url=cfg.docs_url,
                        policy_version=POLICY_VERSION, policy_date=POLICY_DATE)
 
     def root_v1_fingerprint() -> str | None:
@@ -123,7 +124,7 @@ def register(app: FastAPI, templates: Jinja2Templates, repo: Repository, cfg: Co
     def make_page(template: str, title: str):
         def page(request: Request):
             ctx = {"title": title, "root_fingerprint": None, "upstreams": []}
-            if template == "faq.html":
+            if template in ("faq.html", "install.html"):
                 ctx["root_fingerprint"] = root_v1_fingerprint()
                 ctx["cfg"] = cfg
             return templates.TemplateResponse(request, "site/" + template, ctx)

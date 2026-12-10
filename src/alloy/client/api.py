@@ -111,7 +111,7 @@ def token_dir() -> Path:
 
 def find_token(server: str, token_file: str | os.PathLike | None = None) -> str | None:
     """Token lookup order: explicit file, ALLOY_TOKEN, ALLOY_TOKEN_FILE, then the one
-    ~/.alloy/*.altoken whose server matches (or the only one that names no server)."""
+    ``~/.alloy/*.altoken`` whose server matches (or the only one that names no server)."""
     if token_file:
         return formats.TokenFile.load(token_file).token
     if os.environ.get("ALLOY_TOKEN"):
