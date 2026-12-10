@@ -1,17 +1,24 @@
 # Publish tg11-alloy to PyPI when a GitHub release is published.
 # Uses PyPI trusted publishing (no API token stored here): add a publisher on PyPI for
 # owner tg11-org, repository alloy, workflow publish.yml, environment pypi.
+# Can also be run by hand (Actions > Publish to PyPI > Run workflow) on a branch or tag.
 name: Publish to PyPI
 
 on:
   release:
     types: [published]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout can't fetch from SHA-256 repositories (this one is), so clone directly.
+      - name: Check out ${{ github.ref_name }}
+        run: git clone --depth 1 --branch "$REF" "https://github.com/$REPO.git" .
+        env:
+          REF: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
