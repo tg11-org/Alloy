@@ -20,9 +20,10 @@ from markdown_it import MarkdownIt
 from .. import __version__
 from ..openpgp import armored_keyring, keyring
 from ..config import Config
-from . import auth, browse, highlight, personal, site
+from . import admin, auth, browse, highlight, orgs, personal, site
 from .accounts import Accounts, LoginFailed, SESSION_COOKIE, STATE_COOKIE, can_read, check_package_readable, \
     readable_repo_ids, safe_next
+from .apt import UpstreamError
 from .service import AlloyError, Forbidden, NotFound, Repository, Upload
 
 log = logging.getLogger("alloy")
@@ -281,6 +282,19 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             raise NotFound(f"no apt repository {name}")
         return row
 
+    def members_info(request: Request, r) -> list[dict]:
+        """For a group page: each readable member, with what it holds (hosted apt: its dists)."""
+        if r["type"] != "group":
+            return []
+        out = []
+        for m in members_for(request, r):
+            d = {"name": m["name"], "type": m["type"], "format": m["format"],
+                 "upstream": json.loads(m["config"] or "{}").get("upstream")}
+            if m["format"] == "apt" and m["type"] == "hosted":
+                d["dists"] = [x["dist"] for x in repo.apt.dists(m["id"])]
+            out.append(d)
+        return out
+
     @app.get("/apt/{repository}/", response_class=HTMLResponse)
     @app.get("/apt/{repository}", response_class=HTMLResponse)
     def apt_page(request: Request, repository: str):
@@ -296,15 +310,34 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                 keyring = {"package": row["package"], "filename": row["filename"],
                            "name": row["filename"].rsplit("/", 1)[-1]}
         return templates.TemplateResponse(request, "apt.html", {
-            "keyring": keyring,
+            "keyring": keyring, "members": members_info(request, r),
             "r": dict(r), "rc": rc, "dists": repo.apt.dists(r["id"]) if r["type"] == "hosted" else [],
             "fingerprint": keys[0].fingerprint if keys else None,
             "fingerprints": [k.fingerprint for k in keys],
         })
 
+    def members_for(request: Request, r) -> list:
+        conn = repo.db.connect()
+        return browse.group_members(conn, r, readable_repo_ids(conn, viewer(request)))
+
     @app.get("/apt/{repository}/{path:path}")
     async def apt_get(request: Request, repository: str, path: str):
         r = apt_repo(repository, request)
+        if r["type"] != "group":
+            return await apt_serve(r, path)
+        # Group: ask each member in order; the first that has the path answers (hosted dists and pool
+        # files are local lookups, proxies ask upstream). Members the viewer can't read are skipped.
+        upstream_error = None
+        for m in members_for(request, r):
+            try:
+                return await apt_serve(m, path)
+            except NotFound:
+                continue
+            except UpstreamError as e:
+                upstream_error = e
+        raise upstream_error or NotFound(f"no {path} in any member of {repository}")
+
+    async def apt_serve(r, path: str):
         if r["type"] == "proxy":
             return await proxy.get(r, path)
         parts = path.split("/")
@@ -336,7 +369,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         r = hf_repo(repository, request)
         rc = json.loads(r["config"] or "{}")
         return templates.TemplateResponse(request, "hf.html", {
-            "r": dict(r), "upstream": rc.get("upstream", "https://huggingface.co"),
+            "r": dict(r), "members": members_info(request, r), "upstream": rc.get("upstream", "https://huggingface.co"),
             "max_file_bytes": int(rc.get("max_file_bytes", cfg.hf_max_file_bytes)),
         })
 
@@ -347,7 +380,20 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         raw = request.scope.get("raw_path", b"").decode("latin-1")
         prefix = f"/hf/{repository}/"
         raw = raw[len(prefix):] if raw.startswith(prefix) else path
-        return await hf_proxy.handle(r, request.method, raw, request.url.query, request.headers)
+        if r["type"] != "group":
+            return await hf_proxy.handle(r, request.method, raw, request.url.query, request.headers)
+        # Group: first member that knows the model or file answers; the Hub says 401/404 for unknown repos.
+        last = None
+        for m in members_for(request, r):
+            try:
+                last = await hf_proxy.handle(m, request.method, raw, request.url.query, request.headers)
+            except NotFound:
+                continue
+            if last.status_code not in (401, 404):
+                return last
+        if last is None:
+            raise NotFound(f"no member of {repository} has {path}")
+        return last
 
     @app.get("/healthz")
     def healthz():
@@ -421,6 +467,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         })
 
     browse.register(app, templates, repo, viewer)
+    admin.register(app, templates, repo, viewer, client_ip)
 
     # --- sign-in (TG11-Accounts, OpenID Connect) -------------------------------------------------
     def set_cookie(resp: Response, name: str, value: str, max_age: int) -> None:
@@ -484,7 +531,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         member = [dict(r) for r in conn.execute(
             "SELECT r.name, r.type, r.format, r.visibility, m.role FROM repository_members m"
             " JOIN repositories r ON r.id=m.repository_id WHERE m.user_id=? ORDER BY r.name", (u.id,))]
-        return {"u": u, "owned": owned, "member": member, "tokens": personal.list_for(conn, u.id),
+        return {"u": u, "owned": owned, "member": member, "orgs": orgs.user_orgs(conn, u.id), "tokens": personal.list_for(conn, u.id),
                 "writable": personal.writable_repos(conn, u), "csrf": personal.csrf_token(request.cookies.get(SESSION_COOKIE)),
                 "expiry_choices": personal.EXPIRY_CHOICES, "default_expiry": personal.DEFAULT_EXPIRY,
                 "actions": personal.ACTIONS}

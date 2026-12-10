@@ -1,0 +1,18 @@
+{% extends "admin/_layout.html" %}
+{% block admin %}
+<h1>Admin</h1>
+<p class="muted">Signed in as <code>{{ viewer.username }}</code>. Everything here can also be done with the <code>alloy</code> CLI on the
+server, and every change is written to the <a href="/admin/audit">audit log</a>.</p>
+{% if root_warning %}<div class="notice error">{{ root_warning }}</div>{% endif %}
+<div class="stat-grid">
+  <a class="stat" href="/admin/users"><b>{{ stats.users }}</b><span>users</span><small>{{ stats.admins }} admin{{ 's' if stats.admins != 1 }}{% if stats.disabled %} · {{ stats.disabled }} disabled{% endif %}</small></a>
+  <a class="stat" href="/admin/orgs"><b>{{ stats.orgs }}</b><span>organizations</span></a>
+  <a class="stat" href="/admin/repos"><b>{{ stats.repos }}</b><span>repositories</span><small>{{ stats.packages }} packages · {{ stats.versions }} versions</small></a>
+  <a class="stat" href="/admin/tokens"><b>{{ stats.tokens }}</b><span>active tokens</span></a>
+  <a class="stat" href="/admin/support"><b>{{ stats.support }}</b><span>open support messages</span></a>
+  <div class="stat"><b>{{ stats.sessions }}</b><span>signed-in sessions</span></div>
+</div>
+<h2>Recent activity</h2>
+{% include "admin/_audit_table.html" with context %}
+<p class="muted small"><a href="/admin/audit">Whole audit log</a></p>
+{% endblock %}

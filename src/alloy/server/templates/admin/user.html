@@ -1,0 +1,47 @@
+{% extends "admin/_layout.html" %}
+{% block admin %}
+<h1>{{ t.display_name or t.username }} {% if t.is_admin %}<span class="pill">admin</span>{% endif %}{% if t.disabled %} <span class="pill bad">disabled</span>{% endif %}</h1>
+<p class="muted"><code>{{ t.username }}</code>{% if t.email %} · {{ t.email }}{% endif %} · {{ provider_name }} id <code>{{ t.subject }}</code>
+· joined {{ t.created[:10] }} · last sign-in {{ (t.last_login or 'never')[:16] | replace("T", " ") }}
+· {{ sessions.n }} active session{{ 's' if sessions.n != 1 }}</p>
+
+<div class="actions">
+{% macro act(action, label, cls="btn ghost small", confirm="") %}
+<form method="post" action="/admin/users/{{ t.username | urlencode }}"{% if confirm %} onsubmit="return confirm('{{ confirm }}')"{% endif %}>
+  {% include "admin/_csrf.html" %}<input type="hidden" name="action" value="{{ action }}">
+  <button class="{{ cls }}" type="submit">{{ label }}</button></form>
+{% endmacro %}
+{% if not is_self %}
+  {% if t.is_admin %}{{ act("admin_off", "Remove site admin") }}{% else %}{{ act("admin_on", "Make site admin", confirm="Give " ~ t.username ~ " full admin rights on Alloy?") }}{% endif %}
+  {% if t.disabled %}{{ act("enable", "Enable account") }}{% else %}{{ act("disable", "Disable account", "btn danger-btn small", "Disable " ~ t.username ~ "? They are signed out and their tokens stop working.") }}{% endif %}
+{% else %}<span class="muted small">This is you: another admin (or <code>alloy user set</code>) can change your admin or disabled state.</span>{% endif %}
+  {{ act("sign_out", "Sign out everywhere") }}
+  {% if tokens | selectattr("state", "equalto", "active") | list %}{{ act("revoke_tokens", "Revoke all tokens", "btn danger-btn small", "Revoke every personal token of " ~ t.username ~ "?") }}{% endif %}
+</div>
+
+<h2>Organizations</h2>
+<div class="panel">{% if orgs %}<table>{% for o in orgs %}<tr><td><a href="/orgs/{{ o.name }}">{{ o.name }}</a></td><td><span class="pill test">{{ o.role }}</span></td></tr>{% endfor %}</table>
+{% else %}<p class="muted">Not in any organization. Add them from an organization's page.</p>{% endif %}</div>
+
+<h2>Repositories</h2>
+<div class="panel">{% if owned or member %}<table>
+  {% for r in owned %}<tr><td><a href="/admin/repos/{{ r.name }}">{{ r.name }}</a></td><td class="muted">{{ r.type }} {{ r.format }}</td><td><span class="pill">owner</span></td></tr>{% endfor %}
+  {% for r in member %}<tr><td><a href="/admin/repos/{{ r.name }}">{{ r.name }}</a></td><td class="muted">{{ r.type }} {{ r.format }}</td><td><span class="pill test">{{ r.role }}</span></td></tr>{% endfor %}
+</table>{% else %}<p class="muted">No repositories of their own and no direct memberships. Give them one from
+<a href="/admin/repos">Repositories</a>.</p>{% endif %}</div>
+
+<h2>Personal tokens</h2>
+<div class="panel">{% if tokens %}<table>
+  <tr><th>Name</th><th>Repositories</th><th>Scopes</th><th>Expires</th><th>Last used</th><th></th></tr>
+  {% for x in tokens %}<tr>
+    <td>{{ x.name }}{% if x.state != 'active' %} <span class="pill test">{{ x.state }}</span>{% endif %}</td>
+    <td>{{ x.repositories | join(', ') }}</td><td class="hash">{{ x.scopes | join(' ') }}</td>
+    <td class="muted">{{ (x.expires or 'never')[:10] }}</td><td class="muted">{{ (x.last_used or 'never')[:16] | replace('T', ' ') }}</td>
+    <td>{% if x.state == 'active' %}<form method="post" action="/admin/tokens/{{ x.id }}/revoke" style="margin:0">{% include "admin/_csrf.html" %}
+      <input type="hidden" name="next" value="/admin/users/{{ t.username | urlencode }}"><button class="danger" type="submit">Revoke</button></form>{% endif %}</td>
+  </tr>{% endfor %}
+</table>{% else %}<p class="muted">None.</p>{% endif %}</div>
+
+<h2>Recent activity</h2>
+{% with rows = activity %}{% include "admin/_audit_table.html" %}{% endwith %}
+{% endblock %}

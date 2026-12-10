@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}{{ o.display_name or o.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+<h1>{{ o.display_name or o.name }} {% if role %}<span class="pill test">{{ role }}</span>{% endif %}</h1>
+<p class="muted"><code>{{ o.name }}</code> · organization{% if o.description %} · {{ o.description }}{% endif %}</p>
+{% if msg %}<div class="notice">{{ msg }}</div>{% endif %}
+{% if err %}<div class="notice error">{{ err }}</div>{% endif %}
+
+<h2>Repositories</h2>
+<div class="panel">{% if repos %}<table>
+  {% for r in repos %}<tr><td><a href="{{ '/apt/' ~ r.name ~ '/' if r.format == 'apt' else ('/hf/' ~ r.name ~ '/' if r.format == 'hf' else '/browse/' ~ r.name ~ '/') }}"><strong>{{ r.name }}</strong></a></td>
+    <td><span class="pill {{ 'test' if r.type != 'hosted' }}">{{ r.type }} {{ r.format }}</span></td>
+    <td>{% if manage %}<form class="inline-form" method="post" action="/orgs/{{ o.name }}/repos/{{ r.name }}/visibility" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <select name="visibility" onchange="this.form.submit()">{% for v in ('public', 'private') %}<option {% if v == r.visibility %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+      <noscript><button class="btn small" type="submit">Save</button></noscript></form>
+      {% else %}<span class="muted">{{ r.visibility }}</span>{% endif %}</td>
+    {% if is_site_admin %}<td><a href="/admin/repos/{{ r.name }}" class="small">admin</a></td>{% endif %}</tr>{% endfor %}
+</table>{% else %}<p class="muted">No repositories{{ ' you can see' if not role }} yet.{% if is_site_admin %} Give it one from <a href="/admin/repos">Admin → Repositories</a>.{% endif %}</p>{% endif %}</div>
+
+{% if members %}<h2>People</h2>
+<div class="panel"><table>
+  <tr><th>User</th><th>Role</th><th>Can</th>{% if manage %}<th></th>{% endif %}</tr>
+  {% for m in members %}<tr>
+    <td>{% if is_site_admin %}<a href="/admin/users/{{ m.username }}">{{ m.username }}</a>{% else %}{{ m.username }}{% endif %}
+      {% if m.display_name and m.display_name != m.username %}<span class="muted">{{ m.display_name }}</span>{% endif %}
+      {% if m.disabled %}<span class="pill bad">disabled</span>{% endif %}</td>
+    <td>{% if manage %}<form class="inline-form" method="post" action="/orgs/{{ o.name }}/members" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}">
+      <select name="role" onchange="this.form.submit()">{% for x in roles %}<option {% if x == m.role %}selected{% endif %}>{{ x }}</option>{% endfor %}</select>
+      <noscript><button class="btn small" type="submit">Save</button></noscript></form>{% else %}<span class="pill test">{{ m.role }}</span>{% endif %}</td>
+    <td class="muted small">{{ {'owner': 'manage the org, admin in its repositories', 'maintainer': 'publish and promote', 'member': 'see and download'}[m.role] }}</td>
+    {% if manage %}<td><form method="post" action="/orgs/{{ o.name }}/members" style="margin:0" onsubmit="return confirm('Remove {{ m.username }} from {{ o.name }}?')">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="username" value="{{ m.username }}">
+      <input type="hidden" name="role" value="remove"><button class="danger" type="submit">Remove</button></form></td>{% endif %}
+  </tr>{% endfor %}
+</table>
+{% if manage %}<form class="inline-form" method="post" action="/orgs/{{ o.name }}/members" style="margin-top:12px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="text" name="username" placeholder="username" required spellcheck="false">
+  <select name="role">{% for x in roles %}<option {% if x == 'member' %}selected{% endif %}>{{ x }}</option>{% endfor %}</select>
+  <button class="btn small" type="submit">Add</button></form>
+<p class="muted small">People need to have signed in to Alloy once before they can be added.</p>{% endif %}
+</div>{% endif %}
+
+{% if manage %}<h2>Settings</h2>
+<div class="panel"><form class="stack" method="post" action="/orgs/{{ o.name }}/settings">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label class="field">Display name <input type="text" name="display_name" value="{{ o.display_name }}"></label>
+  <label class="field">Description <input type="text" name="description" value="{{ o.description }}"></label>
+  <div><button class="btn small" type="submit">Save</button></div>
+</form>
+{% if is_site_admin %}<details style="margin-top:14px"><summary class="muted" style="cursor:pointer">Delete organization</summary>
+<form class="inline-form" method="post" action="/orgs/{{ o.name }}/delete" style="margin-top:10px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <input type="text" name="confirm" placeholder="type {{ o.name }} to confirm" spellcheck="false">
+  <button class="danger" type="submit">Delete</button></form>
+<p class="muted small">Only possible once it owns no repositories.</p></details>{% endif %}
+</div>{% endif %}
+{% endblock %}

@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Organizations · {{ site_name }}{% endblock %}
+{% block body %}
+<h1>Organizations</h1>
+<div class="panel"><table>
+  {% for o in orgs %}<tr><td><a href="/orgs/{{ o.name }}"><strong>{{ o.display_name or o.name }}</strong></a> <span class="muted">{{ o.name }}</span></td>
+    <td class="muted">{{ o.description }}</td><td>{% if o.role %}<span class="pill test">{{ o.role }}</span>{% endif %}</td></tr>
+  {% else %}<tr><td class="muted">None yet.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

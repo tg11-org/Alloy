@@ -136,3 +136,30 @@ textarea { max-width: 100%; resize: vertical; }
 input[type=email]:focus, textarea:focus { outline: 2px solid rgba(0,171,173,.5); border-color: var(--cyan); }
 .support-form .row { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; }
 .hp { position: absolute; left: -10000px; width: 1px; height: 1px; overflow: hidden; }
+
+/* admin panel and organizations */
+.admin-nav { display: flex; flex-wrap: wrap; gap: 4px; margin: -6px 0 20px; border-bottom: 1px solid var(--line); }
+.admin-nav a { color: var(--silver); padding: 8px 12px; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.admin-nav a:hover { color: var(--cyan); text-decoration: none; }
+.admin-nav a.on { color: var(--text); border-bottom-color: var(--cyan); }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; margin: 16px 0; }
+.stat { display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; color: var(--text); }
+a.stat:hover { border-color: var(--cyan); text-decoration: none; }
+.stat b { font-size: 26px; color: var(--cyan); }
+.stat span { color: var(--silver); font-size: 13px; }
+.stat small { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 12px 0; }
+.actions form { margin: 0; }
+.btn.small { padding: 5px 12px; font-size: 13px; }
+.btn.danger-btn { background: transparent; color: #ff9aa5; border: 1px solid #7a3540; }
+.btn.danger-btn:hover { background: rgba(255,90,110,.1); }
+.inline-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 16px; }
+@media (max-width: 800px) { .grid2 { grid-template-columns: 1fr; } }
+.panel h3 { margin: 0 0 10px; font-size: 14px; color: var(--silver); }
+ol.order { margin: 0; padding-left: 22px; }
+ol.order li { padding: 4px 0; }
+.order-btns { margin-left: 10px; }
+.order-btns .linkish { margin-right: 6px; }
+.msg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.msg-body { white-space: pre-wrap; font: inherit; margin: 10px 0 0; color: var(--text); }

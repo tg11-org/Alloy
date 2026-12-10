@@ -1,0 +1,69 @@
+{% extends "admin/_layout.html" %}
+{% block admin %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">{{ r.type }} {{ r.format }}</span></h1>
+<p class="muted">Created {{ r.created[:10] }}{% if r.config.upstream %} · upstream <code>{{ r.config.upstream }}</code>{% endif %}
+{% if groups %} · in group{{ 's' if groups | length > 1 }} {% for g in groups %}<a href="/admin/repos/{{ g }}">{{ g }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
+· <a href="{{ '/apt/' ~ r.name ~ '/' if r.format == 'apt' else ('/hf/' ~ r.name ~ '/' if r.format == 'hf' else '/browse/' ~ r.name ~ '/') }}">public page</a>
+· <a href="/browse/{{ r.name }}/">browse</a></p>
+
+<div class="grid2">
+<div class="panel"><h3>Owner</h3>
+<form class="inline-form" method="post" action="/admin/repos/{{ r.name }}">{% include "admin/_csrf.html" %}<input type="hidden" name="action" value="owner">
+  <select name="owner"><option value="-" {% if r.owner == '-' %}selected{% endif %}>nobody (site admins only)</option>
+  {% for o in owners %}<option {% if o == r.owner %}selected{% endif %}>{{ o }}</option>{% endfor %}</select>
+  <button class="btn small" type="submit">Save</button></form>
+<p class="muted small">A user owner can publish, promote and delete. An organization's owners are admins here, maintainers can write, members can read.</p></div>
+<div class="panel"><h3>Visibility</h3>
+<form class="inline-form" method="post" action="/admin/repos/{{ r.name }}">{% include "admin/_csrf.html" %}<input type="hidden" name="action" value="visibility">
+  <select name="visibility">{% for v in ('public', 'private') %}<option {% if v == r.visibility %}selected{% endif %}>{{ v }}</option>{% endfor %}</select>
+  <button class="btn small" type="submit">Save</button></form>
+<p class="muted small">Private: only the owner, members and site admins can see or download anything.
+{% if r.format == 'raw' %}Package names still appear in the signed timestamp.{% endif %}</p></div>
+</div>
+
+{% if r.type == 'group' %}
+<h2>Group members (lookup order)</h2>
+<div class="panel"><form class="stack" method="post" action="/admin/repos/{{ r.name }}" id="group-form">{% include "admin/_csrf.html" %}
+  <input type="hidden" name="action" value="group_members">
+  <ol class="order" id="order">
+  {% for m in r.config.members %}<li><input type="hidden" name="members" value="{{ m }}"><code>{{ m }}</code>
+    <span class="order-btns"><button type="button" class="linkish" data-move="-1" title="earlier">▲</button><button type="button" class="linkish" data-move="1" title="later">▼</button>
+    <button type="button" class="linkish" data-remove>remove</button></span></li>{% endfor %}
+  </ol>
+  {% set spare = candidates | rejectattr("name", "in", r.config.members) | list %}
+  {% if spare %}<div class="inline-form"><select id="add-member">{% for c in spare %}<option>{{ c.name }}</option>{% endfor %}</select>
+    <button type="button" class="btn ghost small" id="add-btn">Add</button></div>{% endif %}
+  <div><button class="btn" type="submit">Save order</button></div>
+</form></div>
+<script>(function(){var ol=document.getElementById("order");
+function row(name){var li=document.createElement("li");li.innerHTML='<input type="hidden" name="members"><code></code> <span class="order-btns"><button type="button" class="linkish" data-move="-1">▲</button><button type="button" class="linkish" data-move="1">▼</button> <button type="button" class="linkish" data-remove>remove</button></span>';
+li.querySelector("input").value=name;li.querySelector("code").textContent=name;return li;}
+ol.addEventListener("click",function(e){var b=e.target.closest("button");if(!b)return;var li=b.closest("li");
+if(b.hasAttribute("data-remove")){li.remove();return;}var d=+b.getAttribute("data-move");
+if(d<0&&li.previousElementSibling)ol.insertBefore(li,li.previousElementSibling);if(d>0&&li.nextElementSibling)ol.insertBefore(li.nextElementSibling,li);});
+var ab=document.getElementById("add-btn");if(ab)ab.addEventListener("click",function(){var s=document.getElementById("add-member");if(!s.value)return;
+ol.appendChild(row(s.value));s.remove(s.selectedIndex);});})();</script>
+{% endif %}
+
+<h2>People</h2>
+<div class="panel">
+{% if members or org_people %}<table>
+  <tr><th>User</th><th>Role here</th><th>Through</th><th></th></tr>
+  {% for m in members %}<tr><td><a href="/admin/users/{{ m.username }}">{{ m.username }}</a></td><td><span class="pill test">{{ m.role }}</span></td>
+    <td class="muted">added to this repository</td>
+    <td><form method="post" action="/admin/repos/{{ r.name }}" style="margin:0">{% include "admin/_csrf.html" %}<input type="hidden" name="action" value="member">
+      <input type="hidden" name="username" value="{{ m.username }}"><input type="hidden" name="role" value="remove"><button class="danger" type="submit">Remove</button></form></td></tr>{% endfor %}
+  {% for m in org_people %}<tr><td><a href="/admin/users/{{ m.username }}">{{ m.username }}</a></td><td><span class="pill test">{{ m.repo_role }}</span></td>
+    <td class="muted">{{ m.role }} of <a href="/orgs/{{ r.owner[4:] }}">{{ r.owner[4:] }}</a></td><td></td></tr>{% endfor %}
+</table>{% else %}<p class="muted">Nobody besides the owner and site admins.</p>{% endif %}
+<form class="inline-form" method="post" action="/admin/repos/{{ r.name }}" style="margin-top:12px">{% include "admin/_csrf.html" %}
+  <input type="hidden" name="action" value="member">
+  <input type="text" name="username" placeholder="username" required spellcheck="false">
+  <select name="role">{% for x in roles %}<option>{{ x }}</option>{% endfor %}</select>
+  <button class="btn small" type="submit">Add / change</button></form>
+<p class="muted small">read = see and download (private repositories) · write = publish and promote · admin = also delete</p>
+</div>
+
+{% if packages %}<h2>Packages</h2>
+<div class="panel"><table>{% for p in packages %}<tr><td><a href="/packages/{{ p.name }}">{{ p.name }}</a></td><td class="muted">{{ p.versions }} version{{ 's' if p.versions != 1 }}</td></tr>{% endfor %}</table></div>{% endif %}
+{% endblock %}

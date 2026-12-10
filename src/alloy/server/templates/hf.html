@@ -1,7 +1,9 @@
 {% extends "base.html" %}
 {% block title %}huggingface / {{ r.name }} · {{ site_name }}{% endblock %}
 {% block body %}
-<h1>{{ r.name }} <span class="muted" style="font-weight:400">Hugging Face proxy</span></h1>
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">Hugging Face {{ 'group' if r.type == 'group' else 'proxy' }}</span></h1>
+{% if r.type == "group" %}<p class="muted">Group repository: asks {% for m in members %}<a href="/hf/{{ m.name }}/">{{ m.name }}</a>{% if not loop.last %}, then {% endif %}{% else %}(no members you can see){% endfor %},
+and the first that knows the model answers.</p>{% endif %}
 <p class="muted">Caching proxy for the Hugging Face Hub at <code>{{ upstream }}</code>. Repo info, file lists and files up to
 {{ (max_file_bytes / 1048576) | round | int }} MiB (configs, tokenizers, small models) are cached here. Larger files such as
 model weights are not stored on this server: the client is sent to the Hub's own download servers for them, with the

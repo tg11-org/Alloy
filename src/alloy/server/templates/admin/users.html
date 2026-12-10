@@ -1,0 +1,18 @@
+{% extends "admin/_layout.html" %}
+{% block admin %}
+<h1>Users</h1>
+<p class="muted">Everyone who has signed in with {{ provider_name }}. People appear here after their first sign-in; Alloy never
+creates accounts on the provider.</p>
+<div class="panel"><table>
+  <tr><th>User</th><th>Email</th><th>Organizations</th><th>Tokens</th><th>Last sign-in</th><th></th></tr>
+  {% for x in users %}<tr>
+    <td><a href="/admin/users/{{ x.username | urlencode }}"><strong>{{ x.username }}</strong></a>
+      {% if x.display_name and x.display_name != x.username %}<span class="muted">{{ x.display_name }}</span>{% endif %}</td>
+    <td class="muted">{{ x.email }}</td>
+    <td class="muted">{{ x.orgs or '' }}</td>
+    <td class="muted">{{ x.tokens }}</td>
+    <td class="muted">{{ (x.last_login or 'never')[:16] | replace("T", " ") }}</td>
+    <td>{% if x.is_admin %}<span class="pill">admin</span>{% endif %}{% if x.disabled %} <span class="pill bad">disabled</span>{% endif %}</td>
+  </tr>{% else %}<tr><td colspan="6" class="muted">No one has signed in yet.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

@@ -22,7 +22,7 @@ VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
 ASSET_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_ ()-]{0,199}$")
 CHANNEL_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 RESERVED = {"metadata", "packages", "files", "static", "admin", "api", "v1", "root", "timestamp", "keys"}
-REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt"), ("proxy", "hf")}
+REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt"), ("proxy", "hf"), ("group", "apt"), ("group", "hf")}
 
 
 class AlloyError(Exception):
@@ -280,11 +280,51 @@ class Repository:
         with self.db.connect() as conn:
             if conn.execute("SELECT 1 FROM repositories WHERE name=?", (name,)).fetchone():
                 raise Conflict(f"repository {name} exists")
+            if type_ == "group":
+                config["members"] = self.check_group_members(conn, name, fmt, config.get("members"))
             conn.execute(
                 "INSERT INTO repositories (name, type, format, config, created) VALUES (?,?,?,?,?)",
                 (name, type_, fmt, json.dumps(config, sort_keys=True), md.iso(md.utcnow())),
             )
             self.audit(conn, actor, "repository.create", name, {"type": type_, "format": fmt, **config})
+
+    @staticmethod
+    def check_group_members(conn, name: str, fmt: str, members) -> list[str]:
+        """A group's members, in the order they are asked: existing, same format, not groups themselves."""
+        if isinstance(members, str):
+            members = [m for m in re.split(r"[\s,]+", members) if m]
+        out: list[str] = []
+        for m in members or []:
+            m = str(m).strip()
+            if not m or m in out:
+                continue
+            if m == name:
+                raise AlloyError("a group cannot contain itself")
+            r = conn.execute("SELECT type, format FROM repositories WHERE name=?", (m,)).fetchone()
+            if r is None:
+                raise NotFound(f"no repository {m}")
+            if r["format"] != fmt:
+                raise AlloyError(f"{m} is a {r['format']} repository; this group is {fmt}")
+            if r["type"] == "group":
+                raise AlloyError(f"{m} is itself a group; groups hold hosted and proxy repositories")
+            out.append(m)
+        if not out:
+            raise AlloyError("a group needs at least one member repository (--member NAME, in lookup order)")
+        return out
+
+    def set_group_members(self, name: str, members, actor: str = "cli", ip: str | None = None) -> list[str]:
+        with self.db.connect() as conn:
+            r = conn.execute("SELECT * FROM repositories WHERE name=?", (name,)).fetchone()
+            if r is None:
+                raise NotFound(f"no repository {name}")
+            if r["type"] != "group":
+                raise AlloyError(f"{name} is not a group repository")
+            out = self.check_group_members(conn, name, r["format"], members)
+            config = json.loads(r["config"] or "{}")
+            config["members"] = out
+            conn.execute("UPDATE repositories SET config=? WHERE id=?", (json.dumps(config, sort_keys=True), r["id"]))
+            self.audit(conn, actor, "repository.update", name, {"members": out}, ip)
+        return out
 
     def repository(self, name: str) -> dict:
         row = self.db.connect().execute("SELECT * FROM repositories WHERE name=?", (name,)).fetchone()

@@ -1,0 +1,26 @@
+{% extends "admin/_layout.html" %}
+{% block admin %}
+<h1>Tokens</h1>
+{% if new_token %}<div class="notice"><strong>Server token “{{ new_name }}” created.</strong> Copy it now; Alloy keeps only a hash.
+<div class="secret" style="margin:10px 0">{{ new_token }}</div></div>{% endif %}
+<p class="muted">Server tokens (for build machines and CI) have only their scopes. Personal tokens belong to a user and also
+need that user's current rights in the repository. {% if show_all %}<a href="/admin/tokens">Only active</a>{% else %}<a href="/admin/tokens?all=1">Show revoked and expired too</a>{% endif %}</p>
+<div class="panel"><table>
+  <tr><th>Name</th><th>Owner</th><th>Scopes</th><th>Repositories</th><th>Expires</th><th>Last used</th><th></th></tr>
+  {% for t in tokens %}<tr>
+    <td>{{ t.name }}{% if t.state != 'active' %} <span class="pill test">{{ t.state }}</span>{% endif %}</td>
+    <td>{% if t.owner %}<a href="/admin/users/{{ t.owner }}">{{ t.owner }}</a>{% else %}<span class="muted">server</span>{% endif %}</td>
+    <td class="hash">{{ t.scopes | join(' ') }}</td><td class="muted">{{ t.repositories | join(', ') if t.owner else 'any' }}</td>
+    <td class="muted">{{ (t.expires or 'never')[:10] }}</td><td class="muted">{{ (t.last_used or 'never')[:16] | replace('T', ' ') }}</td>
+    <td>{% if t.state == 'active' %}<form method="post" action="/admin/tokens/{{ t.id }}/revoke" style="margin:0" onsubmit="return confirm('Revoke {{ t.name }}?')">
+      {% include "admin/_csrf.html" %}<button class="danger" type="submit">Revoke</button></form>{% endif %}</td>
+  </tr>{% else %}<tr><td colspan="7" class="muted">No tokens.</td></tr>{% endfor %}
+</table></div>
+<h2>New server token</h2>
+<div class="panel"><form class="stack" method="post" action="/admin/tokens">{% include "admin/_csrf.html" %}
+  <label class="field">Name <input type="text" name="name" placeholder="e.g. misery-build" required></label>
+  <label class="field">Scopes (space separated) <input type="text" name="scopes" placeholder="publish:misery-* promote:misery-*" required spellcheck="false"></label>
+  <p class="muted small" style="margin:0">publish|promote|delete:&lt;package glob&gt;, or <code>admin</code> for everything. For people, prefer personal tokens.</p>
+  <div><button class="btn" type="submit">Create token</button></div>
+</form></div>
+{% endblock %}
