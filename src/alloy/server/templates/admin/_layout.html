@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block title %}Admin · {{ site_name }}{% endblock %}
+{% block body %}
+<nav class="admin-nav">
+  {% for key, label, href in [("home", "Overview", "/admin"), ("users", "Users", "/admin/users"), ("orgs", "Organizations", "/admin/orgs"),
+    ("repos", "Repositories", "/admin/repos"), ("tokens", "Tokens", "/admin/tokens"), ("audit", "Audit log", "/admin/audit"),
+    ("support", "Support", "/admin/support")] %}
+  <a href="{{ href }}" class="{{ 'on' if section == key or (key == 'users' and section == 'user') or (key == 'repos' and section == 'repo') }}">{{ label }}</a>
+  {% endfor %}
+</nav>
+{% if msg %}<div class="notice">{{ msg }}</div>{% endif %}
+{% if err %}<div class="notice error">{{ err }}</div>{% endif %}
+{% block admin %}{% endblock %}
+{% endblock %}

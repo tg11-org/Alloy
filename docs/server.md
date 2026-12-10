@@ -42,7 +42,9 @@ lists them all with comments:
 
 | Task | Command |
 |---|---|
-| Repositories | `alloy repo create`, `alloy repo list` |
+| Repositories | `alloy repo create`, `alloy repo list`, `alloy repo set NAME --owner org:NAME`, `alloy repo member` |
+| Organizations | `alloy org create`, `alloy org list`, `alloy org member`, `alloy org delete` |
+| Users | `alloy user list`, `alloy user set` |
 | apt | `alloy apt upload`, `alloy apt copy`, `alloy apt remove`, `alloy apt list`, `alloy keys generate-apt` |
 | Proxy cache | `alloy cache stats`, `alloy cache prune` |
 | Tokens | `alloy token create`, `alloy token list`, `alloy token revoke` |
@@ -58,4 +60,5 @@ Every option is in the {doc}`command-line reference <cli>`.
 
 - {doc}`apt` for proxy and hosted apt repositories
 - {doc}`huggingface` for the Hugging Face proxy
+- {doc}`admin` for the admin panel, organizations and group repositories
 - {doc}`accounts` for sign-in with TG11 Accounts, owners, members and private repositories

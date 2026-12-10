@@ -105,7 +105,7 @@ they install exactly the same package.
 
 ```console
 $ alloyctl --version
-alloyctl 0.6.1
+alloyctl 0.7.1
 $ alloyctl trust --fingerprint c1b71648be47bfe71bf9f4b34765610860fdccd7492d5ce2fa64f34afe25143b
 ```
 

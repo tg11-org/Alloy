@@ -17,6 +17,7 @@
     <a href="/browse/">Browse</a>
     <a href="/install">Install</a>
     {% if docs_url %}<a href="{{ docs_url }}" rel="noopener">Docs</a>{% endif %}
+    {% if viewer and viewer.is_admin %}<a href="/admin">Admin</a>{% endif %}
     {% if viewer %}<a href="/account">{{ viewer.display_name }}</a>
     <form method="post" action="/auth/logout"><button type="submit" class="linkish">Sign out</button></form>
     {% elif accounts_enabled %}<a class="btn small" href="/auth/login?next={{ here | urlencode }}">Sign in</a>{% endif %}

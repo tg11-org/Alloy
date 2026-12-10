@@ -1,0 +1,24 @@
+{% extends "admin/_layout.html" %}
+{% block admin %}
+<h1>Organizations</h1>
+<p class="muted">An organization owns repositories together, like a GitHub or GitLab org. <b>Owners</b> manage it and are admins
+of its repositories, <b>maintainers</b> can publish and promote there, <b>members</b> can see them (private ones too).</p>
+<div class="panel"><table>
+  <tr><th>Organization</th><th>Owners</th><th>Members</th><th>Repositories</th><th>Created</th></tr>
+  {% for o in orgs %}<tr>
+    <td><a href="/orgs/{{ o.name }}"><strong>{{ o.name }}</strong></a>{% if o.display_name %} <span class="muted">{{ o.display_name }}</span>{% endif %}</td>
+    <td class="muted">{{ o.owners or '-' }}</td><td class="muted">{{ o.members }}</td><td class="muted">{{ o.repos }}</td>
+    <td class="muted">{{ o.created[:10] }}</td></tr>
+  {% else %}<tr><td colspan="5" class="muted">None yet.</td></tr>{% endfor %}
+</table></div>
+<h2>New organization</h2>
+<div class="panel"><form class="stack" method="post" action="/admin/orgs">
+  {% include "admin/_csrf.html" %}
+  <label class="field">Name (used in URLs) <input type="text" name="name" placeholder="e.g. tg11, misery-team" required spellcheck="false"></label>
+  <label class="field">Display name <input type="text" name="display_name" placeholder="optional"></label>
+  <label class="field">Description <input type="text" name="description" placeholder="optional"></label>
+  <label class="field">First owner
+    <select name="owner">{% for n in usernames %}<option value="{{ n }}" {% if n == viewer.username %}selected{% endif %}>{{ n }}</option>{% endfor %}</select></label>
+  <div><button class="btn" type="submit">Create organization</button></div>
+</form></div>
+{% endblock %}

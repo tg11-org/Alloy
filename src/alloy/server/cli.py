@@ -326,7 +326,9 @@ def cmd_repo_create(args):
     for k in ("origin", "label", "description"):
         if getattr(args, k):
             config[k] = getattr(args, k)
-    if args.format == "hf":
+    if args.type == "group":
+        config["members"] = args.member or []
+    elif args.format == "hf":
         config.setdefault("upstream", "https://huggingface.co")
         if args.max_file_mb is not None:
             config["max_file_bytes"] = int(args.max_file_mb * 1024**2)
@@ -341,10 +343,11 @@ def cmd_repo_create(args):
 
 
 def cmd_repo_list(args):
+    from . import orgs
+
     conn = _repo(args).db.connect()
-    owners = {u["id"]: u["username"] for u in conn.execute("SELECT id, username FROM users")}
     for r in conn.execute("SELECT * FROM repositories ORDER BY name"):
-        owner = owners.get(r["owner_id"], "-")
+        owner = orgs.owner_label(conn, r)
         print(f"{r['name']:20} {r['type']:7} {r['format']:5} {r['visibility']:8} {owner:16} {r['config']}")
 
 
@@ -374,9 +377,13 @@ def cmd_repo_set(args):
         r = _repo_row(conn, args.name)
         detail = {}
         if args.owner is not None:
-            owner = None if args.owner in ("", "none", "-") else _user_id(conn, args.owner)
-            conn.execute("UPDATE repositories SET owner_id=? WHERE id=?", (owner, r["id"]))
-            detail["owner"] = args.owner
+            from . import orgs
+            from .service import AlloyError
+
+            try:
+                detail["owner"] = orgs.set_repo_owner(conn, r, args.owner, "cli")
+            except AlloyError as e:
+                sys.exit(str(e))
         if args.visibility:
             conn.execute("UPDATE repositories SET visibility=? WHERE id=?", (args.visibility, r["id"]))
             detail["visibility"] = args.visibility
@@ -400,6 +407,55 @@ def cmd_repo_member(args):
                          (r["id"], uid, args.role))
         _audit(conn, "repository.member", args.name, {"user": args.username, "role": args.role})
     print(f"{args.name}: {args.username} -> {args.role}")
+
+
+def cmd_repo_group(args):
+    from .service import AlloyError
+
+    try:
+        out = _repo(args).set_group_members(args.name, args.members)
+    except AlloyError as e:
+        sys.exit(str(e))
+    print(f"{args.name}: " + " -> ".join(out))
+
+
+def _orgs_call(args, fn):
+    from . import orgs
+    from .service import AlloyError
+
+    try:
+        with _repo(args).db.connect() as conn:
+            return fn(conn, orgs)
+    except AlloyError as e:
+        sys.exit(str(e))
+
+
+def cmd_org_create(args):
+    _orgs_call(args, lambda conn, orgs: orgs.create_org(conn, args.name, args.display_name or "",
+                                                         args.description or "", args.owner))
+    print(f"created organization {args.name}" + (f" (owner {args.owner})" if args.owner else ""))
+
+
+def cmd_org_list(args):
+    conn = _repo(args).db.connect()
+    from . import orgs
+
+    for o in conn.execute("SELECT * FROM organizations ORDER BY name"):
+        people = ", ".join(f"{m['username']}({m['role']})" for m in orgs.members(conn, o["id"])) or "-"
+        repos = ", ".join(r["name"] for r in conn.execute(
+            "SELECT name FROM repositories WHERE org_id=? ORDER BY name", (o["id"],))) or "-"
+        print(f"{o['name']:20} people: {people}  repositories: {repos}")
+
+
+def cmd_org_member(args):
+    _orgs_call(args, lambda conn, orgs: orgs.set_member(conn, orgs.org_row(conn, args.name), args.username,
+                                                         args.role, "cli"))
+    print(f"{args.name}: {args.username} -> {args.role}")
+
+
+def cmd_org_delete(args):
+    _orgs_call(args, lambda conn, orgs: orgs.delete_org(conn, orgs.org_row(conn, args.name), "cli"))
+    print(f"deleted organization {args.name}")
 
 
 def cmd_user_list(args):
@@ -722,7 +778,7 @@ def build_parser() -> argparse.ArgumentParser:
     repo = sub.add_parser("repo").add_subparsers(dest="sub", required=True)
     p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
-    p.add_argument("--type", default="hosted", choices=("hosted", "proxy"))
+    p.add_argument("--type", default="hosted", choices=("hosted", "proxy", "group"))
     p.add_argument("--format", default="raw", choices=("raw", "apt", "hf"), help="hf = Hugging Face Hub proxy")
     p.add_argument("--upstream", help="proxy: upstream base URL")
     p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
@@ -730,11 +786,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--label")
     p.add_argument("--description")
     p.add_argument("--max-file-mb", type=float, help="hf proxy: cache files up to this size (default 512); bigger ones redirect to the Hub CDN")
+    p.add_argument("--member", action="append", help="group: a member repository; repeat, in lookup order")
     p.set_defaults(fn=cmd_repo_create)
     repo.add_parser("list").set_defaults(fn=cmd_repo_list)
     p = repo.add_parser("set", help="change a repository's owner or visibility")
     p.add_argument("name")
-    p.add_argument("--owner", help="username (after their first sign-in), or none")
+    p.add_argument("--owner", help="username (after their first sign-in), org:NAME for an organization, or none")
     p.add_argument("--visibility", choices=("public", "private"))
     p.set_defaults(fn=cmd_repo_set)
     p = repo.add_parser("member", help="let a signed-in user see (read) or publish to (write) a repository")
@@ -742,6 +799,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("username")
     p.add_argument("role", choices=("read", "write", "admin", "remove"))
     p.set_defaults(fn=cmd_repo_member)
+    p = repo.add_parser("group", help="set a group repository's members, in lookup order")
+    p.add_argument("name")
+    p.add_argument("members", nargs="+")
+    p.set_defaults(fn=cmd_repo_group)
+
+    org = sub.add_parser("org", help="organizations: people who own repositories together").add_subparsers(dest="sub", required=True)
+    p = org.add_parser("create")
+    p.add_argument("name")
+    p.add_argument("--owner", help="first owner (a username, after their first sign-in)")
+    p.add_argument("--display-name")
+    p.add_argument("--description")
+    p.set_defaults(fn=cmd_org_create)
+    org.add_parser("list").set_defaults(fn=cmd_org_list)
+    p = org.add_parser("member", help="owner = manage + admin in its repos, maintainer = write, member = read")
+    p.add_argument("name")
+    p.add_argument("username")
+    p.add_argument("role", choices=("owner", "maintainer", "member", "remove"))
+    p.set_defaults(fn=cmd_org_member)
+    p = org.add_parser("delete", help="only once it owns no repositories")
+    p.add_argument("name")
+    p.set_defaults(fn=cmd_org_delete)
 
     user = sub.add_parser("user", help="people who signed in with TG11-Accounts").add_subparsers(dest="sub", required=True)
     user.add_parser("list").set_defaults(fn=cmd_user_list)

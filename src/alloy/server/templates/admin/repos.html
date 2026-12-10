@@ -1,0 +1,34 @@
+{% extends "admin/_layout.html" %}
+{% block admin %}
+<h1>Repositories</h1>
+<div class="panel"><table>
+  <tr><th>Name</th><th>Kind</th><th>Owner</th><th>Upstream / members</th><th>Packages</th></tr>
+  {% for r in repos %}<tr>
+    <td><a href="/admin/repos/{{ r.name }}"><strong>{{ r.name }}</strong></a>{% if r.visibility != 'public' %} <span class="pill test">private</span>{% endif %}</td>
+    <td><span class="pill {{ 'test' if r.type != 'hosted' }}">{{ r.type }} {{ r.format }}</span></td>
+    <td class="muted">{{ r.owner }}</td><td class="hash">{{ r.detail }}</td>
+    <td class="muted">{{ r.packages if r.format == 'raw' else '' }}</td></tr>
+  {% endfor %}
+</table></div>
+
+<h2>New repository</h2>
+<div class="panel"><form class="stack" method="post" action="/admin/repos">
+  {% include "admin/_csrf.html" %}
+  <label class="field">Name <input type="text" name="name" placeholder="e.g. builds, debian, all" required spellcheck="false"></label>
+  <label class="field">Kind
+    <select name="kind" id="repo-kind">{% for t, f in kinds %}<option value="{{ t }} {{ f }}">{{ t }} {{ 'huggingface' if f == 'hf' else f }}</option>{% endfor %}</select></label>
+  <label class="field" data-for="proxy">Upstream URL (proxies) <input type="text" name="upstream" placeholder="http://deb.debian.org/debian or https://huggingface.co" spellcheck="false"></label>
+  <fieldset data-for="group"><legend>Members, in lookup order (groups)</legend>
+    <p class="muted small" style="margin:2px 0 8px">Tick them in the order they should be asked; the first that has a file answers.
+    You can reorder later on the repository's page.</p>
+    <div class="checks">{% for c in candidates %}<label><input type="checkbox" name="members" value="{{ c.name }}" data-format="{{ c.format }}">
+      <code>{{ c.name }}</code> <span class="muted small">{{ c.type }} {{ c.format }}</span></label>{% endfor %}</div></fieldset>
+  <label class="field">Owner
+    <select name="owner"><option value="">nobody (site admins only)</option>{% for o in owners %}<option>{{ o }}</option>{% endfor %}</select></label>
+  <label class="field">Visibility <select name="visibility"><option>public</option><option>private</option></select></label>
+  <div><button class="btn" type="submit">Create repository</button></div>
+</form></div>
+<script>(function(){var k=document.getElementById("repo-kind");function sync(){var t=k.value.split(" ")[0];
+document.querySelectorAll("[data-for]").forEach(function(e){e.style.display=e.getAttribute("data-for")===t?"":"none"});}
+k.addEventListener("change",sync);sync();})();</script>
+{% endblock %}

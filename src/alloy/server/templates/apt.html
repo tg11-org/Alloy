@@ -2,7 +2,31 @@
 {% block title %}apt / {{ r.name }} · {{ site_name }}{% endblock %}
 {% block body %}
 <h1>{{ r.name }} <span class="muted" style="font-weight:400">apt {{ r.type }}</span></h1>
-{% if r.type == "proxy" %}
+{% if r.type == "group" %}
+{% set hosted = members | selectattr("type", "equalto", "hosted") | list %}
+{% set proxies = members | selectattr("type", "equalto", "proxy") | list %}
+<p class="muted">Group repository: one URL in front of the repositories below. For each request Alloy asks them in this
+order and the first one that has the file answers, so put the repository whose suites should win first. Each index keeps
+the signature of the repository it came from.</p>
+<div class="panel"><table>
+  <tr><th>#</th><th>Member</th><th>Kind</th><th>Holds</th></tr>
+  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td><a href="/apt/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
+    <td><span class="pill {{ 'test' if m.type == 'proxy' else '' }}">{{ m.type }}</span></td>
+    <td class="muted">{% if m.type == 'proxy' %}{{ m.upstream }}{% else %}suites {{ (m.dists or ['none yet']) | join(', ') }}{% endif %}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">No members you can see.</td></tr>{% endfor %}
+</table></div>
+<h2>Use it</h2>
+<p class="muted">One source entry for everything. List the suites you want from every member, and every keyring the members'
+indexes are signed with ({% if hosted %}Alloy's key for the hosted ones{% endif %}{% if hosted and proxies %}, {% endif %}{% if proxies %}the distribution's own keyring for the proxied ones{% endif %}):</p>
+{% filter code("sources") %}Types: deb
+URIs: {{ public_url }}/apt/{{ r.name }}
+Suites:{% for m in hosted %}{% for d in m.dists %} {{ d }}{% endfor %}{% endfor %}{% if proxies %} noble noble-updates noble-security{% endif %}
+Components: main{% if proxies %} restricted universe multiverse{% endif %}
+Signed-By:{% if hosted %} /etc/apt/keyrings/alloy.asc{% endif %}{% if proxies %} /usr/share/keyrings/ubuntu-archive-keyring.gpg{% endif %}
+Enabled: yes{% endfilter %}
+{% if proxies %}<p class="muted small">Swap <code>noble</code> for your release. If you need Alloy's key:
+<code>alloyctl apt-key -o /etc/apt/keyrings/alloy.asc</code>.</p>{% endif %}
+{% elif r.type == "proxy" %}
 <p class="muted">Caching proxy for <code>{{ rc.upstream }}</code>. Packages keep their upstream signatures, so apt checks them
 against the distribution's own keyring exactly as before.</p>
 <h2>Use it</h2>

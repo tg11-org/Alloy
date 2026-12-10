@@ -1,4 +1,4 @@
-## 0.6.1 — 2026-12-10
+## 0.7.1 — 2026-12-10
 
 **Install page.** `/install` lists every way to install Alloy: pip from git (pinned or not), pipx and uv, a downloaded
 zip, a clone, the server, and PyPI once it is published. The home page shows the one-line install, and the header and
@@ -7,6 +7,21 @@ footer link Install and Docs.
 **Documentation site.** A Sphinx site in `docs/` for Read the Docs: installing, a quickstart, publishing, apt,
 Hugging Face, accounts, a reference for every `alloyctl` and `alloy` command, the Python API, the HTTP API, file
 formats, running a server and the key ceremony. The header's Docs link is the `docs_url` server setting.
+
+## 0.7.0 — 2026-12-10
+
+**Admin panel.** `/admin`, for site admins only: an overview, users (make or remove admins, disable an account,
+sign someone out everywhere, revoke their tokens), organizations, repositories (create any kind, change owner,
+visibility and members), server and personal tokens, the audit log with a filter, and support messages. Every
+change goes to the audit log; you can't remove your own admin or disable yourself from the panel.
+
+**Organizations.** A small group that owns repositories together, like a GitHub or GitLab org. Owners manage the
+organization on `/orgs/<name>` and are admins of its repositories, maintainers may publish there, members may see
+private ones. Also `alloy org create|list|member|delete` and `alloy repo set NAME --owner org:NAME`.
+
+**Group repositories.** One URL in front of several apt or Hugging Face repositories, asked in order; the first
+that has a file answers. For apt that means one source entry for your hosted suites and the Ubuntu mirror.
+Members someone can't read are skipped for them.
 
 ## 0.6.0 — 2026-12-08
 

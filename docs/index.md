@@ -46,6 +46,7 @@ formats
 :caption: Running a server
 
 server
+admin
 keys
 ```
 

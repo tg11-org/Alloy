@@ -10,6 +10,11 @@
     <td class="muted">{{ r.type }} {{ r.format }}</td><td class="muted">{{ r.visibility }}</td></tr>{% endfor %}
 </table>{% else %}<p class="muted">You don't own any repositories yet. Personal hosted and proxy repositories are coming; for now an
 Alloy admin can assign one to you.</p>{% endif %}</div>
+{% if orgs %}<h2>Organizations</h2>
+<div class="panel"><table>
+  {% for o in orgs %}<tr><td><a href="/orgs/{{ o.name }}">{{ o.display_name or o.name }}</a> <span class="muted">{{ o.name }}</span></td>
+    <td><span class="pill {{ '' if o.role == 'owner' else 'test' }}">{{ o.role }}</span></td></tr>{% endfor %}
+</table></div>{% endif %}
 {% if member %}<h2>Shared with you</h2>
 <div class="panel"><table>
   {% for r in member %}<tr><td><a href="/browse/{{ r.name }}/">{{ r.name }}</a></td>

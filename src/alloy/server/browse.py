@@ -5,19 +5,21 @@
 
 Hosted raw repositories list <package>/<version>/<file>. Hosted apt repositories list their
 generated dists/ indexes and pool/. Proxy repositories list what is in the local cache right now,
-so a guest can see what has been archived without asking upstream for anything.
+so a guest can see what has been archived without asking upstream for anything. Group repositories
+list their members' files merged (the first member that has a path wins), like the group URL serves them.
 Add ?format=json for a machine-readable listing.
 """
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from urllib.parse import quote
 
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
-from .accounts import can_read
+from .accounts import can_read, readable_repo_ids
 from .service import NotFound
 
 
@@ -36,10 +38,28 @@ def _like_prefix(prefix: str) -> str:
     return prefix.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
-def repo_files(conn, r, prefix: str) -> list[tuple[str, int, str, str]]:
+def group_members(conn, r, readable: set[int] | None = None) -> list:
+    """A group's member rows in lookup order, leaving out any the viewer may not read."""
+    out = []
+    for name in json.loads(r["config"] or "{}").get("members", []):
+        m = conn.execute("SELECT * FROM repositories WHERE name=?", (name,)).fetchone()
+        if m is not None and m["type"] != "group" and (readable is None or m["id"] in readable):
+            out.append(m)
+    return out
+
+
+def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[tuple[str, int, str, str]]:
     """(path, size, modified, download href) for every file under prefix in repository r."""
     like = _like_prefix(prefix)
     out: list[tuple[str, int, str, str]] = []
+    if r["type"] == "group":
+        seen: set[str] = set()
+        for m in group_members(conn, r, readable):
+            for f in repo_files(conn, m, prefix):
+                if f[0] not in seen:
+                    seen.add(f[0])
+                    out.append(f)
+        return out
     if r["format"] == "raw" and r["type"] == "hosted":
         for a in conn.execute(
             "SELECT p.name || '/' || v.version || '/' || a.name path, a.size, a.uploaded,"
@@ -68,7 +88,11 @@ def repo_files(conn, r, prefix: str) -> list[tuple[str, int, str, str]]:
     return out
 
 
-def summary(conn, r) -> dict:
+def summary(conn, r, readable: set[int] | None = None) -> dict:
+    if r["type"] == "group":
+        parts = [summary(conn, m) for m in group_members(conn, r, readable)]
+        return {"files": sum(p["files"] for p in parts), "size": sum(p["size"] for p in parts),
+                "modified": max((p["modified"] for p in parts), default="")}
     if r["type"] == "proxy":  # caches can hold many thousands of files: let SQLite add them up
         s = conn.execute("SELECT count(*) n, coalesce(sum(size),0) size, coalesce(max(fetched),'') m"
                          " FROM proxy_cache WHERE repository_id=?", (r["id"],)).fetchone()
@@ -78,12 +102,12 @@ def summary(conn, r) -> dict:
             "modified": max((f[2] or "" for f in files), default="")}
 
 
-def listing(conn, r, path: str) -> tuple[list[Entry], tuple | None]:
+def listing(conn, r, path: str, readable: set[int] | None = None) -> tuple[list[Entry], tuple | None]:
     """Entries directly inside `path` (no leading/trailing slash; '' is the top), or (_, file) if path is a file."""
     prefix = path + "/" if path else ""
     dirs: dict[str, Entry] = {}
     files: list[Entry] = []
-    for p, size, modified, href in repo_files(conn, r, path):
+    for p, size, modified, href in repo_files(conn, r, path, readable):
         if p == path:
             return [], (p, size, modified, href)
         if not p.startswith(prefix):  # e.g. "pack-2/..." when listing "pack"
@@ -123,14 +147,17 @@ def register(app, templates, repo, viewer):
         conn = repo.db.connect()
         user = viewer(request)
         owners = owner_names(conn)
+        orgs = {o["id"]: o["name"] for o in conn.execute("SELECT id, name FROM organizations")}
+        readable = readable_repo_ids(conn, user)
         rows = []
         for r in conn.execute("SELECT * FROM repositories ORDER BY name"):
-            if not can_read(conn, user, r):
+            if r["id"] not in readable:
                 continue
             rows.append({
                 "name": r["name"], "type": r["type"], "format": r["format"],
-                "visibility": r["visibility"] or "public", "owner": owners.get(r["owner_id"]),
-                **summary(conn, r),
+                "visibility": r["visibility"] or "public",
+                "owner": orgs.get(r["org_id"]) or owners.get(r["owner_id"]),
+                **summary(conn, r, readable),
             })
         if wants_json(request):
             return JSONResponse({"repositories": rows})
@@ -146,7 +173,7 @@ def register(app, templates, repo, viewer):
         clean = path.strip("/")
         if ".." in clean.split("/"):
             raise NotFound("no such directory")
-        entries, file = listing(conn, r, clean)
+        entries, file = listing(conn, r, clean, readable_repo_ids(conn, viewer(request)))
         if file is not None:
             return RedirectResponse(file[3], status_code=302)
         if clean and not entries:

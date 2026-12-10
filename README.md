@@ -33,6 +33,10 @@ and `hf download`, `transformers`, vLLM and friends go through Alloy. Repo info,
 model weights are handed out as the Hub's own CDN redirect, so they download straight to the machine that asked and
 never fill the server's disk.
 
+**Admin panel, organizations, group repositories** ([docs/admin.md](docs/admin.md)): `/admin` for site admins,
+organizations that own repositories together, and group repositories that put several apt or Hugging Face
+repositories behind one URL.
+
 **Browse and sign-in** ([docs/accounts.md](docs/accounts.md)): `/browse/` lists every file Alloy holds, like a
 mirror's "Index of /" page, including what the apt proxies have cached so far. Sign-in with TG11-Accounts
 (OpenID Connect) is built in and off until configured; repositories can have an owner, members and private
