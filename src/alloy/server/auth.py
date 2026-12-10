@@ -98,6 +98,14 @@ def user_repo_roles(conn, user_id: int, is_admin: bool) -> dict[int, str]:
     roles = {r["repository_id"]: r["role"] for r in conn.execute(
         "SELECT repository_id, role FROM repository_members WHERE user_id=? AND role IN ('write','admin')",
         (user_id,))}
+    # Organization repositories: owners are admins there, maintainers may write; plain members only read.
+    for r in conn.execute(
+            "SELECT r.id, m.role FROM organization_members m JOIN repositories r ON r.org_id=m.org_id"
+            " WHERE m.user_id=? AND m.role IN ('owner','maintainer')", (user_id,)):
+        if r["role"] == "owner":
+            roles[r["id"]] = "admin"
+        else:
+            roles.setdefault(r["id"], "write")
     for r in conn.execute("SELECT id FROM repositories WHERE owner_id=?", (user_id,)):
         roles[r["id"]] = "owner"
     return roles

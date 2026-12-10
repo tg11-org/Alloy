@@ -1,0 +1,15 @@
+{% extends "admin/_layout.html" %}
+{% block admin %}
+<h1>Support messages</h1>
+<p class="muted">Sent through the <a href="/support">support form</a>. {% if show_all %}<a href="/admin/support">Only open</a>{% else %}<a href="/admin/support?all=1">Show closed too</a>{% endif %}</p>
+{% for m in rows %}<div class="panel" style="margin-bottom:12px">
+  <div class="msg-head"><strong>#{{ m.id }}</strong> <span class="pill {{ 'test' if m.status == 'closed' }}">{{ m.status }}</span>
+    <span class="pill test">{{ m.category }}</span> <a href="mailto:{{ m.email }}">{{ m.email }}</a>
+    {% if m.username %}<span class="muted">· signed in as <a href="/admin/users/{{ m.username }}">{{ m.username }}</a></span>{% endif %}
+    <span class="muted">· {{ m.created[:16] | replace('T', ' ') }}{% if m.from_page %} · from {{ m.from_page }}{% endif %}</span>
+    <form method="post" action="/admin/support/{{ m.id }}" style="margin:0 0 0 auto">{% include "admin/_csrf.html" %}
+      <input type="hidden" name="status" value="{{ 'open' if m.status == 'closed' else 'closed' }}">
+      <button class="btn ghost small" type="submit">{{ 'Reopen' if m.status == 'closed' else 'Close' }}</button></form></div>
+  <pre class="msg-body">{{ m.message }}</pre>
+</div>{% else %}<div class="panel"><p class="muted">Nothing {{ '' if show_all else 'open' }}.</p></div>{% endfor %}
+{% endblock %}

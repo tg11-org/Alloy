@@ -215,6 +215,22 @@ CREATE TABLE IF NOT EXISTS support_messages (
   alloy_version TEXT NOT NULL DEFAULT '',
   status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed'))
 );
+-- Organizations: a small group of people that owns repositories together, like a GitHub/GitLab org.
+-- owner = manage the org and admin on all its repositories; maintainer = write; member = read.
+CREATE TABLE IF NOT EXISTS organizations (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL UNIQUE,
+  display_name TEXT NOT NULL DEFAULT '',
+  description TEXT NOT NULL DEFAULT '',
+  created TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS organization_members (
+  org_id INTEGER NOT NULL REFERENCES organizations(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('owner', 'maintainer', 'member')),
+  added TEXT NOT NULL,
+  PRIMARY KEY (org_id, user_id)
+);
 """
 
 # Columns added to existing tables, by schema version.
@@ -231,9 +247,12 @@ MIGRATIONS = {
         ("tokens", "repositories", "TEXT"),                       # JSON list of repository ids it may use
         ("tokens", "expires", "TEXT"),
     ],
+    7: [
+        ("repositories", "org_id", "INTEGER REFERENCES organizations(id)"),  # owned by an organization
+    ],
 }
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 class Database:

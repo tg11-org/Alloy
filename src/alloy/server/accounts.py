@@ -68,12 +68,16 @@ def can_read(conn, user: User | None, repo_row) -> bool:
         return False
     if user.is_admin or repo_row["owner_id"] == user.id:
         return True
+    if repo_row["org_id"] is not None and conn.execute(
+            "SELECT 1 FROM organization_members WHERE org_id=? AND user_id=?",
+            (repo_row["org_id"], user.id)).fetchone() is not None:
+        return True
     return conn.execute("SELECT 1 FROM repository_members WHERE repository_id=? AND user_id=?",
                         (repo_row["id"], user.id)).fetchone() is not None
 
 
 def readable_repo_ids(conn, user: User | None) -> set[int]:
-    rows = conn.execute("SELECT id, owner_id, visibility FROM repositories").fetchall()
+    rows = conn.execute("SELECT id, owner_id, org_id, visibility FROM repositories").fetchall()
     return {r["id"] for r in rows if can_read(conn, user, r)}
 
 
