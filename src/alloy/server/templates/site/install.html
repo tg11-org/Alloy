@@ -20,16 +20,16 @@ client and library, and <code>alloy</code>, the server. Python 3.10 or newer, on
 
 <h2>From PyPI</h2>
 <p>Released versions are on <a href="https://pypi.org/project/tg11-alloy/" rel="noopener">PyPI</a>:</p>
-<pre class="code-block"><code class="code">pip install tg11-alloy            # client and library
+{% filter code("sh") %}pip install tg11-alloy            # client and library
 pip install "tg11-alloy[server]"  # plus the server
-pip install --upgrade tg11-alloy  # later, to update</code></pre>
+pip install --upgrade tg11-alloy  # later, to update{% endfilter %}
 
 <h2>From git with pip</h2>
 <p>pip can install straight from the GitHub repository. This gets the latest code on <code>main</code>:</p>
-<pre class="code-block"><code class="code">pip install "{{ git }}"</code></pre>
+{% filter code("sh") %}pip install "{{ git }}"{% endfilter %}
 <p>Pin it to a branch, tag or commit with <code>@</code>, so every machine gets the same code:</p>
-<pre class="code-block"><code class="code">pip install "tg11-alloy @ {{ git }}@main"
-pip install "tg11-alloy @ {{ git }}@&lt;commit&gt;"</code></pre>
+{% filter code("sh") %}pip install "tg11-alloy @ {{ git }}@main"
+pip install "tg11-alloy @ {{ git }}@&lt;commit&gt;"{% endfilter %}
 <p>In a <code>requirements.txt</code> or a <code>pyproject.toml</code> dependency list, write the same thing:
 <code>tg11-alloy @ {{ git }}@main</code>. Upgrade later with <code>pip install --upgrade --force-reinstall "{{ git }}"</code>.</p>
 <p>On Windows, use <code>py -m pip install ...</code> if <code>pip</code> is not on your PATH.</p>
@@ -37,38 +37,38 @@ pip install "tg11-alloy @ {{ git }}@&lt;commit&gt;"</code></pre>
 <h2>As a standalone tool (pipx or uv)</h2>
 <p>If you only want the <code>alloyctl</code> command, install it into its own environment so it never clashes with
 other Python packages:</p>
-<pre class="code-block"><code class="code">pipx install tg11-alloy
+{% filter code("sh") %}pipx install tg11-alloy
 # or
-uv tool install tg11-alloy</code></pre>
+uv tool install tg11-alloy{% endfilter %}
 <p>Add <code>"{{ git }}"</code> in place of <code>tg11-alloy</code> for the newest code on <code>main</code>.</p>
 
 <h2>From a downloaded zip</h2>
 <p>No git needed: pip installs a source archive directly, either from the URL or from a file you downloaded or copied
 over by USB.</p>
-<pre class="code-block"><code class="code">pip install {{ source_url }}/archive/refs/heads/main.zip
+{% filter code("sh") %}pip install {{ source_url }}/archive/refs/heads/main.zip
 # or, after downloading it:
-pip install alloy-main.zip</code></pre>
+pip install alloy-main.zip{% endfilter %}
 
 <h2>From a clone</h2>
-<pre class="code-block"><code class="code">git clone {{ source_url }}.git
+{% filter code("sh") %}git clone {{ source_url }}.git
 cd alloy
 python3 -m venv .venv
 .venv/bin/pip install -e ".[dev]"     # Windows: .venv\Scripts\pip install -e ".[dev]"
-.venv/bin/pytest</code></pre>
+.venv/bin/pytest{% endfilter %}
 <p><code>-e</code> makes it an editable install: changes to the code take effect without reinstalling. Leave out
 <code>[dev]</code> if you don't need the test tools.</p>
 
 <h2>The server</h2>
 <p>The server's extra dependencies (FastAPI, uvicorn and friends) come with the <code>server</code> extra:</p>
-<pre class="code-block"><code class="code">python3 -m venv /opt/alloy/venv
-/opt/alloy/venv/bin/pip install "tg11-alloy[server]"</code></pre>
+{% filter code("sh") %}python3 -m venv /opt/alloy/venv
+/opt/alloy/venv/bin/pip install "tg11-alloy[server]"{% endfilter %}
 <p>Then follow the server setup in the {% if docs_url %}<a href="{{ docs_url }}" rel="noopener">documentation</a>{% else %}README{% endif %}:
 configuration, the offline root key ceremony and <code>alloy serve</code>.</p>
 
 <h2>Check it worked</h2>
-<pre class="code-block"><code class="code">alloyctl --version
+{% filter code("sh") %}alloyctl --version
 alloyctl trust --fingerprint {{ root_fingerprint or "<root fingerprint>" }}   # once per machine
-alloyctl pull misery-tg11@stable -o mods/</code></pre>
+alloyctl pull misery-tg11@stable -o mods/{% endfilter %}
 <p><code>trust</code> pins {{ site_name }}'s root of trust. After that, every download is checked against signed,
 unexpired metadata before it is moved into place. If <code>alloyctl</code> is not found, run it as
 <code>python -m alloy.client.cli</code>, or add pip's scripts folder to your PATH.</p>

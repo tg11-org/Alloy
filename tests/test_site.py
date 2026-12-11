@@ -1,11 +1,18 @@
 """About, Terms, Privacy, Guidelines, FAQ, Support, Status, Changelog and Third-Party Services pages."""
 
+import html as _html
 import json
+import re as _re
 
 import pytest
 
 from alloy import metadata as md
 from alloy.server import cli as server_cli
+
+
+def _text(page: str) -> str:
+    """Page text with tags stripped, so highlighted code reads as plain text."""
+    return _html.unescape(_re.sub(r"<[^>]+>", "", page))
 
 PAGES = ["/install", "/about", "/terms", "/privacy", "/guidelines", "/faq", "/status", "/changelog",
          "/third-party-services", "/support"]
@@ -28,7 +35,7 @@ def test_policy_pages_carry_version_and_contact(env):
 
 def test_faq_shows_root_v1_fingerprint(env):
     fp = md.root_fingerprint(env.root)
-    assert f"alloyctl trust --fingerprint {fp}" in env.tc.get("/faq").text
+    assert f"alloyctl trust --fingerprint {fp}" in _text(env.tc.get("/faq").text)
 
 
 def test_changelog_lists_current_version(env):
@@ -125,7 +132,7 @@ def test_support_cli_list_and_close(env, capsys, tmp_path):
 def test_install_page_lists_every_way(env):
     r = env.tc.get("/install")
     assert r.status_code == 200
-    t = r.text
+    t = _text(r.text)
     assert 'pip install "git+https://github.com/tg11-org/alloy.git"' in t
     assert "pipx install" in t and "uv tool install" in t and "archive/refs/heads/main.zip" in t
     assert "pip install tg11-alloy" in t and 'tg11-alloy[server]' in t
@@ -133,6 +140,6 @@ def test_install_page_lists_every_way(env):
 
 
 def test_header_links_install_and_docs(env):
-    t = env.tc.get("/").text
-    assert 'href="/install"' in t and 'href="https://tg11-alloy.readthedocs.io/"' in t
-    assert "pip install tg11-alloy" in t
+    page = env.tc.get("/").text
+    assert 'href="/install"' in page and 'href="https://tg11-alloy.readthedocs.io/"' in page
+    assert "pip install tg11-alloy" in _text(page)

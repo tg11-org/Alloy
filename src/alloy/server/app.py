@@ -29,6 +29,7 @@ from .service import AlloyError, Forbidden, NotFound, Repository, Upload
 log = logging.getLogger("alloy")
 HERE = Path(__file__).parent
 _md = MarkdownIt("commonmark", {"html": False, "linkify": False, "highlight": highlight.markdown_fence})
+_md.add_render_rule("code_block", highlight.markdown_indented)
 
 
 def create_app(cfg: Config, repo: Repository | None = None, resign_interval: float = 3600,
