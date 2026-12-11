@@ -57,6 +57,8 @@ nav.topnav a.btn.small:hover { color: #04191a; }
   --code-keyword: #7de4b0; --code-string: #f7b79a; --code-number: #8ad0ff; --code-comment: #88a99a;
   --code-fn: #d2a5ff; --code-type: #9fcdf7; --code-key: #7de4b0;
 }
+/* "alloy": cyan and steel from the Alloy logo, with brass for strings */
+html[data-code-theme="alloy"]        { --code-keyword:#00c9cc; --code-string:#e3b873; --code-number:#b69cff; --code-comment:#6f7c8a; --code-fn:#5ef0f2; --code-type:#9fb4c8; --code-key:#c7cfd9; }
 html[data-code-theme="cyberpunk-hc"] { --code-keyword:#ff7a00; --code-string:#d100ff; --code-number:#28a7ff; --code-comment:#ff4d64; --code-fn:#7a63ff; --code-type:#ff2f57; --code-key:#ff7a00; }
 html[data-code-theme="ember"]        { --code-keyword:#ffb07f; --code-string:#ff9e9e; --code-number:#9ec6ff; --code-comment:#b8a99e; --code-fn:#ffb0ef; --code-type:#ffd3a6; --code-key:#ffb07f; }
 html[data-code-theme="oceanic"]      { --code-keyword:#87dcff; --code-string:#91ecd2; --code-number:#b8b8ff; --code-comment:#8fa8bb; --code-fn:#87dfff; --code-type:#9ac2ff; --code-key:#87dcff; }

@@ -1,4 +1,4 @@
-from alloy.server.highlight import code_block, highlight
+from alloy.server.highlight import code_block, guess_lang, highlight
 
 from conftest import upload
 
@@ -31,7 +31,8 @@ def test_placeholders_never_leak():
 
 def test_injection_is_escaped():
     out = code_block('<script>alert(1)</script>', '"><script>')
-    assert "<script>" not in out and "code-lang" not in out
+    assert "<script>" not in out and "&quot;" not in out
+    assert '<span class="code-lang">text</span>' in out   # a bad language is dropped, then guessed
 
 
 def test_readme_fences_are_coloured(env):
@@ -42,10 +43,48 @@ def test_readme_fences_are_coloured(env):
     assert '<span class="tok-comment"># get it</span>' in page
     assert "<code>inline</code>" in page
     # the install command box is highlighted too, and theme picker is present
-    assert "alloyctl pull misery-x@stable" in page and 'id="code-theme"' in page
+    assert '<span class="tok-fn">alloyctl</span> <span class="tok-keyword">pull</span> <span class="tok-string">misery-x@stable</span>' in page and 'id="code-theme"' in page
 
 
 def test_lua_comments_and_keywords():
     out = highlight('local N = require("net")\nN.enforce = true -- "public" builds', "lua")
     assert '<span class="tok-keyword">local</span>' in out
     assert '<span class="tok-comment">-- "public" builds</span>' in out
+
+
+def test_shell_commands_subcommands_flags_and_specs():
+    out = highlight('pip install "tg11-alloy[server]"  # plus the server\n'
+                    "sudo apt install /tmp/k.deb && sudo apt update\n"
+                    "alloyctl trust --fingerprint c1b71648be47bfe71bf9f4b34765610860fdccd7492d5ce2fa64f34afe25143b\n"
+                    "uv tool install tg11-alloy", "sh")
+    assert '<span class="tok-fn">pip</span> <span class="tok-keyword">install</span>' in out
+    assert '<span class="tok-string">"tg11-alloy[server]"</span>' in out
+    assert '<span class="tok-comment"># plus the server</span>' in out
+    assert '<span class="tok-keyword">sudo</span> <span class="tok-fn">apt</span>' in out
+    assert '&amp;&amp; <span class="tok-keyword">sudo</span>' in out
+    assert '<span class="tok-type">--fingerprint</span> <span class="tok-number">c1b7' in out
+    assert '<span class="tok-keyword">tool</span> <span class="tok-keyword">install</span> <span class="tok-string">tg11-alloy</span>' in out
+    assert "\x00" not in out
+
+
+def test_powershell_assignment_call_and_continuation():
+    out = highlight('$env:T = Get-Content "$HOME\\t"\n& $HOME\\py\\pip install -q x\nicacls $f `\n  /grant:r "u:F"', "powershell")
+    assert '<span class="tok-key">$env:T</span> = <span class="tok-fn">Get-Content</span>' in out
+    assert '&amp; <span class="tok-fn">$HOME\\py\\pip</span>' in out
+    assert '<span class="tok-type">/grant:r</span>' in out          # continued line: still arguments
+
+
+def test_every_block_gets_a_label():
+    assert guess_lang("alloyctl pull misery-tg11@test -o x/") == "sh"
+    assert guess_lang("# get it\nsudo apt update") == "sh"
+    assert guess_lang('{"a": [1]}') == "json"
+    assert guess_lang("plain output") == "text"
+    assert '<span class="code-lang">sh</span>' in code_block("pipx install tg11-alloy\n")
+    assert '<span class="code-lang">text</span>' in code_block("hello")
+
+
+def test_alloy_theme_is_offered(env):
+    page = env.tc.get("/").text
+    assert "<option>alloy</option>" in page
+    css = env.tc.get("/static/alloy.css").text
+    assert 'html[data-code-theme="alloy"]' in css
