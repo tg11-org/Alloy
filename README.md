@@ -57,13 +57,13 @@ and the [documentation](https://tg11-alloy.readthedocs.io/) ([docs/install.md](d
 
 | Way | Command |
 |---|---|
-| pip, from git | `pip install "git+https://github.com/tg11-org/alloy.git"` |
+| PyPI | `pip install tg11-alloy` ([pypi.org/project/tg11-alloy](https://pypi.org/project/tg11-alloy/)) |
+| pip, from git (newest `main`) | `pip install "git+https://github.com/tg11-org/alloy.git"` |
 | pip, pinned | `pip install "tg11-alloy @ git+https://github.com/tg11-org/alloy.git@<branch, tag or commit>"` |
 | Just the `alloyctl` command | `pipx install "git+https://github.com/tg11-org/alloy.git"` or `uv tool install ...` |
 | A downloaded zip (no git) | `pip install https://github.com/tg11-org/alloy/archive/refs/heads/main.zip` |
 | From a clone | `git clone https://github.com/tg11-org/alloy.git && cd alloy && pip install -e ".[dev]"` |
-| The server | `pip install "tg11-alloy[server] @ git+https://github.com/tg11-org/alloy.git"` |
-| PyPI | `pip install tg11-alloy` (not published yet) |
+| The server | `pip install "tg11-alloy[server]"` |
 
 SLH-DSA comes from the `slh-dsa` package (pure Python, mypyc-compiled wheels), checked in
 `tests/test_vectors.py` against NIST ACVP vectors; Ed25519 from `cryptography`.

@@ -7,7 +7,7 @@ disk, and needs Python 3.10 or newer.
 
 ```console
 $ python3 -m venv /opt/alloy/venv
-$ /opt/alloy/venv/bin/pip install "tg11-alloy[server] @ git+https://github.com/tg11-org/alloy.git"
+$ /opt/alloy/venv/bin/pip install "tg11-alloy[server]"
 ```
 
 The `deploy/` folder of the repository has the files TG11 uses: a systemd unit (`alloy.service`), an Apache reverse

@@ -12,7 +12,7 @@ has the longer version.</p>
 repositories, seeing private ones you are a member of, and making tokens.</p>
 
 <h2>How do I install alloyctl and check what I download?</h2>
-<pre class="code-block"><code class="code">pip install "git+{{ source_url }}.git"
+<pre class="code-block"><code class="code">pip install tg11-alloy
 alloyctl trust --fingerprint {{ root_fingerprint or "<root fingerprint>" }}   # once
 alloyctl pull misery-tg11@stable -o mods/</code></pre>
 <p><code>trust</code> pins {{ site_name }}'s root of trust{% if root_fingerprint %} (the fingerprint above is root

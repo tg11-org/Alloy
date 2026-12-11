@@ -63,7 +63,7 @@ alloy.tg11.org <https://alloy.tg11.org>
 ## At a glance
 
 ```console
-$ pip install "git+https://github.com/tg11-org/alloy.git"
+$ pip install tg11-alloy
 $ alloyctl trust --fingerprint c1b71648be47bfe71bf9f4b34765610860fdccd7492d5ce2fa64f34afe25143b
 $ alloyctl pull misery-tg11@stable -o mods/
 ```
