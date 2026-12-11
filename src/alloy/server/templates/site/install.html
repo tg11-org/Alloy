@@ -9,14 +9,20 @@ client and library, and <code>alloy</code>, the server. Python 3.10 or newer, on
 <div class="panel">
 <table class="tight">
   <tr><th>Way</th><th>Command</th><th>Good for</th></tr>
-  <tr><td><a href="#from-git-with-pip">pip from git</a></td><td><code>pip install "{{ git }}"</code></td><td>Most people</td></tr>
-  <tr><td><a href="#as-a-standalone-tool-pipx-or-uv">pipx or uv</a></td><td><code>pipx install "{{ git }}"</code></td><td>Just the <code>alloyctl</code> command</td></tr>
+  <tr><td><a href="#from-pypi">PyPI</a></td><td><code>pip install tg11-alloy</code></td><td>Most people</td></tr>
+  <tr><td><a href="#from-git-with-pip">pip from git</a></td><td><code>pip install "{{ git }}"</code></td><td>The newest code on <code>main</code></td></tr>
+  <tr><td><a href="#as-a-standalone-tool-pipx-or-uv">pipx or uv</a></td><td><code>pipx install tg11-alloy</code></td><td>Just the <code>alloyctl</code> command</td></tr>
   <tr><td><a href="#from-a-downloaded-zip">Downloaded zip</a></td><td><code>pip install alloy-main.zip</code></td><td>No git on the machine</td></tr>
   <tr><td><a href="#from-a-clone">From a clone</a></td><td><code>git clone</code>, then <code>pip install -e .</code></td><td>Working on {{ site_name }} itself</td></tr>
-  <tr><td><a href="#the-server">The server</a></td><td><code>pip install "tg11-alloy[server] @ {{ git }}"</code></td><td>Running your own copy</td></tr>
-  <tr><td><a href="#from-pypi">PyPI</a></td><td><code>pip install tg11-alloy</code></td><td>Not published yet</td></tr>
+  <tr><td><a href="#the-server">The server</a></td><td><code>pip install "tg11-alloy[server]"</code></td><td>Running your own copy</td></tr>
 </table>
 </div>
+
+<h2>From PyPI</h2>
+<p>Released versions are on <a href="https://pypi.org/project/tg11-alloy/" rel="noopener">PyPI</a>:</p>
+<pre class="code-block"><code class="code">pip install tg11-alloy            # client and library
+pip install "tg11-alloy[server]"  # plus the server
+pip install --upgrade tg11-alloy  # later, to update</code></pre>
 
 <h2>From git with pip</h2>
 <p>pip can install straight from the GitHub repository. This gets the latest code on <code>main</code>:</p>
@@ -31,9 +37,10 @@ pip install "tg11-alloy @ {{ git }}@&lt;commit&gt;"</code></pre>
 <h2>As a standalone tool (pipx or uv)</h2>
 <p>If you only want the <code>alloyctl</code> command, install it into its own environment so it never clashes with
 other Python packages:</p>
-<pre class="code-block"><code class="code">pipx install "{{ git }}"
+<pre class="code-block"><code class="code">pipx install tg11-alloy
 # or
-uv tool install "{{ git }}"</code></pre>
+uv tool install tg11-alloy</code></pre>
+<p>Add <code>"{{ git }}"</code> in place of <code>tg11-alloy</code> for the newest code on <code>main</code>.</p>
 
 <h2>From a downloaded zip</h2>
 <p>No git needed: pip installs a source archive directly, either from the URL or from a file you downloaded or copied
@@ -54,13 +61,9 @@ python3 -m venv .venv
 <h2>The server</h2>
 <p>The server's extra dependencies (FastAPI, uvicorn and friends) come with the <code>server</code> extra:</p>
 <pre class="code-block"><code class="code">python3 -m venv /opt/alloy/venv
-/opt/alloy/venv/bin/pip install "tg11-alloy[server] @ {{ git }}"</code></pre>
+/opt/alloy/venv/bin/pip install "tg11-alloy[server]"</code></pre>
 <p>Then follow the server setup in the {% if docs_url %}<a href="{{ docs_url }}" rel="noopener">documentation</a>{% else %}README{% endif %}:
 configuration, the offline root key ceremony and <code>alloy serve</code>.</p>
-
-<h2>From PyPI</h2>
-<p><code>pip install tg11-alloy</code> will work once the package is published to PyPI. Until then, use one of the
-ways above; they install exactly the same package.</p>
 
 <h2>Check it worked</h2>
 <pre class="code-block"><code class="code">alloyctl --version

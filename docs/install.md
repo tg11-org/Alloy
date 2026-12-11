@@ -9,12 +9,22 @@ You need **Python 3.10 or newer**, on Linux, macOS or Windows.
 
 | Way | Command | Good for |
 |---|---|---|
-| [pip from git](#from-git-with-pip) | `pip install "git+https://github.com/tg11-org/alloy.git"` | Most people |
-| [pipx or uv](#as-a-standalone-tool) | `pipx install "git+https://github.com/tg11-org/alloy.git"` | Only the `alloyctl` command |
+| [PyPI](#from-pypi) | `pip install tg11-alloy` | Most people |
+| [pip from git](#from-git-with-pip) | `pip install "git+https://github.com/tg11-org/alloy.git"` | The newest code on `main` |
+| [pipx or uv](#as-a-standalone-tool) | `pipx install tg11-alloy` | Only the `alloyctl` command |
 | [Downloaded zip](#from-a-downloaded-zip) | `pip install alloy-main.zip` | Machines without git |
 | [From a clone](#from-a-clone) | `git clone ...` then `pip install -e .` | Working on Alloy itself |
-| [The server](#the-server) | `pip install "tg11-alloy[server] @ git+https://github.com/tg11-org/alloy.git"` | Running your own copy |
-| [PyPI](#from-pypi) | `pip install tg11-alloy` | Not published yet |
+| [The server](#the-server) | `pip install "tg11-alloy[server]"` | Running your own copy |
+
+## From PyPI
+
+Released versions are on [PyPI](https://pypi.org/project/tg11-alloy/):
+
+```console
+$ pip install tg11-alloy            # client and library
+$ pip install "tg11-alloy[server]"  # plus the server
+$ pip install --upgrade tg11-alloy  # later, to update
+```
 
 ## From git with pip
 
@@ -53,8 +63,8 @@ If you only want the `alloyctl` command, give it its own isolated environment so
 Python packages:
 
 ```console
-$ pipx install "git+https://github.com/tg11-org/alloy.git"
-$ uv tool install "git+https://github.com/tg11-org/alloy.git"
+$ pipx install tg11-alloy
+$ uv tool install tg11-alloy
 ```
 
 ## From a downloaded zip
@@ -91,15 +101,10 @@ $ sphinx-build docs docs/_build/html
 
 ```console
 $ python3 -m venv /opt/alloy/venv
-$ /opt/alloy/venv/bin/pip install "tg11-alloy[server] @ git+https://github.com/tg11-org/alloy.git"
+$ /opt/alloy/venv/bin/pip install "tg11-alloy[server]"
 ```
 
 Then carry on with {doc}`server`.
-
-## From PyPI
-
-`pip install tg11-alloy` will work once the package is published to PyPI. Until then, use one of the ways above:
-they install exactly the same package.
 
 ## Check it worked
 

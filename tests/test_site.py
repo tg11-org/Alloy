@@ -128,11 +128,11 @@ def test_install_page_lists_every_way(env):
     t = r.text
     assert 'pip install "git+https://github.com/tg11-org/alloy.git"' in t
     assert "pipx install" in t and "uv tool install" in t and "archive/refs/heads/main.zip" in t
-    assert "tg11-alloy[server] @ git+" in t
+    assert "pip install tg11-alloy" in t and 'tg11-alloy[server]' in t
     assert f"alloyctl trust --fingerprint {md.root_fingerprint(env.root)}" in t
 
 
 def test_header_links_install_and_docs(env):
     t = env.tc.get("/").text
     assert 'href="/install"' in t and 'href="https://tg11-alloy.readthedocs.io/"' in t
-    assert 'pip install &#34;git+' in t or 'pip install "git+' in t
+    assert "pip install tg11-alloy" in t
