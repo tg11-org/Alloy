@@ -165,3 +165,10 @@ ol.order li { padding: 4px 0; }
 .order-btns .linkish { margin-right: 6px; }
 .msg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .msg-body { white-space: pre-wrap; font: inherit; margin: 10px 0 0; color: var(--text); }
+
+/* Alloy's own code themes: TG11 cyan, teal and metallic silver from the logo. */
+html[data-code-theme="alloy"]       { --code-keyword:#19b6b8; --code-key:#6fe3e0; --code-fn:#2fd8da; --code-string:#aeb8c4;
+                                      --code-number:#f0b35a; --code-comment:#6b7785; --code-type:#7fa7c4; }
+html[data-code-theme="alloy-steel"] { --code-keyword:#00abad; --code-key:#00abad; --code-fn:#c9d1db; --code-string:#8fd6d7;
+                                      --code-number:#e2e8ef; --code-comment:#5f6b78; --code-type:#9aa6b4; }
+html[data-code-theme="alloy-steel"] .tok-fn { font-weight: 700; }

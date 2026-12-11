@@ -31,6 +31,11 @@ EXTRA_KEYWORDS = {
 }
 
 JSON_LANGS = {"json", "jsonc"}
+SHELL_LANGS = {"sh", "bash", "shell", "zsh", "console", "terminal", "powershell", "ps1", "pwsh", "ps", "bat", "cmd"}
+# Words that run another command: the word after them is a command too.
+SHELL_PREFIXES = {"sudo", "doas", "time", "exec", "nohup", "env", "xargs", "&", "."}
+SHELL_KEYWORDS = {"if", "then", "else", "elif", "fi", "for", "while", "do", "done", "case", "esac", "in",
+                  "function", "return", "export", "local", "set", "unset", "foreach", "param"}
 CONFIG_LANGS = {"toml", "ini", "cfg", "conf", "yaml", "yml", "sources", "deb822", "properties", "env"}
 
 
@@ -109,12 +114,138 @@ def _config(raw: str) -> str:
     return tok.restore(t)
 
 
+_SHELL_TOKEN_RE = re.compile(
+    r"""(?P<ws>[ \t]+)
+      |(?P<comment>\#.*)
+      |(?P<str>"(?:\\.|[^"\\])*"?|'[^']*'?)
+      |(?P<op>&&|\|\||[|;]|>>?|<<-?|=(?=\s|$))
+      |(?P<word>[^\s"'|;]+)""",
+    re.X,
+)
+_HEREDOC_RE = re.compile(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?")
+_HEX_RE = re.compile(r"^(?:sha256:)?[0-9a-fA-F]{16,}$")
+_NUM_WORD_RE = re.compile(r"^-?\d+(?:\.\d+)*$")
+
+
+def _span(cls: str, text: str) -> str:
+    return f'<span class="tok-{cls}">{_escape(text)}</span>'
+
+
+def _shell_line(line: str) -> str:
+    out, expect_cmd, prev_ws = [], True, True
+    for m in _SHELL_TOKEN_RE.finditer(line):
+        kind, text = m.lastgroup, m.group(0)
+        if kind == "ws":
+            out.append(text)
+            prev_ws = True
+            continue
+        if kind == "comment" and not prev_ws:
+            kind = "word"  # a # inside a word (URL fragment, C#) is not a comment
+        prev_ws = False
+        if kind == "comment":
+            out.append(_span("comment", text))
+        elif kind == "str":
+            out.append(_span("string", text))
+            expect_cmd = False
+        elif kind == "op":
+            out.append(_escape(text))
+            if text in ("&&", "||", "|", ";", "="):
+                expect_cmd = True
+        else:
+            low = text.lower()
+            if text.startswith("$"):
+                out.append(_span("key", text))  # $VAR, $env:TEMP, $HOME
+            elif expect_cmd and (low in SHELL_PREFIXES or text == "&"):
+                out.append(_span("keyword", text))
+            elif expect_cmd and low in SHELL_KEYWORDS:
+                out.append(_span("keyword", text))
+            elif expect_cmd and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", text):
+                name, _, value = text.partition("=")  # FOO=bar cmd
+                out.append(_span("key", name) + "=" + _escape(value))
+            elif expect_cmd:
+                out.append(_span("fn", text))
+                expect_cmd = False
+            elif re.match(r"^--?[A-Za-z]", text):
+                out.append(_span("type", text))  # --flags and -f
+            elif _HEX_RE.match(text) or _NUM_WORD_RE.match(text):
+                out.append(_span("number", text))  # hashes, fingerprints, plain numbers
+            else:
+                out.append(_escape(text))
+    return "".join(out)
+
+
+def _shell(raw: str) -> str:
+    """Command lines: commands, sudo-style prefixes, flags, $variables, strings, # comments and
+    hashes. A heredoc body (<<'EOF' ... EOF) is coloured as a config file."""
+    lines, out, i = raw.split("\n"), [], 0
+    while i < len(lines):
+        line = lines[i]
+        out.append(_shell_line(line))
+        m = _HEREDOC_RE.search(line)
+        i += 1
+        if m:
+            end = m.group(1)
+            body = []
+            while i < len(lines) and lines[i].strip() != end:
+                body.append(lines[i])
+                i += 1
+            if body:
+                out.append(_config("\n".join(body)))
+            if i < len(lines):
+                out.append(_span("keyword", lines[i]))  # the heredoc's closing word
+                i += 1
+    return "\n".join(out)
+
+
+KNOWN_COMMANDS = set("""
+alloyctl alloy pip pip3 pipx uv python python3 py git curl wget apt apt-get dpkg sudo cd ls cat echo export
+npm npx node docker podman systemctl journalctl tee mkdir cp mv rm chmod chown ssh scp gpg make cargo go
+winget choco scoop powershell pwsh cmd setx get-content invoke-webrequest iwr irm start-process
+""".split())
+
+
+def _looks_like_command(line: str) -> bool:
+    word = line.strip().split()[0]
+    if word in ("$", "&", ">", "PS>"):
+        return True
+    w = word.lower().lstrip(".\\/")
+    return (word.lower() in KNOWN_COMMANDS or w in KNOWN_COMMANDS or word.startswith(("./", ".\\", "/", "~/"))
+            or word.startswith("$") or word.lower().endswith((".exe", ".sh", ".ps1", ".bat")))
+
+
+def guess_lang(raw: str) -> str:
+    """Best guess for a block with no language, so every block gets a label."""
+    text = raw.strip()
+    if not text:
+        return "text"
+    if text[0] in "{[":
+        try:
+            import json
+
+            json.loads(text)
+            return "json"
+        except ValueError:
+            pass
+    lines = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith(("#", ";"))]
+    if len(lines) == 1 and re.match(r"^[a-z][a-z0-9+.-]*://\S+$", lines[0].strip()):
+        return "url"
+    if lines and all(re.match(r"^\s*(\[[^\]]+\]|-?\s*[A-Za-z0-9_.-]+\s*[:=](\s|$))", ln) for ln in lines):
+        return "conf"
+    if lines and all(_looks_like_command(ln) for ln in lines):
+        return "sh"
+    return "text"
+
+
 def highlight(raw: str, lang: str = "") -> str:
     """Highlighted HTML for the inside of a <code> element (input is plain text)."""
     lang = (lang or "").strip().lower()
+    if lang in ("text", "plain", "txt", "url", "none"):
+        return _escape(raw)
+    if lang in SHELL_LANGS:
+        return _shell(raw)
     if lang in JSON_LANGS:
         return _json(raw)
-    if lang in CONFIG_LANGS:
+    if lang in CONFIG_LANGS or lang == "conf":
         return _config(raw)
     return _generic(raw, lang)
 
@@ -125,11 +256,18 @@ def code_block(raw: str, lang: str = "") -> str:
     code = raw.replace("\r", "")
     if code.endswith("\n"):
         code = code[:-1]
-    badge = f'<span class="code-lang">{safe}</span>' if safe else ""
-    cls = f"code language-{safe}" if safe else "code"
+    if not safe:
+        safe = guess_lang(code)  # every block gets a label
+    badge = f'<span class="code-lang">{safe}</span>'
+    cls = f"code language-{safe}"
     return f'<pre class="code-block">{badge}<code class="{cls}">{highlight(code, safe)}</code></pre>'
 
 
 def markdown_fence(content: str, lang: str, attrs: str) -> str:
     """markdown-it `highlight` hook: returning a <pre> makes markdown-it use it as-is."""
     return code_block(content, lang)
+
+
+def markdown_indented(self, tokens, idx, options, env) -> str:
+    """Render rule for indented (4-space) code blocks, which markdown-it never passes to `highlight`."""
+    return code_block(tokens[idx].content, "") + "\n"
