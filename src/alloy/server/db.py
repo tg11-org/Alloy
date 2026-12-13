@@ -231,6 +231,28 @@ CREATE TABLE IF NOT EXISTS organization_members (
   added TEXT NOT NULL,
   PRIMARY KEY (org_id, user_id)
 );
+-- Python (PyPI-format) hosted repositories: one row per uploaded wheel or sdist.
+CREATE TABLE IF NOT EXISTS pypi_files (
+  id INTEGER PRIMARY KEY,
+  repository_id INTEGER NOT NULL REFERENCES repositories(id),
+  project TEXT NOT NULL,       -- PEP 503 normalized name
+  name TEXT NOT NULL,          -- as uploaded
+  version TEXT NOT NULL,
+  filename TEXT NOT NULL,
+  packagetype TEXT NOT NULL,   -- bdist_wheel | sdist
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  requires_python TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  core_metadata BLOB,          -- a wheel's METADATA, served as PEP 658 metadata
+  metadata_sha256 TEXT,
+  yanked TEXT,                 -- NULL, or the reason ('' = no reason given), PEP 592
+  uploaded TEXT NOT NULL,
+  uploaded_by TEXT NOT NULL,
+  UNIQUE (repository_id, filename)
+);
+CREATE INDEX IF NOT EXISTS pypi_files_project ON pypi_files (repository_id, project);
+CREATE INDEX IF NOT EXISTS pypi_files_sha ON pypi_files (sha256);
 """
 
 # Columns added to existing tables, by schema version.
@@ -252,7 +274,7 @@ MIGRATIONS = {
     ],
 }
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8  # 8: pypi_files (a new table, no column changes)
 
 
 class Database:

@@ -1,3 +1,12 @@
+## 0.8.0 — 2026-12-13
+
+**Python packages.** A new `pypi` repository format: Alloy is now a package index for pip, uv and Poetry (PEP 503 HTML
+and PEP 691 JSON, with PEP 658 metadata and PEP 592 yanking). Hosted repositories take `twine upload` and
+`uv publish`; a proxy caches PyPI (index pages for 5 minutes, files up to 512 MiB, bigger files redirect to PyPI's
+file host); a group serves several from one URL, answering each project from the first member that has it so a
+private name can't be taken over by an upload to PyPI. `alloy pypi upload|list|yank|remove` on the server.
+`tg11-alloy` itself installs from `https://alloy.tg11.org/pypi/pip/simple/`; PyPI stays the main way to get it.
+
 ## 0.7.1 — 2026-12-10
 
 **Install page.** `/install` lists every way to install Alloy: pip from git (pinned or not), pipx and uv, a downloaded

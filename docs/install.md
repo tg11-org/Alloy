@@ -10,6 +10,7 @@ You need **Python 3.10 or newer**, on Linux, macOS or Windows.
 | Way | Command | Good for |
 |---|---|---|
 | [PyPI](#from-pypi) | `pip install tg11-alloy` | Most people |
+| [Alloy's own index](#from-alloy) | `pip install --index-url https://alloy.tg11.org/pypi/pip/simple/ tg11-alloy` | Machines that go through Alloy |
 | [pip from git](#from-git-with-pip) | `pip install "git+https://github.com/tg11-org/alloy.git"` | The newest code on `main` |
 | [pipx or uv](#as-a-standalone-tool) | `pipx install tg11-alloy` | Only the `alloyctl` command |
 | [Downloaded zip](#from-a-downloaded-zip) | `pip install alloy-main.zip` | Machines without git |
@@ -25,6 +26,17 @@ $ pip install tg11-alloy            # client and library
 $ pip install "tg11-alloy[server]"  # plus the server
 $ pip install --upgrade tg11-alloy  # later, to update
 ```
+
+## From Alloy
+
+The same releases are also on Alloy's own Python index. PyPI stays the main source; use this on machines that
+should fetch everything through Alloy:
+
+```console
+$ pip install --index-url https://alloy.tg11.org/pypi/pip/simple/ tg11-alloy
+```
+
+That index is a group: Alloy's hosted copy of `tg11-alloy`, with its dependencies proxied from PyPI. See {doc}`pypi`.
 
 ## From git with pip
 
@@ -110,7 +122,7 @@ Then carry on with {doc}`server`.
 
 ```console
 $ alloyctl --version
-alloyctl 0.7.1
+alloyctl 0.8.0
 $ alloyctl trust --fingerprint c1b71648be47bfe71bf9f4b34765610860fdccd7492d5ce2fa64f34afe25143b
 ```
 

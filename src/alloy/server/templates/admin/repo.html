@@ -3,7 +3,7 @@
 <h1>{{ r.name }} <span class="muted" style="font-weight:400">{{ r.type }} {{ r.format }}</span></h1>
 <p class="muted">Created {{ r.created[:10] }}{% if r.config.upstream %} · upstream <code>{{ r.config.upstream }}</code>{% endif %}
 {% if groups %} · in group{{ 's' if groups | length > 1 }} {% for g in groups %}<a href="/admin/repos/{{ g }}">{{ g }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
-· <a href="{{ '/apt/' ~ r.name ~ '/' if r.format == 'apt' else ('/hf/' ~ r.name ~ '/' if r.format == 'hf' else '/browse/' ~ r.name ~ '/') }}">public page</a>
+· <a href="{{ '/' ~ r.format ~ '/' ~ r.name ~ '/' if r.format in ('apt', 'hf', 'pypi') else '/browse/' ~ r.name ~ '/' }}">public page</a>
 · <a href="/browse/{{ r.name }}/">browse</a></p>
 
 <div class="grid2">

@@ -328,10 +328,12 @@ def cmd_repo_create(args):
             config[k] = getattr(args, k)
     if args.type == "group":
         config["members"] = args.member or []
-    elif args.format == "hf":
-        config.setdefault("upstream", "https://huggingface.co")
+    elif args.format in ("hf", "pypi") and args.type == "proxy":
+        config.setdefault("upstream", "https://huggingface.co" if args.format == "hf" else "https://pypi.org/simple")
         if args.max_file_mb is not None:
             config["max_file_bytes"] = int(args.max_file_mb * 1024**2)
+        if args.format == "pypi" and args.files_upstream:
+            config["files_upstream"] = args.files_upstream
     _repo(args).create_repository(args.name, args.type, args.format, config=config)
     print(f"created {args.type} {args.format} repository {args.name}")
     if args.format == "apt":
@@ -340,6 +342,11 @@ def cmd_repo_create(args):
     if args.format == "hf":
         cfg = config_mod.load(args.config)
         print(f"  export HF_ENDPOINT={cfg.public_url}/hf/{args.name}")
+    if args.format == "pypi":
+        cfg = config_mod.load(args.config)
+        print(f"  pip install --index-url {cfg.public_url}/pypi/{args.name}/simple/ <package>")
+        if args.type == "hosted":
+            print(f"  twine upload --repository-url {cfg.public_url}/pypi/{args.name}/ -u __token__ -p alloy_... dist/*")
 
 
 def cmd_repo_list(args):
@@ -522,6 +529,67 @@ def _cli_principal():
     from .auth import Principal
 
     return Principal(0, "cli", ["admin"])
+
+
+def _dist_metadata(path: Path) -> tuple[str, str, str, str]:
+    """(name, version, requires_python, summary) from a wheel's METADATA or an sdist's PKG-INFO."""
+    import email.parser
+    import tarfile
+    import zipfile
+
+    from .pypi import wheel_metadata
+
+    raw = None
+    if path.name.endswith(".whl"):
+        raw = wheel_metadata(path)
+    elif path.name.endswith(".tar.gz"):
+        with tarfile.open(path) as t:
+            for m in t.getmembers():
+                if m.isfile() and m.name.count("/") == 1 and m.name.endswith("/PKG-INFO"):
+                    raw = t.extractfile(m).read()
+                    break
+    elif path.name.endswith(".zip"):
+        with zipfile.ZipFile(path) as z:
+            for n in z.namelist():
+                if n.count("/") == 1 and n.endswith("/PKG-INFO"):
+                    raw = z.read(n)
+                    break
+    if raw is None:
+        sys.exit(f"alloy: {path.name}: no METADATA/PKG-INFO found")
+    m = email.parser.BytesParser().parsebytes(raw, headersonly=True)
+    return m.get("Name", ""), m.get("Version", ""), m.get("Requires-Python", ""), m.get("Summary", "")
+
+
+def cmd_pypi_upload(args):
+    from .service import Upload
+
+    repo = _repo(args)
+    for p in map(Path, args.files):
+        name, version, requires_python, summary = _dist_metadata(p)
+        with open(p, "rb") as f:
+            r = repo.pypi.upload(_cli_principal(), args.repo, {"name": name, "version": version,
+                                 "requires_python": requires_python, "summary": summary}, Upload(p.name, f))
+        print(f"{r['status']:9} {r['project']}=={r['version']}  {r['filename']}")
+
+
+def cmd_pypi_list(args):
+    repo = _repo(args)
+    r = repo.repository(args.repo)
+    for x in repo.db.connect().execute(
+            "SELECT project, version, filename, size, yanked FROM pypi_files WHERE repository_id=? ORDER BY project, id",
+            (r["id"],)):
+        y = "" if x["yanked"] is None else f"  [yanked{': ' + x['yanked'] if x['yanked'] else ''}]"
+        print(f"{x['project']:24} {x['version']:14} {x['filename']}{y}")
+
+
+def cmd_pypi_remove(args):
+    n = _repo(args).pypi.remove(_cli_principal(), args.repo, args.project, args.version, args.filename)
+    print(f"removed {n} file(s) of {args.project} {args.version} from {args.repo}")
+
+
+def cmd_pypi_yank(args):
+    n = _repo(args).pypi.yank(args.repo, args.project, args.version, None if args.undo else (args.reason or ""))
+    print(f"{'un-yanked' if args.undo else 'yanked'} {n} file(s) of {args.project} {args.version}")
 
 
 def cmd_apt_upload(args):
@@ -779,13 +847,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
     p.add_argument("--type", default="hosted", choices=("hosted", "proxy", "group"))
-    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf"), help="hf = Hugging Face Hub proxy")
+    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi"),
+                   help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index)")
     p.add_argument("--upstream", help="proxy: upstream base URL")
     p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
     p.add_argument("--origin")
     p.add_argument("--label")
     p.add_argument("--description")
-    p.add_argument("--max-file-mb", type=float, help="hf proxy: cache files up to this size (default 512); bigger ones redirect to the Hub CDN")
+    p.add_argument("--max-file-mb", type=float, help="hf/pypi proxy: cache files up to this size (default 512); bigger ones redirect upstream")
+    p.add_argument("--files-upstream", help="pypi proxy: where the index's files live (default https://files.pythonhosted.org)")
     p.add_argument("--member", action="append", help="group: a member repository; repeat, in lookup order")
     p.set_defaults(fn=cmd_repo_create)
     repo.add_parser("list").set_defaults(fn=cmd_repo_list)
@@ -840,6 +910,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reopen", action="store_true")
     p.add_argument("--delete", action="store_true", help="remove them for good, e.g. on a deletion request")
     p.set_defaults(fn=cmd_support_close)
+
+    pypi = sub.add_parser("pypi", help="hosted Python repositories").add_subparsers(dest="sub", required=True)
+    p = pypi.add_parser("upload", help="add wheels / sdists (name and version are read from their metadata)")
+    p.add_argument("repo")
+    p.add_argument("files", nargs="+")
+    p.set_defaults(fn=cmd_pypi_upload)
+    p = pypi.add_parser("list")
+    p.add_argument("repo")
+    p.set_defaults(fn=cmd_pypi_list)
+    p = pypi.add_parser("remove", help="delete a version's files for good (all of them unless --filename)")
+    p.add_argument("repo")
+    p.add_argument("project")
+    p.add_argument("version")
+    p.add_argument("--filename")
+    p.set_defaults(fn=cmd_pypi_remove)
+    p = pypi.add_parser("yank", help="hide a version from resolvers unless pinned exactly (PEP 592)")
+    p.add_argument("repo")
+    p.add_argument("project")
+    p.add_argument("version")
+    p.add_argument("--reason")
+    p.add_argument("--undo", action="store_true", help="un-yank")
+    p.set_defaults(fn=cmd_pypi_yank)
 
     apt = sub.add_parser("apt", help="hosted apt repositories").add_subparsers(dest="sub", required=True)
     p = apt.add_parser("upload", help="add .deb files to a distribution")

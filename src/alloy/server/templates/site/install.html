@@ -10,6 +10,7 @@ client and library, and <code>alloy</code>, the server. Python 3.10 or newer, on
 <table class="tight">
   <tr><th>Way</th><th>Command</th><th>Good for</th></tr>
   <tr><td><a href="#from-pypi">PyPI</a></td><td><code>pip install tg11-alloy</code></td><td>Most people</td></tr>
+  <tr><td><a href="#from-alloy">Alloy's own index</a></td><td><code>pip install --index-url {{ public_url }}/pypi/pip/simple/ tg11-alloy</code></td><td>Machines that go through Alloy</td></tr>
   <tr><td><a href="#from-git-with-pip">pip from git</a></td><td><code>pip install "{{ git }}"</code></td><td>The newest code on <code>main</code></td></tr>
   <tr><td><a href="#as-a-standalone-tool-pipx-or-uv">pipx or uv</a></td><td><code>pipx install tg11-alloy</code></td><td>Just the <code>alloyctl</code> command</td></tr>
   <tr><td><a href="#from-a-downloaded-zip">Downloaded zip</a></td><td><code>pip install alloy-main.zip</code></td><td>No git on the machine</td></tr>
@@ -23,6 +24,11 @@ client and library, and <code>alloy</code>, the server. Python 3.10 or newer, on
 {% filter code("sh") %}pip install tg11-alloy            # client and library
 pip install "tg11-alloy[server]"  # plus the server
 pip install --upgrade tg11-alloy  # later, to update{% endfilter %}
+
+<h2>From Alloy</h2>
+<p>The same releases are on Alloy's own Python index too. PyPI stays the main source; this is for machines that should
+fetch everything through Alloy (its dependencies come through Alloy's PyPI proxy):</p>
+{% filter code("sh") %}pip install --index-url {{ public_url }}/pypi/pip/simple/ tg11-alloy{% endfilter %}
 
 <h2>From git with pip</h2>
 <p>pip can install straight from the GitHub repository. This gets the latest code on <code>main</code>:</p>
@@ -74,6 +80,6 @@ unexpired metadata before it is moved into place. If <code>alloyctl</code> is no
 <code>python -m alloy.client.cli</code>, or add pip's scripts folder to your PATH.</p>
 
 <h2>Other ecosystems</h2>
-<p>You don't need <code>alloyctl</code> to use the apt repositories or the Hugging Face proxy; each one's page, linked
+<p>You don't need <code>alloyctl</code> to use the apt repositories, the Python (pip) index or the Hugging Face proxy; each one's page, linked
 from the <a href="/">home page</a>, has copy-paste setup for the tools you already have.</p>
 {% endblock %}

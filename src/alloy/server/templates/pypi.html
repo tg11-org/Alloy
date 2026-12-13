@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+{% block title %}python / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+{% set index = public_url ~ "/pypi/" ~ r.name ~ "/simple/" %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">Python {{ r.type }}</span></h1>
+{% if r.type == "group" %}
+<p class="muted">Group repository: one index URL in front of the repositories below. For each project Alloy asks them in
+this order, and the first one that has the project answers for all of its versions. Projects are never merged across
+members, so a name published here can't be taken over by an upload of the same name to PyPI.</p>
+<div class="panel"><table>
+  <tr><th>#</th><th>Member</th><th>Kind</th><th>Holds</th></tr>
+  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td><a href="/pypi/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
+    <td><span class="pill {{ 'test' if m.type == 'proxy' else '' }}">{{ m.type }}</span></td>
+    <td class="muted">{{ m.upstream if m.type == 'proxy' else 'packages uploaded to Alloy' }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">No members you can see.</td></tr>{% endfor %}
+</table></div>
+{% elif r.type == "proxy" %}
+<p class="muted">Caching proxy for the Python package index at <code>{{ upstream }}</code>. Index pages are refreshed every few
+minutes (and served from the cache if the upstream is down); files up to {{ (max_file_bytes / 1048576) | round | int }} MiB
+are kept here. Bigger files are fetched straight from the upstream. Every file is checked by pip against the
+sha256 the index gives, wherever it comes from.</p>
+{% else %}
+<p class="muted">Hosted Python repository: wheels and sdists uploaded to Alloy with <code>twine</code> or <code>uv publish</code>.</p>
+{% endif %}
+
+<h2>Install from it</h2>
+{% filter code("sh") %}pip install --index-url {{ index }} tg11-alloy{% endfilter %}
+<p class="muted">Or make it the default for every <code>pip install</code>:</p>
+{% filter code("sh") %}pip config set global.index-url {{ index }}{% endfilter %}
+<p class="muted">uv:</p>
+{% filter code("sh") %}uv pip install --index-url {{ index }} tg11-alloy
+# or for a project, in pyproject.toml:
+#   [[tool.uv.index]]
+#   name = "alloy"
+#   url = "{{ index }}"
+#   default = true{% endfilter %}
+{% if r.type == "hosted" %}
+<p class="muted small">This index only holds what was uploaded here. To get these packages and everything on PyPI from
+one URL, use a group with this repository first, rather than <code>--extra-index-url</code> (pip mixes extra indexes with
+PyPI, so a same-named project on PyPI could win).</p>
+{% endif %}
+{% if r.visibility != "public" %}
+<p class="muted small">This repository is private: put a personal token in the URL,
+<code>https://__token__:alloy_...@{{ public_url.split("://")[-1] }}/pypi/{{ r.name }}/simple/</code>, or in pip's keyring/netrc.</p>
+{% endif %}
+
+{% if r.type == "hosted" %}
+<h2>Upload to it</h2>
+<p class="muted">With an Alloy token that may publish the project (Account page, or <code>alloy token create</code>):</p>
+{% filter code("sh") %}python -m build
+twine upload --repository-url {{ public_url }}/pypi/{{ r.name }}/ -u __token__ -p alloy_... dist/*
+# or: uv publish --publish-url {{ public_url }}/pypi/{{ r.name }}/ --token alloy_...{% endfilter %}
+<p class="muted small">A file name can be uploaded once. Uploading the identical file again succeeds and changes nothing,
+so re-running a release job is safe; a different file under the same name is refused (409).</p>
+<h2>Projects</h2>
+<div class="panel"><table>
+  <tr><th>Project</th><th>Latest</th><th>Files</th><th>Updated</th></tr>
+  {% for p in projects %}<tr><td><a href="/pypi/{{ r.name }}/simple/{{ p.project }}/"><strong>{{ p.name }}</strong></a>
+    {% if p.summary %}<br><span class="muted">{{ p.summary }}</span>{% endif %}</td>
+    <td><span class="pill">{{ p.version or 'yanked' }}</span></td><td class="muted">{{ p.files }}</td>
+    <td class="muted">{{ (p.updated or '')[:10] }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">Nothing uploaded yet.</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+<p class="muted"><a href="/pypi/{{ r.name }}/simple/">Simple index</a>{% if r.type != "group" %} &middot;
+<a href="/browse/{{ r.name | urlencode }}/">{{ 'What is cached so far' if r.type == 'proxy' else 'Browse files' }}</a>{% endif %}</p>
+{% endblock %}

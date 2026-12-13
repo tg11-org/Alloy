@@ -116,7 +116,7 @@ def register(app: FastAPI, templates: Jinja2Templates, repo: Repository, cfg: Co
         out = []
         for r in repo.db.connect().execute(
                 "SELECT name, format, config FROM repositories WHERE type='proxy' AND visibility='public' ORDER BY format, name"):
-            up = json.loads(r["config"] or "{}").get("upstream") or ("https://huggingface.co" if r["format"] == "hf" else "")
+            up = json.loads(r["config"] or "{}").get("upstream") or {"hf": "https://huggingface.co", "pypi": "https://pypi.org/simple"}.get(r["format"], "")
             out.append({"name": r["name"], "format": r["format"], "upstream": up,
                         "host": urllib.parse.urlsplit(up).hostname or up})
         return out

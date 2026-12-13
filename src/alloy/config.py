@@ -70,6 +70,8 @@ class Config:
     # Hugging Face proxy: files up to this size are cached on the server; bigger ones (weights) are
     # handed to the client as a redirect to the Hub's CDN, so they never fill the server's disk.
     hf_max_file_bytes: int = 512 * 1024**2
+    # Python (PyPI) proxy: same idea; bigger wheels are a redirect to files.pythonhosted.org.
+    pypi_max_file_bytes: int = 512 * 1024**2
     accounts: AccountsConfig = field(default_factory=AccountsConfig)
 
     @property
@@ -129,6 +131,9 @@ def from_dict(raw: dict) -> Config:
     hf = raw.get("huggingface", {})
     if "max_file_bytes" in hf:
         cfg.hf_max_file_bytes = int(hf["max_file_bytes"])
+    pypi = raw.get("pypi", {})
+    if "max_file_bytes" in pypi:
+        cfg.pypi_max_file_bytes = int(pypi["max_file_bytes"])
     accounts = raw.get("accounts", {})
     for k in AccountsConfig.__dataclass_fields__:
         if k in accounts:

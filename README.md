@@ -33,8 +33,13 @@ and `hf download`, `transformers`, vLLM and friends go through Alloy. Repo info,
 model weights are handed out as the Hub's own CDN redirect, so they download straight to the machine that asked and
 never fill the server's disk.
 
+**Python packages** ([docs/pypi.md](docs/pypi.md)): a pip/uv index at `/pypi/<repo>/simple/`. Hosted repositories
+take `twine upload` and `uv publish`, a proxy caches PyPI, and a group serves both from one URL, each project from the
+first member that has it (so a private name can't be taken over from PyPI). `tg11-alloy` itself installs from
+`https://alloy.tg11.org/pypi/pip/simple/`; PyPI stays its main home.
+
 **Admin panel, organizations, group repositories** ([docs/admin.md](docs/admin.md)): `/admin` for site admins,
-organizations that own repositories together, and group repositories that put several apt or Hugging Face
+organizations that own repositories together, and group repositories that put several apt, Python or Hugging Face
 repositories behind one URL.
 
 **Browse and sign-in** ([docs/accounts.md](docs/accounts.md)): `/browse/` lists every file Alloy holds, like a
@@ -130,6 +135,8 @@ verified first. A file that does not match is never moved into place.
 | GET | `/`, `/packages/<pkg>`, `/packages/<pkg>/<version>`, `/healthz`, `/api/docs` | public |
 | GET | `/apt/<repo>/`, `/apt/<repo>/dists/...`, `/apt/<repo>/pool/...`, `/apt/keys/alloy.asc` | public |
 | GET, HEAD | `/hf/<repo>/api/models/...`, `/hf/<repo>/<org>/<model>/resolve/<rev>/<file>` (Hub API subset) | public |
+| GET | `/pypi/<repo>/simple/`, `/pypi/<repo>/simple/<project>/` (PEP 503 / 691), `/pypi/<repo>/packages/...`, `/pypi/<repo>/files/...` | public |
+| POST | `/pypi/<repo>/` (legacy upload API: `twine upload`, `uv publish`) | `publish:` |
 | GET | `/browse/`, `/browse/<repo>/<dir>/` (`?format=json` for JSON) | public |
 | GET | `/auth/login`, `/auth/callback`, `/auth/me`, `/account`; POST `/auth/logout` | sign-in |
 | POST | `/v1/cli/login`, `/v1/cli/login/token` (`alloyctl login`); GET/POST `/cli/activate`; POST `/account/tokens` | sign-in |

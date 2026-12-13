@@ -68,6 +68,12 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
             " AND (p.name || '/' || v.version || '/' || a.name) LIKE ? ESCAPE '\\'", (r["id"], like)):
             href = f"/files/{quote(a['pkg'])}/{quote(a['ver'])}/{quote(a['file'])}"
             out.append((a["path"], a["size"], a["uploaded"], href))
+    elif r["format"] == "pypi" and r["type"] == "hosted":
+        base = f"/pypi/{quote(r['name'])}/packages/"
+        for a in conn.execute(
+            "SELECT project || '/' || filename path, size, uploaded, project, filename FROM pypi_files"
+            " WHERE repository_id=? AND (project || '/' || filename) LIKE ? ESCAPE '\\'", (r["id"], like)):
+            out.append((a["path"], a["size"], a["uploaded"], base + quote(a["project"]) + "/" + quote(a["filename"])))
     elif r["format"] == "apt" and r["type"] == "hosted":
         base = f"/apt/{quote(r['name'])}/"
         for a in conn.execute(
@@ -84,7 +90,10 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
         for c in conn.execute(
             "SELECT path, size, fetched FROM proxy_cache WHERE repository_id=? AND path LIKE ? ESCAPE '\\'",
             (r["id"], like)):
-            out.append((c["path"], c["size"], c["fetched"], base + quote(c["path"], safe="/?=&")))
+            href = base + quote(c["path"], safe="/?=&%")
+            if r["format"] == "pypi" and c["path"].startswith("simple/") and c["path"].endswith(".json"):
+                href = base + "simple/" + quote(c["path"][7:-5]) + "/"  # cached as JSON, served as the index page
+            out.append((c["path"], c["size"], c["fetched"], href))
     return out
 
 

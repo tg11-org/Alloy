@@ -59,6 +59,7 @@ Every option is in the {doc}`command-line reference <cli>`.
 ## Other guides
 
 - {doc}`apt` for proxy and hosted apt repositories
+- {doc}`pypi` for Python repositories (hosted, PyPI proxy, group)
 - {doc}`huggingface` for the Hugging Face proxy
 - {doc}`admin` for the admin panel, organizations and group repositories
 - {doc}`accounts` for sign-in with TG11 Accounts, owners, members and private repositories
