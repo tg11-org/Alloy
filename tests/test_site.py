@@ -143,3 +143,15 @@ def test_header_links_install_and_docs(env):
     page = env.tc.get("/").text
     assert 'href="/install"' in page and 'href="https://tg11-alloy.readthedocs.io/"' in page
     assert "pip install tg11-alloy" in _text(page)
+
+
+def test_stylesheet_url_changes_with_the_file(env):
+    import hashlib
+    from pathlib import Path
+
+    import alloy.server.app as app_mod
+
+    css = (Path(app_mod.__file__).parent / "static" / "alloy.css").read_bytes()
+    v = hashlib.sha256(css).hexdigest()[:12]
+    assert f'href="/static/alloy.css?v={v}"' in env.tc.get("/").text
+    assert env.tc.get(f"/static/alloy.css?v={v}").content == css
