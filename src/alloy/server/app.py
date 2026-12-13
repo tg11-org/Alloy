@@ -6,6 +6,7 @@ import asyncio
 import base64
 import binascii
 import contextlib
+import hashlib
 import ipaddress
 import json
 import logging
@@ -101,6 +102,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     templates.env.globals["site_name"] = cfg.site_name
     templates.env.globals["public_url"] = cfg.public_url
     templates.env.globals["alloy_version"] = __version__
+    # Cache-busting: browsers and Cloudflare keep /static/alloy.css for hours, so a style change
+    # could stay invisible after a deploy. A hash of the file in the URL changes whenever the file does.
+    templates.env.globals["css_version"] = hashlib.sha256((HERE / "static" / "alloy.css").read_bytes()).hexdigest()[:12]
 
     trusted = [ipaddress.ip_network(p, strict=False) for p in cfg.trusted_proxies]
 
