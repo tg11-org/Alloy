@@ -2,6 +2,11 @@
 # Uses PyPI trusted publishing (no API token stored here): add a publisher on PyPI for
 # owner tg11-org, repository alloy, workflow publish.yml, environment pypi.
 # Can also be run by hand (Actions > Publish to PyPI > Run workflow) on a branch or tag.
+#
+# The same files then go to Alloy's own Python index (hosted repository `python`), so
+# `pip install --index-url https://alloy.tg11.org/pypi/pip/simple/ tg11-alloy` gets the release too.
+# That job needs a repository secret ALLOY_PYPI_TOKEN (an Alloy token with publish:tg11-alloy);
+# without it the job is skipped and PyPI publishing is unaffected.
 name: Publish to PyPI
 
 on:
@@ -42,3 +47,29 @@ jobs:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+
+  alloy:
+    needs: publish   # PyPI first: it stays the main home of tg11-alloy
+    runs-on: ubuntu-latest
+    env:
+      ALLOY_PYPI_TOKEN: ${{ secrets.ALLOY_PYPI_TOKEN }}
+    steps:
+      - name: Skip without a token
+        if: env.ALLOY_PYPI_TOKEN == ''
+        run: echo "ALLOY_PYPI_TOKEN is not set; not uploading to Alloy."
+      - uses: actions/download-artifact@v4
+        if: env.ALLOY_PYPI_TOKEN != ''
+        with:
+          name: dist
+          path: dist/
+      - uses: actions/setup-python@v5
+        if: env.ALLOY_PYPI_TOKEN != ''
+        with:
+          python-version: "3.12"
+      - name: Upload to alloy.tg11.org/pypi/python
+        if: env.ALLOY_PYPI_TOKEN != ''
+        run: |
+          python -m pip install twine
+          # re-uploading identical files succeeds, so re-running this job is safe
+          python -m twine upload --non-interactive --repository-url https://alloy.tg11.org/pypi/python/ \
+            -u __token__ -p "$ALLOY_PYPI_TOKEN" dist/*

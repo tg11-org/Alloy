@@ -13,6 +13,7 @@
 | GET | `/`, `/packages/<pkg>`, `/packages/<pkg>/<version>`, `/healthz`, `/api/docs` | public |
 | GET | `/apt/<repo>/`, `/apt/<repo>/dists/...`, `/apt/<repo>/pool/...`, `/apt/keys/alloy.asc` | public |
 | GET, HEAD | `/hf/<repo>/api/models/...`, `/hf/<repo>/<org>/<model>/resolve/<rev>/<file>` (Hub API subset) | public |
+| GET | `/pypi/<repo>/simple/`, `/pypi/<repo>/simple/<project>/` (PEP 503 / 691), `/pypi/<repo>/packages/...`, `/pypi/<repo>/files/...` | public |
 | GET | `/browse/`, `/browse/<repo>/<dir>/` (`?format=json` for JSON) | public |
 | GET | `/auth/login`, `/auth/callback`, `/auth/me`, `/account`; POST `/auth/logout` | sign-in |
 | POST | `/v1/cli/login`, `/v1/cli/login/token` (`alloyctl login`); GET/POST `/cli/activate`; POST `/account/tokens` | sign-in |
@@ -20,6 +21,8 @@
 | POST | `/v1/apt/<repo>/upload` (multipart `files`, `dist`, `component`) | `publish:` |
 | POST | `/v1/apt/<repo>/dists/<dist>/copy` `{"package", "version", "from"}` | `promote:` |
 | DELETE | `/v1/apt/<repo>/dists/<dist>/packages/<pkg>[?version=&arch=]` | `delete:` |
+| POST | `/pypi/<repo>/` (legacy upload API: `twine upload`, `uv publish`; HTTP Basic `__token__` / token) | `publish:` |
+| DELETE | `/v1/pypi/<repo>/projects/<project>/versions/<version>[?filename=]` | `delete:` |
 
 "public" means: anyone, for public repositories. Private repositories answer 404 unless the browser is signed in
 as the owner, a member or an admin, or the request carries a token that may publish, promote or delete the package.

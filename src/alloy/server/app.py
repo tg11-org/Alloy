@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 import contextlib
 import ipaddress
 import json
@@ -40,8 +42,11 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     from .hf import HfProxy
 
+    from .pypi import PypiProxy
+
     proxy = AptProxy(repo, upstream_transport)
     hf_proxy = HfProxy(repo, upstream_transport)
+    pypi_proxy = PypiProxy(repo, upstream_transport)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -71,6 +76,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             task.cancel()
         await proxy.close()
         await hf_proxy.close()
+        await pypi_proxy.close()
 
     app = FastAPI(title="Alloy", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.repo = repo
@@ -396,6 +402,181 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             raise NotFound(f"no member of {repository} has {path}")
         return last
 
+    # --- Python (PyPI simple index) -------------------------------------------------
+    def token_from(authorization: str | None) -> auth.Principal | None:
+        """pip, twine and uv send HTTP Basic (user `__token__`, password the Alloy token); also take Bearer."""
+        if not authorization:
+            return None
+        scheme, _, value = authorization.partition(" ")
+        if scheme.lower() == "basic":
+            try:
+                value = base64.b64decode(value.strip(), validate=True).decode().partition(":")[2]
+            except (binascii.Error, UnicodeDecodeError):
+                return None
+        elif scheme.lower() != "bearer":
+            return None
+        with repo.db.connect() as conn:
+            return auth.lookup(conn, value.strip())
+
+    def pypi_readable(request: Request) -> set[int]:
+        """Repositories this request may read: the signed-in viewer's, plus a token's. A personal token reads
+        the repositories it was made for; an admin server token reads every repository."""
+        if not hasattr(request.state, "pypi_readable"):
+            conn = repo.db.connect()
+            ids = readable_repo_ids(conn, viewer(request))
+            p = token_from(request.headers.get("authorization"))
+            if p is not None:
+                if p.repo_roles is not None:
+                    ids |= set(p.repo_roles)
+                elif "admin" in p.scopes:
+                    ids |= {r["id"] for r in conn.execute("SELECT id FROM repositories")}
+            request.state.pypi_readable = ids
+        return request.state.pypi_readable
+
+    def pypi_repo(name: str, request: Request):
+        row = repo.db.connect().execute("SELECT * FROM repositories WHERE name=? AND format='pypi'", (name,)).fetchone()
+        if row is None or row["id"] not in pypi_readable(request):
+            raise NotFound(f"no Python repository {name}")
+        return row
+
+    def pypi_members(request: Request, r) -> list:
+        return browse.group_members(repo.db.connect(), r, pypi_readable(request))
+
+    @app.get("/pypi/{repository}/", response_class=HTMLResponse)
+    @app.get("/pypi/{repository}", response_class=HTMLResponse)
+    def pypi_page(request: Request, repository: str):
+        r = pypi_repo(repository, request)
+        rc = json.loads(r["config"] or "{}")
+        members = [{"name": m["name"], "type": m["type"], "format": m["format"],
+                    "upstream": json.loads(m["config"] or "{}").get("upstream")} for m in pypi_members(request, r)] \
+            if r["type"] == "group" else []
+        from .pypi import DEFAULT_UPSTREAM
+
+        return templates.TemplateResponse(request, "pypi.html", {
+            "r": dict(r), "members": members, "upstream": rc.get("upstream", DEFAULT_UPSTREAM),
+            "projects": repo.pypi.summary(r["id"]) if r["type"] == "hosted" else [],
+            "max_file_bytes": int(rc.get("max_file_bytes", cfg.pypi_max_file_bytes)),
+        })
+
+    @app.post("/pypi/{repository}/")
+    @app.post("/pypi/{repository}/legacy/")
+    @app.post("/pypi/{repository}")
+    async def pypi_upload(request: Request, repository: str):
+        """The legacy upload API (`twine upload`, `uv publish`, `poetry publish`): one file per POST."""
+        who = token_from(request.headers.get("authorization"))
+        if who is None:
+            return Response("an Alloy token is needed: username __token__, password alloy_...", status_code=401,
+                            headers={"WWW-Authenticate": 'Basic realm="Alloy"'})
+        try:  # long READMEs arrive as the `description` field; Starlette's default part limit is 1 MiB
+            form = await request.form(max_part_size=16 * 1024**2)
+        except TypeError:  # Starlette older than 0.40
+            form = await request.form()
+        try:
+            content = form.get("content")
+            if content is None or isinstance(content, str):
+                raise AlloyError("no file in the 'content' field")
+            fields = {k: v for k, v in form.items() if isinstance(v, str)}
+            return await asyncio.to_thread(repo.pypi.upload, who, repository, fields,
+                                           Upload(content.filename or "", content.file), client_ip(request))
+        finally:
+            await form.close()
+
+    @app.delete("/v1/pypi/{repository}/projects/{project}/versions/{version}")
+    def pypi_remove(request: Request, repository: str, project: str, version: str, filename: str | None = None,
+                    authorization: str | None = Header(None)):
+        who = token_from(authorization)
+        if who is None:
+            raise Forbidden("missing or invalid token")
+        return {"removed": repo.pypi.remove(who, repository, project, version, filename, client_ip(request))}
+
+    async def pypi_project(request: Request, r, project: str):
+        """(repository that answered, display name, files, versions, cache note) or NotFound."""
+        if r["type"] == "hosted":
+            found = repo.pypi.project_files(r, project)
+            if found is None:
+                raise NotFound(f"no project {project} in {r['name']}")
+            return (r, *found, None)
+        if r["type"] == "proxy":
+            return (r, *(await pypi_proxy.project(r, project)))
+        # Group: the first member that has the project answers for all of it. Never merged, so a name
+        # published here can't be taken over by an upload of the same name to PyPI.
+        upstream_error = None
+        for m in pypi_members(request, r):
+            try:
+                return await pypi_project(request, m, project)
+            except NotFound:
+                continue
+            except UpstreamError as e:
+                upstream_error = e
+        raise upstream_error or NotFound(f"no project {project} in any member of {r['name']}")
+
+    def pypi_names(request: Request, r) -> list[str]:
+        if r["type"] == "hosted":
+            return repo.pypi.projects(r["id"])
+        if r["type"] == "proxy":
+            return pypi_proxy.cached_projects(r)
+        return [n for m in pypi_members(request, r) for n in pypi_names(request, m)]
+
+    async def pypi_file(request: Request, r, kind: str, path: str):
+        """kind 'packages' = hosted files (<project>/<filename>), 'files' = a proxy's upstream files."""
+        if r["type"] == "proxy" and kind == "files":
+            return await pypi_proxy.file(r, path)
+        if r["type"] == "group":
+            upstream_error = None
+            for m in pypi_members(request, r):
+                try:
+                    return await pypi_file(request, m, kind, path)
+                except NotFound:
+                    continue
+                except UpstreamError as e:
+                    upstream_error = e
+            raise upstream_error or NotFound(f"no {path} in any member of {r['name']}")
+        if r["type"] != "hosted" or kind != "packages":
+            raise NotFound(f"no {kind}/{path}")
+        project, _, filename = urllib.parse.unquote(path).partition("/")
+        meta = filename.endswith(".metadata")
+        f = repo.pypi.file(r["id"], project, filename[:-len(".metadata")] if meta else filename)
+        if f is None:
+            raise NotFound(f"no {path}")
+        immutable = {"Cache-Control": "public, max-age=31536000, immutable"}
+        if meta:
+            if f["core_metadata"] is None:
+                raise NotFound(f"no metadata for {f['filename']}")
+            return Response(bytes(f["core_metadata"]), media_type="text/plain; charset=utf-8", headers=immutable)
+        p = repo.storage.path(f["sha256"])
+        if not p.is_file():
+            raise NotFound("file missing from storage")
+        return FileResponse(p, media_type="application/octet-stream", headers={**immutable, "X-Alloy-SHA256": f["sha256"]})
+
+    @app.get("/pypi/{repository}/{path:path}")
+    async def pypi_get(request: Request, repository: str, path: str):
+        from . import pypi as py
+
+        r = pypi_repo(repository, request)
+        accept = request.headers.get("accept")
+        parts = path.split("/")
+        if parts[0] == "simple":
+            fmt = py.choose_format(accept, request.query_params.get("format"))
+            rest = [p for p in parts[1:] if p]
+            if not rest:
+                if path != "simple/":
+                    return RedirectResponse(f"/pypi/{urllib.parse.quote(repository)}/simple/", status_code=301)
+                return py.simple_response(py.render_index(pypi_names(request, r), fmt), fmt, accept)
+            if len(rest) != 1:
+                raise NotFound(f"no {path}")
+            project = py.check_project(rest[0])
+            if rest[0] != project or not path.endswith("/"):
+                return RedirectResponse(f"/pypi/{urllib.parse.quote(repository)}/simple/{project}/", status_code=301)
+            src, name, files, versions, note = await pypi_project(request, r, project)
+            return py.simple_response(py.render_project(name, files, versions, fmt), fmt, accept, note)
+        if parts[0] in ("packages", "files") and len(parts) > 1:
+            # keep the client's percent-encoding (local versions: 1.0%2Bcpu) for the upstream request
+            raw = request.scope.get("raw_path", b"").decode("latin-1")
+            prefix = f"/pypi/{urllib.parse.quote(repository)}/{parts[0]}/"
+            rest = raw[len(prefix):] if raw.startswith(prefix) else "/".join(parts[1:])
+            return await pypi_file(request, r, parts[0], rest)
+        raise NotFound(f"no {path}; the index is at /pypi/{repository}/simple/")
+
     @app.get("/healthz")
     def healthz():
         repo.db.connect().execute("SELECT 1")
@@ -423,7 +604,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         ).fetchall()
         rows = [r for r in rows if r["repo_id"] in readable]
         apt_repos = [dict(r) for r in conn.execute(
-            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf')"
+            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi')"
             " ORDER BY format, type, name")
             if r["id"] in readable]
         for a in apt_repos:

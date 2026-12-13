@@ -3,7 +3,7 @@
 **One repository. Every ecosystem.**
 
 Alloy is TG11's artifact repository, running at [alloy.tg11.org](https://alloy.tg11.org). It hosts packages with
-immutable versions and channels, proxies apt mirrors and the Hugging Face Hub, and signs every manifest twice, with
+immutable versions and channels, serves apt and Python (pip) repositories, proxies the Hugging Face Hub, and signs every manifest twice, with
 Ed25519 and with the post-quantum SLH-DSA, so a client can prove it got exactly what was published.
 
 This documentation covers `alloyctl` (the verifying command-line client and Python library) and `alloy` (the server).
@@ -25,6 +25,7 @@ quickstart
 
 publishing
 apt
+pypi
 huggingface
 accounts
 ```
@@ -81,6 +82,7 @@ Client("https://alloy.tg11.org").pull("misery-loader", "stable", "loader/")
 - **Hybrid-signed metadata**: Ed25519 *and* SLH-DSA (FIPS 205), with a TUF-style offline root, online
   release and timestamp keys, versions and expiry against rollback and freeze attacks. See {doc}`keys`.
 - **apt**: proxies of Ubuntu and Debian mirrors, and hosted repositories for your own `.deb` files. See {doc}`apt`.
+- **Python packages**: a pip/uv index with hosted packages (`twine upload`), a PyPI proxy and groups. See {doc}`pypi`.
 - **Hugging Face proxy**: `HF_ENDPOINT` support for `hf`, `transformers`, vLLM and friends. See {doc}`huggingface`.
 - **Offline bundles**: `.alloy` files that verify and install with no network. See {doc}`formats`.
 - **Sign-in and personal tokens** with TG11 Accounts and `alloyctl login`. See {doc}`accounts`.

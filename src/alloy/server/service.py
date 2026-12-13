@@ -22,7 +22,8 @@ VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
 ASSET_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_ ()-]{0,199}$")
 CHANNEL_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 RESERVED = {"metadata", "packages", "files", "static", "admin", "api", "v1", "root", "timestamp", "keys"}
-REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt"), ("proxy", "hf"), ("group", "apt"), ("group", "hf")}
+REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt"), ("proxy", "hf"), ("group", "apt"), ("group", "hf"),
+              ("hosted", "pypi"), ("proxy", "pypi"), ("group", "pypi")}
 
 
 class AlloyError(Exception):
@@ -67,6 +68,7 @@ class Repository:
         self._sign_lock = threading.RLock()
         self._keys: dict[str, tuple[tuple, HybridKey]] = {}
         self._apt = None
+        self._pypi = None
 
     @property
     def apt(self):
@@ -76,6 +78,15 @@ class Repository:
 
             self._apt = AptService(self)
         return self._apt
+
+    @property
+    def pypi(self):
+        """Python hosted repositories (alloy.server.pypi.PypiService)."""
+        if self._pypi is None:
+            from .pypi import PypiService
+
+            self._pypi = PypiService(self)
+        return self._pypi
 
     # --- keys ----------------------------------------------------------------------------
 
@@ -503,7 +514,8 @@ class Repository:
         conn = self.db.connect()
         for d in set(digests):
             if not conn.execute("SELECT 1 FROM assets WHERE sha256=?", (d,)).fetchone() and \
-                    not conn.execute("SELECT 1 FROM apt_packages WHERE sha256=?", (d,)).fetchone():
+                    not conn.execute("SELECT 1 FROM apt_packages WHERE sha256=?", (d,)).fetchone() and \
+                    not conn.execute("SELECT 1 FROM pypi_files WHERE sha256=?", (d,)).fetchone():
                 self.storage.delete(d)
 
     def prune(self, keep: int | None = None, actor: str = "cli") -> list[str]:
