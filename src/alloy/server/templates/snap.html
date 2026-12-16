@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}snap / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">snap proxy</span></h1>
+<p class="muted">Caching proxy for the Snap Store at <code>{{ upstream }}</code>. It does what <code>snap download</code> does:
+fetches a snap file and the signed assertions that go with it, and keeps both here. snapd checks the assertions against
+Canonical's root key (built into snapd) and the file against the checksum in them, so nothing here can change what gets
+installed.</p>
+<h2>Use it</h2>
+<p class="muted">With <code>alloyctl</code> (<code>pip install tg11-alloy</code>):</p>
+{% filter code("sh") %}alloyctl snap-download librepcb --repo {{ r.name }}            # --channel beta, --arch arm64 ...
+sudo snap ack librepcb_*.assert
+sudo snap install librepcb_*.snap{% endfilter %}
+<p class="muted">Or with curl alone:</p>
+{% filter code("sh") %}curl -fsS "{{ public_url }}/snap/{{ r.name }}/resolve/librepcb?channel=stable&arch=amd64"
+# then fetch its snap_url and assert_url, and: sudo snap ack X.assert && sudo snap install X.snap{% endfilter %}
+<p class="muted">snapd still installs a missing base snap (such as <code>core22</code>) or content snap from the store. On a
+machine that can't reach the store, download those the same way and install them first; <code>alloyctl snap-download</code>
+names the base it needs.</p>
+<p class="muted">Without root, a snap is a SquashFS image: <code>unsquashfs -d librepcb librepcb_*.snap</code> unpacks it, and
+many programs run from there (anything that needs its base snap's libraries may not).</p>
+{% if cached %}<h2>Cached so far</h2>
+<p class="muted">{% for n in cached %}<a href="/snap/{{ r.name }}/info/{{ n }}"><code>{{ n }}</code></a>{% if not loop.last %}, {% endif %}{% endfor %}
+· <a href="/browse/{{ r.name | urlencode }}/">all files</a></p>{% endif %}
+{% endblock %}

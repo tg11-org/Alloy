@@ -384,6 +384,57 @@ class Client:
                                       {**self._auth(), "Content-Type": "application/json"})
         return self._check(status, resp)
 
+    # --- snap ------------------------------------------------------------------------------
+    def snap_download(self, name: str, repository: str = "snapcraft", channel: str = "stable",
+                      arch: str | None = None, dest: Path | str = ".") -> dict:
+        """What `snap download` does, through an Alloy snap proxy: the .snap and its .assert file.
+
+        The file is checked against the sha3-384 the store published for it; snapd checks that digest
+        again against the signed snap-revision assertion when it installs the file."""
+        arch = arch or snap_arch()
+        q = urllib.parse.urlencode({"channel": channel, "arch": arch})
+        status, body = self.t.request("GET", f"/snap/{urllib.parse.quote(repository)}/resolve/"
+                                             f"{urllib.parse.quote(name)}?{q}")
+        info = self._check(status, body)
+        dest = Path(dest)
+        dest.mkdir(parents=True, exist_ok=True)
+        base = f"/snap/{urllib.parse.quote(repository)}"
+        snap_path = f"{base}/download/{info['snap_id']}_{info['revision']}.snap"
+        fd, tmp = tempfile.mkstemp(dir=dest, prefix=".alloy-")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                status = self.t.download(snap_path, f)
+            if status != 200:
+                raise HTTPError(status, f"download of {info['file']} failed")
+            h = hashlib.sha3_384()
+            with open(tmp, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            if h.hexdigest() != info["sha3_384"]:
+                raise TrustError(f"{info['file']}: sha3-384 {h.hexdigest()} is not the store's {info['sha3_384']}")
+            os.replace(tmp, dest / info["file"])
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+        status, body = self.t.request("GET", f"{base}/assertions/{info['sha3_384']}.assert")
+        if status != 200:
+            raise HTTPError(status, f"assertions for {info['file']}: {body[:200].decode(errors='replace')}")
+        if b"type: snap-revision" not in body:
+            raise TrustError(f"assertions for {info['file']} have no snap-revision")
+        (dest / info["assert_file"]).write_bytes(body)
+        return {**info, "snap_path": dest / info["file"], "assert_path": dest / info["assert_file"]}
+
+
+def snap_arch() -> str:
+    """This machine's architecture, as snapd and Debian name it."""
+    import platform
+
+    m = platform.machine().lower()
+    return {"x86_64": "amd64", "amd64": "amd64", "aarch64": "arm64", "arm64": "arm64", "armv7l": "armhf",
+            "armv8l": "armhf", "i686": "i386", "i386": "i386", "ppc64le": "ppc64el", "s390x": "s390x",
+            "riscv64": "riscv64"}.get(m, m)
+
+
 # --- .alloy offline bundles -----------------------------------------------------------------
 
 def _download_to(client: "Client", package: str, version: str, asset: dict, dest_dir: Path) -> Path:

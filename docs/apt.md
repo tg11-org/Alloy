@@ -56,6 +56,35 @@ Caching rules:
 
 The cache lives in `/var/lib/alloy/cache/apt/<repo>/` and is not part of `alloy backup`.
 
+## Launchpad PPAs
+
+A PPA is an apt repository like any other, so a proxy works for it too. Give `--upstream` the same
+`ppa:OWNER/NAME` that `add-apt-repository` takes:
+
+    alloy repo create freecad --type proxy --format apt --upstream ppa:freecad-maintainers/freecad-stable
+
+That becomes `https://ppa.launchpadcontent.net/freecad-maintainers/freecad-stable/ubuntu`. A PPA is signed with
+its own key, so Alloy also serves that key at `/apt/<repo>/key.asc`: it asks Launchpad's API for the PPA's
+signing-key fingerprint, fetches the key from keyserver.ubuntu.com, and serves it only if its fingerprint is
+exactly that one (the check `add-apt-repository` makes). It is re-checked daily and served from the cache if
+Launchpad is down. On a client, in place of `add-apt-repository`:
+
+    sudo mkdir -p /etc/apt/keyrings
+    sudo curl -fsSLo /etc/apt/keyrings/freecad-stable.asc https://alloy.tg11.org/apt/freecad/key.asc
+    gpg --show-keys /etc/apt/keyrings/freecad-stable.asc     # compare with the fingerprint on /apt/freecad/
+    sudo tee /etc/apt/sources.list.d/freecad-stable.sources <<'EOF'
+    Types: deb
+    URIs: https://alloy.tg11.org/apt/freecad
+    Suites: noble
+    Components: main
+    Signed-By: /etc/apt/keyrings/freecad-stable.asc
+    Enabled: yes
+    EOF
+    sudo apt update
+
+The repository's page shows this with the fingerprint filled in. A machine that already has the PPA keeps its
+key; change only the `URIs` line of its `.sources` file.
+
 ## Hosted
 
 One-time, on the server:

@@ -104,6 +104,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--from", dest="source", required=True)
     p.add_argument("--to", dest="dest", required=True)
 
+    p = sub.add_parser("snap-download", help="fetch a snap and its assertions through Alloy's snap proxy")
+    p.add_argument("name")
+    p.add_argument("--repo", default="snapcraft", help="the snap proxy repository (default snapcraft)")
+    p.add_argument("--channel", default="stable", help="stable, beta, edge, 8.x/stable ... (default stable)")
+    p.add_argument("--arch", help="amd64, arm64 ... (default: this machine's)")
+    p.add_argument("-o", "--out", default=".", help="directory to write the .snap and .assert to")
+
     return ap
 
 
@@ -220,6 +227,18 @@ def main(argv=None):
             r = c.apt_upload(args.repository, args.dist, args.files, args.component)
             for p in r["packages"]:
                 print(f"{p['status']:9} {p['package']}={p['version']} [{p['architecture']}]  {p['filename']}")
+        elif args.cmd == "snap-download":
+            r = c.snap_download(args.name, args.repo, args.channel, args.arch, args.out)
+            print(f"verified  {r['snap_path']}  {r['name']} {r['version']} (revision {r['revision']}, {r['channel']}, "
+                  f"{r['architecture']})")
+            print(f"wrote     {r['assert_path']}")
+            print("install with:")
+            print(f"  sudo snap ack {r['assert_path']}")
+            classic = " --classic" if r.get("confinement") == "classic" else ""
+            print(f"  sudo snap install {r['snap_path']}{classic}")
+            if r.get("base"):
+                print(f"needs base snap {r['base']}: snapd installs it from the store, or fetch it here first with "
+                      f"`alloyctl snap-download {r['base']} --repo {args.repo}`")
         elif args.cmd == "apt-copy":
             r = c.apt_copy(args.repository, args.package, args.version, args.source, args.dest)
             print(f"copied {r['copied']} file(s) to {args.dest}")

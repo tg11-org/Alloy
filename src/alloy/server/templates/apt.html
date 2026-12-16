@@ -26,6 +26,30 @@ Signed-By:{% if hosted %} /etc/apt/keyrings/alloy.asc{% endif %}{% if proxies %}
 Enabled: yes{% endfilter %}
 {% if proxies %}<p class="muted small">Swap <code>noble</code> for your release. If you need Alloy's key:
 <code>alloyctl apt-key -o /etc/apt/keyrings/alloy.asc</code>.</p>{% endif %}
+{% elif r.type == "proxy" and ppa %}
+<p class="muted">Caching proxy for the Launchpad PPA <a href="https://launchpad.net/~{{ ppa.name.split('/')[0] }}/+archive/ubuntu/{{ ppa.name.split('/')[1] }}"><code>ppa:{{ ppa.name }}</code></a>
+(<code>{{ rc.upstream }}</code>). Packages keep the PPA's own signature, so apt checks them against the PPA's key exactly as
+<code>add-apt-repository</code> would set it up.</p>
+{% if ppa.fingerprint %}<p class="muted">Signing key <code>{{ ppa.fingerprint }}</code>, the fingerprint Launchpad lists for this PPA.</p>
+{% else %}<p class="muted">The PPA's signing key could not be fetched just now: {{ ppa.error }}</p>{% endif %}
+<h2>Use it</h2>
+<p class="muted">Instead of <code>sudo add-apt-repository ppa:{{ ppa.name }}</code> (swap <code>noble</code> for your release;
+<code>lsb_release -cs</code> prints it):</p>
+{% filter code("sh") %}sudo mkdir -p /etc/apt/keyrings
+sudo curl -fsSLo /etc/apt/keyrings/{{ ppa.slug }}.asc {{ public_url }}/apt/{{ r.name }}/key.asc
+gpg --show-keys /etc/apt/keyrings/{{ ppa.slug }}.asc     # should show {{ ppa.fingerprint or "the fingerprint above" }}
+
+sudo tee /etc/apt/sources.list.d/{{ ppa.slug }}.sources &lt;&lt;'EOF'
+Types: deb
+URIs: {{ public_url }}/apt/{{ r.name }}
+Suites: noble
+Components: main
+Signed-By: /etc/apt/keyrings/{{ ppa.slug }}.asc
+Enabled: yes
+EOF
+sudo apt update{% endfilter %}
+<p class="muted">Already added the PPA the usual way? Keep its key and change only the <code>URIs</code> line in
+<code>/etc/apt/sources.list.d/{{ ppa.slug }}-*.sources</code> to <code>{{ public_url }}/apt/{{ r.name }}</code>.</p>
 {% elif r.type == "proxy" %}
 <p class="muted">Caching proxy for <code>{{ rc.upstream }}</code>. Packages keep their upstream signatures, so apt checks them
 against the distribution's own keyring exactly as before.</p>
