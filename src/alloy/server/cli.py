@@ -328,6 +328,8 @@ def cmd_repo_create(args):
             config[k] = getattr(args, k)
     if args.type == "group":
         config["members"] = args.member or []
+    elif args.format == "snap":
+        config.setdefault("upstream", "https://api.snapcraft.io")
     elif args.format in ("hf", "pypi") and args.type == "proxy":
         config.setdefault("upstream", "https://huggingface.co" if args.format == "hf" else "https://pypi.org/simple")
         if args.max_file_mb is not None:
@@ -339,6 +341,9 @@ def cmd_repo_create(args):
     if args.format == "apt":
         cfg = config_mod.load(args.config)
         print(f"  {cfg.public_url}/apt/{args.name}")
+    if args.format == "snap":
+        cfg = config_mod.load(args.config)
+        print(f"  alloyctl snap-download <snap> --repo {args.name}   ({cfg.public_url}/snap/{args.name}/)")
     if args.format == "hf":
         cfg = config_mod.load(args.config)
         print(f"  export HF_ENDPOINT={cfg.public_url}/hf/{args.name}")
@@ -847,9 +852,9 @@ def build_parser() -> argparse.ArgumentParser:
     p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
     p.add_argument("--type", default="hosted", choices=("hosted", "proxy", "group"))
-    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi"),
-                   help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index)")
-    p.add_argument("--upstream", help="proxy: upstream base URL")
+    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap"),
+                   help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index); snap = Snap Store proxy")
+    p.add_argument("--upstream", help="proxy: upstream base URL, or ppa:OWNER/NAME for a Launchpad PPA (apt)")
     p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
     p.add_argument("--origin")
     p.add_argument("--label")

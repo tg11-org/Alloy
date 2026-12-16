@@ -39,6 +39,10 @@ PKG_RE = re.compile(r"^[a-z0-9][a-z0-9+.-]{0,99}$")
 DEB_VERSION_RE = re.compile(r"^([0-9]+:)?[0-9A-Za-z][0-9A-Za-z.+~-]{0,99}$")
 ARCH_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
 DEFAULT_ARCHES = ("amd64", "arm64")
+PPA_RE = re.compile(r"^ppa:([a-z0-9][a-z0-9.-]{0,63})/([a-z0-9][a-z0-9.-]{0,63})$")
+PPA_HOST = "https://ppa.launchpadcontent.net"
+LAUNCHPAD_API = "https://api.launchpad.net/1.0"
+KEYSERVER = "https://keyserver.ubuntu.com"
 MAX_CONTROL_BYTES = 16 * 1024 * 1024
 APT_KEY_UID = "Alloy apt signing key (alloy.tg11.org)"
 _DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
@@ -564,7 +568,7 @@ class AptProxy:
             self._client = None
 
     def local_path(self, r, path: str) -> Path:
-        return self.root / r["name"] / path
+        return cached_path(self.cfg, r["format"], r["name"], path)
 
     def _row(self, r, path):
         return self.repo.db.connect().execute(
@@ -578,12 +582,14 @@ class AptProxy:
             conn.execute("UPDATE proxy_cache SET last_access=? WHERE repository_id=? AND path=?",
                          (md.iso(now), r["id"], path))
 
-    async def get(self, r, path: str):
-        """A FileResponse from the cache, or a StreamingResponse that fills the cache as it goes."""
+    async def get(self, r, path: str, url: str | None = None, kind: str | None = None, media_type: str | None = None):
+        """A FileResponse from the cache, or a StreamingResponse that fills the cache as it goes.
+
+        Other proxies (snap) reuse this for their big files by passing the upstream `url` and `kind`."""
         from fastapi.responses import FileResponse, StreamingResponse
         import httpx
 
-        kind = classify(path)
+        kind = kind or classify(path)
         if kind is None:
             raise NotFound("not an apt repository path")
         cfg = json.loads(r["config"] or "{}")
@@ -594,7 +600,7 @@ class AptProxy:
 
         def serve_local(note: str = "hit"):
             self._touch(r, path, row)
-            return FileResponse(local, media_type=row["content_type"] or "application/octet-stream",
+            return FileResponse(local, media_type=media_type or row["content_type"] or "application/octet-stream",
                                 headers={"X-Alloy-Cache": note})
 
         if have and (kind == "immutable" or
@@ -607,7 +613,7 @@ class AptProxy:
                 headers["If-None-Match"] = row["etag"]
             if row["last_modified"]:
                 headers["If-Modified-Since"] = row["last_modified"]
-        url = f"{cfg['upstream']}/{path}"
+        url = url or f"{cfg['upstream']}/{path}"
         client = self.client()
         try:
             resp = await client.send(client.build_request("GET", url, headers=headers), stream=True)
@@ -636,7 +642,7 @@ class AptProxy:
         out_headers = {"X-Alloy-Cache": "miss"}
         if resp.headers.get("content-length"):
             out_headers["Content-Length"] = resp.headers["content-length"]
-        ctype = resp.headers.get("content-type", "application/octet-stream")
+        ctype = media_type or resp.headers.get("content-type", "application/octet-stream")
         return StreamingResponse(self._tee(r, path, resp, ctype), media_type=ctype, headers=out_headers)
 
     async def _tee(self, r, path: str, resp, ctype: str):
@@ -672,6 +678,63 @@ class AptProxy:
             await resp.aclose()
             if not ok and os.path.exists(tmp):
                 os.unlink(tmp)
+
+    # PPA signing keys
+    #
+    # A Launchpad PPA is signed with its own key. Launchpad's API names the key's fingerprint; the key
+    # itself comes from keyserver.ubuntu.com and is only served if its fingerprint is exactly that one
+    # (the same check add-apt-repository makes). Kept beside the cache, refreshed daily, stale if down.
+    async def ppa_key(self, r) -> tuple[str, str]:
+        """(fingerprint, armored public key) of a PPA proxy's signing key."""
+        import httpx
+
+        from ..openpgp import OpenPGPError, armor, split_certificates
+
+        ppa = json.loads(r["config"] or "{}").get("ppa")
+        if not ppa:
+            raise NotFound(f"{r['name']} is not a PPA proxy")
+        owner, name = ppa.split("/", 1)
+        local = self.local_path(r, ".ppa-key.json")
+        cached = None
+        if local.is_file():
+            cached = json.loads(local.read_text())
+            age = md.utcnow() - md.parse_iso(cached["fetched"])
+            if age < dt.timedelta(days=1):
+                return cached["fingerprint"], cached["key"]
+        client = self.client()
+        try:
+            resp = await client.get(f"{LAUNCHPAD_API}/~{owner}/+archive/ubuntu/{name}",
+                                    headers={"Accept": "application/json"})
+            if resp.status_code == 404:
+                raise NotFound(f"Launchpad has no PPA {ppa}")
+            if resp.status_code != 200:
+                raise UpstreamError(f"Launchpad answered HTTP {resp.status_code}")
+            fpr = str(resp.json().get("signing_key_fingerprint") or "").upper()
+            if not re.match(r"^[0-9A-F]{40}$", fpr):
+                raise UpstreamError(f"Launchpad gave no signing key for {ppa} (is it built yet?)")
+            resp = await client.get(f"{KEYSERVER}/pks/lookup", params={"op": "get", "search": "0x" + fpr,
+                                                                      "options": "mr", "exact": "on"})
+            if resp.status_code != 200:
+                raise UpstreamError(f"keyserver answered HTTP {resp.status_code} for {fpr}")
+            try:
+                certs = dict(split_certificates(resp.content))
+            except (OpenPGPError, ValueError, IndexError) as e:
+                raise UpstreamError(f"keyserver sent no usable key for {fpr}: {e}") from None
+            if fpr not in certs:
+                raise UpstreamError(f"keyserver sent {', '.join(certs) or 'nothing'}, not {fpr}")
+        except (httpx.HTTPError, ValueError, UpstreamError) as e:
+            if cached:
+                log.warning("PPA key refresh for %s failed (%s); serving the cached key", ppa, e)
+                return cached["fingerprint"], cached["key"]
+            if isinstance(e, UpstreamError):
+                raise
+            raise UpstreamError(f"cannot fetch the PPA key: {e.__class__.__name__}") from None
+        key = armor("PUBLIC KEY BLOCK", certs[fpr])
+        local.parent.mkdir(parents=True, exist_ok=True)
+        tmp = local.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"fingerprint": fpr, "key": key, "fetched": md.iso(md.utcnow())}))
+        os.replace(tmp, local)
+        return fpr, key
 
     # retention
     def prune(self, max_bytes: int | None = None, unused_days: int | None = None) -> tuple[int, int]:

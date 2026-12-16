@@ -23,7 +23,7 @@ ASSET_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_ ()-]{0,199}$")
 CHANNEL_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 RESERVED = {"metadata", "packages", "files", "static", "admin", "api", "v1", "root", "timestamp", "keys"}
 REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt"), ("proxy", "hf"), ("group", "apt"), ("group", "hf"),
-              ("hosted", "pypi"), ("proxy", "pypi"), ("group", "pypi")}
+              ("hosted", "pypi"), ("proxy", "pypi"), ("group", "pypi"), ("proxy", "snap")}
 
 
 class AlloyError(Exception):
@@ -283,6 +283,13 @@ class Repository:
             kinds = ", ".join(f"{t} {f}" for t, f in sorted(REPO_KINDS))
             raise AlloyError(f"{type_} {fmt} repositories are not supported yet (have: {kinds})")
         config = dict(config or {})
+        if type_ == "proxy" and fmt == "apt":
+            from .apt import PPA_HOST, PPA_RE
+
+            m = PPA_RE.match(str(config.get("upstream", "")).strip())
+            if m:  # ppa:owner/name, as add-apt-repository takes it
+                config["ppa"] = f"{m[1]}/{m[2]}"
+                config["upstream"] = f"{PPA_HOST}/{m[1]}/{m[2]}/ubuntu"
         if type_ == "proxy":
             up = str(config.get("upstream", "")).rstrip("/")
             if not re.match(r"^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$", up):

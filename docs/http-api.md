@@ -11,7 +11,8 @@
 | PUT | `/v1/packages/<pkg>/channels/<channel>` `{"version": ...}` | `promote:` |
 | DELETE | `/v1/packages/<pkg>/versions/<version>` | `delete:` |
 | GET | `/`, `/packages/<pkg>`, `/packages/<pkg>/<version>`, `/healthz`, `/api/docs` | public |
-| GET | `/apt/<repo>/`, `/apt/<repo>/dists/...`, `/apt/<repo>/pool/...`, `/apt/keys/alloy.asc` | public |
+| GET | `/apt/<repo>/`, `/apt/<repo>/dists/...`, `/apt/<repo>/pool/...`, `/apt/keys/alloy.asc`, `/apt/<ppa repo>/key.asc` | public |
+| GET | `/snap/<repo>/`, `/snap/<repo>/info/<name>`, `/snap/<repo>/resolve/<name>`, `/snap/<repo>/download/<id>_<rev>.snap`, `/snap/<repo>/assertions/<sha3-384>.assert` | public |
 | GET, HEAD | `/hf/<repo>/api/models/...`, `/hf/<repo>/<org>/<model>/resolve/<rev>/<file>` (Hub API subset) | public |
 | GET | `/pypi/<repo>/simple/`, `/pypi/<repo>/simple/<project>/` (PEP 503 / 691), `/pypi/<repo>/packages/...`, `/pypi/<repo>/files/...` | public |
 | GET | `/browse/`, `/browse/<repo>/<dir>/` (`?format=json` for JSON) | public |

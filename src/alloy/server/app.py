@@ -48,6 +48,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     proxy = AptProxy(repo, upstream_transport)
     hf_proxy = HfProxy(repo, upstream_transport)
     pypi_proxy = PypiProxy(repo, upstream_transport)
+    from .snap import SnapProxy
+
+    snap_proxy = SnapProxy(repo, proxy, upstream_transport)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -78,6 +81,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         await proxy.close()
         await hf_proxy.close()
         await pypi_proxy.close()
+        await snap_proxy.close()
 
     app = FastAPI(title="Alloy", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.repo = repo
@@ -308,9 +312,16 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     @app.get("/apt/{repository}/", response_class=HTMLResponse)
     @app.get("/apt/{repository}", response_class=HTMLResponse)
-    def apt_page(request: Request, repository: str):
+    async def apt_page(request: Request, repository: str):
         r = apt_repo(repository, request)
         rc = json.loads(r["config"] or "{}")
+        ppa = None
+        if rc.get("ppa"):
+            ppa = {"name": rc["ppa"], "slug": rc["ppa"].replace("/", "-")}
+            try:
+                ppa["fingerprint"], _ = await proxy.ppa_key(r)
+            except AlloyError as e:
+                ppa["error"] = str(e)
         keys = repo.apt.signing_keys()
         keyring = None
         if r["type"] == "hosted":
@@ -321,7 +332,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                 keyring = {"package": row["package"], "filename": row["filename"],
                            "name": row["filename"].rsplit("/", 1)[-1]}
         return templates.TemplateResponse(request, "apt.html", {
-            "keyring": keyring, "members": members_info(request, r),
+            "keyring": keyring, "members": members_info(request, r), "ppa": ppa,
             "r": dict(r), "rc": rc, "dists": repo.apt.dists(r["id"]) if r["type"] == "hosted" else [],
             "fingerprint": keys[0].fingerprint if keys else None,
             "fingerprints": [k.fingerprint for k in keys],
@@ -330,6 +341,14 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     def members_for(request: Request, r) -> list:
         conn = repo.db.connect()
         return browse.group_members(conn, r, readable_repo_ids(conn, viewer(request)))
+
+    @app.get("/apt/{repository}/key.asc")
+    async def apt_ppa_key(request: Request, repository: str):
+        """A PPA proxy's signing key, checked against the fingerprint Launchpad gives for the PPA."""
+        r = apt_repo(repository, request)
+        fpr, key = await proxy.ppa_key(r)
+        return Response(key, media_type="application/pgp-keys",
+                        headers={"X-Alloy-Fingerprint": fpr, "Cache-Control": "public, max-age=3600"})
 
     @app.get("/apt/{repository}/{path:path}")
     async def apt_get(request: Request, repository: str, path: str):
@@ -366,6 +385,44 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                                 headers={"Cache-Control": "public, max-age=31536000, immutable",
                                          "X-Alloy-SHA256": found[0]["sha256"]})
         raise NotFound(f"no {path}")
+
+    # --- snap ------------------------------------------------------------------------
+    def snap_repo(name: str, request: Request):
+        conn = repo.db.connect()
+        row = conn.execute("SELECT * FROM repositories WHERE name=? AND format='snap'", (name,)).fetchone()
+        if row is None or not can_read(conn, viewer(request), row):
+            raise NotFound(f"no snap repository {name}")
+        return row
+
+    @app.get("/snap/{repository}/", response_class=HTMLResponse)
+    @app.get("/snap/{repository}", response_class=HTMLResponse)
+    def snap_page(request: Request, repository: str):
+        r = snap_repo(repository, request)
+        return templates.TemplateResponse(request, "snap.html", {
+            "r": dict(r), "upstream": snap_proxy.upstream(r), "cached": snap_proxy.cached_names(r)})
+
+    @app.get("/snap/{repository}/info/{name}")
+    async def snap_info(request: Request, repository: str, name: str):
+        info, note = await snap_proxy.info(snap_repo(repository, request), name)
+        return JSONResponse(info, headers={"X-Alloy-Cache": note, "Cache-Control": "public, max-age=60"})
+
+    @app.get("/snap/{repository}/resolve/{name}")
+    async def snap_resolve(request: Request, repository: str, name: str, channel: str = "stable",
+                           arch: str = "amd64"):
+        r = snap_repo(repository, request)
+        return await snap_proxy.resolve(r, name, channel, arch, cfg.public_url.rstrip("/"))
+
+    @app.get("/snap/{repository}/download/{filename}")
+    async def snap_download(request: Request, repository: str, filename: str):
+        return await snap_proxy.download(snap_repo(repository, request), filename)
+
+    @app.get("/snap/{repository}/assertions/{filename}")
+    async def snap_assertions(request: Request, repository: str, filename: str):
+        if not filename.endswith(".assert"):
+            raise NotFound("want <sha3-384 hex>.assert")
+        body = await snap_proxy.assertions(snap_repo(repository, request), filename[:-7])
+        return Response(body, media_type="application/x.ubuntu.assertion",
+                        headers={"Cache-Control": "public, max-age=3600"})
 
     def hf_repo(name: str, request: Request):
         conn = repo.db.connect()
@@ -608,7 +665,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         ).fetchall()
         rows = [r for r in rows if r["repo_id"] in readable]
         apt_repos = [dict(r) for r in conn.execute(
-            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi')"
+            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap')"
             " ORDER BY format, type, name")
             if r["id"] in readable]
         for a in apt_repos:

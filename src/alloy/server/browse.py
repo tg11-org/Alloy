@@ -93,6 +93,8 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
             href = base + quote(c["path"], safe="/?=&%")
             if r["format"] == "pypi" and c["path"].startswith("simple/") and c["path"].endswith(".json"):
                 href = base + "simple/" + quote(c["path"][7:-5]) + "/"  # cached as JSON, served as the index page
+            if r["format"] == "snap" and c["path"].startswith("info/") and c["path"].endswith(".json"):
+                href = base + c["path"][:-5]
             out.append((c["path"], c["size"], c["fetched"], href))
     return out
 

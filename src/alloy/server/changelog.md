@@ -1,3 +1,15 @@
+## 0.9.0 — 2026-12-16
+
+**Launchpad PPAs.** An apt proxy now takes `--upstream ppa:OWNER/NAME`, the same spelling as
+`add-apt-repository`. Alloy serves the PPA's signing key at `/apt/<repo>/key.asc`, fetched from
+keyserver.ubuntu.com and served only if it matches the fingerprint Launchpad lists for the PPA; the repository's
+page shows the `.sources` entry to use.
+
+**Snap packages.** A new `snap` proxy format caches snaps from the Snap Store: the `.snap` file and the signed
+assertions snapd needs to install it. `alloyctl snap-download NAME` fetches both (checking the file against the
+store's sha3-384), then `snap ack` and `snap install` as usual; snapd still verifies everything against
+Canonical's keys.
+
 ## 0.8.0 — 2026-12-13
 
 **Python packages.** A new `pypi` repository format: Alloy is now a package index for pip, uv and Poetry (PEP 503 HTML
