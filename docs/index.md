@@ -25,6 +25,7 @@ quickstart
 
 publishing
 sync
+rsync
 apt
 pypi
 snap

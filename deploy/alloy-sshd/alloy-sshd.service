@@ -1,0 +1,27 @@
+[Unit]
+Description=Alloy read-only rsync over SSH (separate sshd on 127.0.0.1:2222)
+Documentation=https://tg11-alloy.readthedocs.io/
+After=network.target
+ConditionPathExists=/etc/ssh/sshd_alloy_config
+
+[Service]
+Type=simple
+ExecStartPre=/usr/bin/install -d -m 0755 /run/sshd
+ExecStartPre=/usr/sbin/sshd -t -f /etc/ssh/sshd_alloy_config
+ExecStart=/usr/sbin/sshd -D -e -f /etc/ssh/sshd_alloy_config
+ExecReload=/usr/sbin/sshd -t -f /etc/ssh/sshd_alloy_config
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+RestartPreventExitStatus=255
+RuntimeDirectory=alloy-sshd
+RuntimeDirectoryMode=0755
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/run
+# The only data this service can see under /srv: Alloy's export tree, read-only. The restricted account never
+# needs (or gets) access to /var/lib/alloy itself; the bind mount is checked at /srv, not at its source.
+BindReadOnlyPaths=/var/lib/alloy/export:/srv/alloy-export
+
+[Install]
+WantedBy=multi-user.target

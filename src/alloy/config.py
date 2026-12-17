@@ -76,6 +76,15 @@ class Config:
     export_dir: Path | None = None
     export_repositories: list[str] = field(default_factory=list)
     export_keep_hours: float = 6
+    # The restricted rsync SSH service that serves the export tree. Published to clients in the signed
+    # timestamp (host key included) once ssh_host and ssh_host_key_file are set.
+    ssh_host: str = ""                      # e.g. rs-ssh.tg11.org
+    ssh_user: str = "alloy-sync"
+    ssh_port: int = 22
+    ssh_proxy: str = "cloudflared"          # "cloudflared" (Cloudflare Access) or "" (direct)
+    ssh_host_key_file: Path | None = None   # the service's host public key, e.g. /etc/ssh/alloy_sync_host_ed25519_key.pub
+    ssh_authorized_keys: Path | None = None  # written by Alloy from enrolled keys, read by the service's sshd
+    ssh_command: str = "/usr/bin/rrsync -ro /srv/alloy-export/current"
     accounts: AccountsConfig = field(default_factory=AccountsConfig)
 
     @property
@@ -145,6 +154,14 @@ def from_dict(raw: dict) -> Config:
         cfg.export_repositories = [str(r) for r in export["repositories"]]
     if "keep_hours" in export:
         cfg.export_keep_hours = float(export["keep_hours"])
+    for k in ("ssh_host", "ssh_user", "ssh_proxy", "ssh_command"):
+        if k in export:
+            setattr(cfg, k, str(export[k]))
+    if "ssh_port" in export:
+        cfg.ssh_port = int(export["ssh_port"])
+    for k in ("ssh_host_key_file", "ssh_authorized_keys"):
+        if export.get(k):
+            setattr(cfg, k, Path(export[k]))
     accounts = raw.get("accounts", {})
     for k in AccountsConfig.__dataclass_fields__:
         if k in accounts:

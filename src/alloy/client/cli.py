@@ -99,6 +99,18 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("logout", help="revoke the token alloyctl uses for this server and delete its file")
     sub.add_parser("whoami", help="show which account, repositories and scopes the current token has")
 
+    p = sub.add_parser("ssh", help="read-only rsync over SSH: set up keys and config")
+    ssub = p.add_subparsers(dest="scmd", required=True)
+    p = ssub.add_parser("setup", help="make or pick a key, enroll it, write an SSH config with the verified host key")
+    p.add_argument("--key", type=Path, help="existing private key to use (default: a new ed25519 key in Alloy's folder)")
+    p.add_argument("--alias", default="alloy", help="host alias in the generated SSH config (default alloy)")
+    p.add_argument("--name", help="name shown on your Account page")
+    p.add_argument("--days", type=int, default=365, choices=(30, 90, 365), help="key lifetime (default 365)")
+    p.add_argument("--no-enroll", action="store_true", help="only write the config; enroll the key yourself")
+    ssub.add_parser("keys", help="list your enrolled SSH keys")
+    p = ssub.add_parser("revoke", help="revoke one of your SSH keys by id")
+    p.add_argument("id", type=int)
+
     p = sub.add_parser("apt-key", help="install the apt signing key, verified against the pinned root")
     p.add_argument("-o", "--out", default="/etc/apt/keyrings/alloy.asc")
 
@@ -227,6 +239,8 @@ def main(argv=None):
                 Path(args.token_file).unlink()
                 gone.append(Path(args.token_file))
             print(f"revoked {r['revoked']}" + (f"; deleted {', '.join(str(p) for p in gone)}" if gone else ""))
+        elif args.cmd == "ssh":
+            _ssh(c, args)
         elif args.cmd == "apt-key":
             fprs, body = c.apt_key()
             out = Path(args.out)
@@ -255,7 +269,7 @@ def main(argv=None):
         elif args.cmd == "apt-copy":
             r = c.apt_copy(args.repository, args.package, args.version, args.source, args.dest)
             print(f"copied {r['copied']} file(s) to {args.dest}")
-    except (md.MetadataError, HTTPError, OSError, formats.FormatError) as e:  # SyncError is a MetadataError
+    except (md.MetadataError, HTTPError, OSError, formats.FormatError, ValueError) as e:  # SyncError is a MetadataError
         sys.exit(f"alloyctl: {e}")
 
 
@@ -313,6 +327,38 @@ def _sync(c: Client, args) -> None:
         parts.append(f"{counts['extra']} other file(s) left alone")
     print(("dry run: " if args.dry_run else "") + ", ".join(parts) + f"; {_size(p.download_bytes)} "
           + ("to download" if args.dry_run else "downloaded and verified"))
+
+
+def _ssh(c: Client, args) -> None:
+    from . import ssh
+
+    if args.scmd == "setup":
+        r = ssh.setup(c, key=args.key, alias=args.alias, name=args.name, days=args.days, enroll=not args.no_enroll)
+        svc = r.service
+        print(f"service   {svc.get('user')}@{svc['host']} (port {svc.get('port', 22)}"
+              + (", through Cloudflare Access" if svc.get("proxy") == "cloudflared" else "") + ")")
+        for fp in svc.get("host_key_fingerprints", []):
+            print(f"host key  {fp}  (verified: signed by {c.server}'s timestamp key under your pinned root)")
+        print(f"key       {r.key}")
+        if r.enrolled:
+            print(f"enrolled  {r.enrolled['fingerprint']} as {r.enrolled['name']!r}, expires {r.enrolled['expires'][:10]}")
+        if r.note:
+            print(f"note      {r.note}")
+        print(f"wrote     {r.config}\n          {r.known_hosts}")
+        if svc.get("proxy") == "cloudflared":
+            print("needs     cloudflared on PATH; the first connection opens a browser for Cloudflare Access")
+        print("try:")
+        print(f"  rsync -av --list-only -e 'ssh -F \"{r.config}\"' {r.alias}:")
+        print(f"  rsync -avP -e 'ssh -F \"{r.config}\"' {r.alias}:example-pkg/stable/ ./example-pkg/")
+    elif args.scmd == "keys":
+        r = c.ssh_keys()
+        for k in r["keys"]:
+            print(f"{k['id']:4}  {k['state']:8} {k['type']} {k['fingerprint']}  {k['name']}  expires {(k['expires'] or 'never')[:10]}")
+        if not r["keys"]:
+            print("no SSH keys enrolled")
+    elif args.scmd == "revoke":
+        r = c.ssh_key_revoke(args.id)
+        print(f"revoked {r['fingerprint']}")
 
 
 def _login(c: Client, args) -> None:

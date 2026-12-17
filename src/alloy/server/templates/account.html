@@ -55,4 +55,35 @@ still has write access there. Quickest from a terminal: <code>alloyctl login</co
 {% else %}<p class="muted">To make a token you need to own, or have write access to, a repository. An Alloy admin can
 make you a repository's owner with <code>alloy repo set NAME --owner {{ u.username }}</code>.</p>{% endif %}
 </div>
+
+<h2 id="ssh-keys">SSH keys for rsync</h2>
+{% if new_ssh_key %}<div class="notice"><strong>Key “{{ new_ssh_key.name }}” enrolled</strong> ({{ new_ssh_key.fingerprint }}),
+valid until {{ new_ssh_key.expires[:10] }}.</div>{% endif %}
+{% if ssh_error %}<div class="notice error">{{ ssh_error }}</div>{% endif %}
+<div class="panel">
+<p class="muted" style="margin-top:0">Read-only <code>rsync</code> of public releases over SSH. Add the <em>public</em> half of your own
+key; Alloy never sees or hands out private keys. Easiest: <code>alloyctl ssh setup</code>, which makes a key, enrolls it and
+writes an SSH config with the server's verified host key.
+{% if ssh_service %}Server: <code>{{ ssh_service.user }}@{{ ssh_service.host }}</code>, host key
+<code>{{ ssh_service.host_key_fingerprints[0] }}</code>.{% else %}The rsync service is not switched on yet.{% endif %}</p>
+{% if ssh_keys %}<table>
+  <tr><th>Name</th><th>Fingerprint</th><th>Expires</th><th></th></tr>
+  {% for k in ssh_keys %}<tr>
+    <td>{{ k.name }}{% if k.state != 'active' %} <span class="pill test">{{ k.state }}</span>{% endif %}</td>
+    <td class="hash">{{ k.type }} {{ k.fingerprint }}</td>
+    <td class="muted">{{ (k.expires or 'never')[:10] }}</td>
+    <td>{% if k.state == 'active' %}<form method="post" action="/account/ssh-keys/{{ k.id }}/revoke" style="margin:0">
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Revoke</button></form>{% endif %}</td>
+  </tr>{% endfor %}
+</table>{% endif %}
+<details {% if ssh_error %}open{% endif %} style="margin-top:14px"><summary style="cursor:pointer">Add an SSH key</summary>
+<form class="stack" method="post" action="/account/ssh-keys" style="margin-top:12px">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label class="field">Name <input type="text" name="name" value="{{ (ssh_form or {}).name or '' }}" placeholder="e.g. laptop, deploy-box"></label>
+  <label class="field">Public key <textarea name="public_key" rows="3" placeholder="ssh-ed25519 AAAA... you@host" required>{{ (ssh_form or {}).public_key or '' }}</textarea></label>
+  <label class="field">Expires after <select name="days">{% for d in ssh_expiry_choices %}
+    <option value="{{ d }}" {% if d == ((ssh_form or {}).days or ssh_default_expiry) %}selected{% endif %}>{{ d }} days</option>{% endfor %}</select></label>
+  <div><button class="btn" type="submit">Add key</button></div>
+</form></details>
+</div>
 {% endblock %}

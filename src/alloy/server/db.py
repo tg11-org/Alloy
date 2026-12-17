@@ -253,6 +253,18 @@ CREATE TABLE IF NOT EXISTS pypi_files (
 );
 CREATE INDEX IF NOT EXISTS pypi_files_project ON pypi_files (repository_id, project);
 CREATE INDEX IF NOT EXISTS pypi_files_sha ON pypi_files (sha256);
+-- SSH public keys people enrolled for the read-only rsync service.
+CREATE TABLE IF NOT EXISTS ssh_keys (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL,
+  key_type TEXT NOT NULL,
+  key_data TEXT NOT NULL,      -- base64 blob, no options or comment
+  fingerprint TEXT NOT NULL UNIQUE,  -- SHA256:... as ssh-keygen -l prints it
+  created TEXT NOT NULL,
+  expires TEXT,
+  revoked INTEGER NOT NULL DEFAULT 0
+);
 """
 
 # Columns added to existing tables, by schema version.
@@ -274,7 +286,7 @@ MIGRATIONS = {
     ],
 }
 
-SCHEMA_VERSION = 8  # 8: pypi_files (a new table, no column changes)
+SCHEMA_VERSION = 9  # 8: pypi_files, 9: ssh_keys (new tables, no column changes)
 
 
 class Database:

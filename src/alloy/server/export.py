@@ -16,6 +16,7 @@ Files are hard links to the content-addressed blobs (copies if the export lives 
 export costs almost no disk. Each generation is complete and never changed after it is published: a client
 whose session started on one generation sees only that generation, so a channel moving mid-transfer cannot mix
 two releases. An SSH forced command should point at ``<dir>/current``; rrsync resolves it once per session.
+Keep ``dir`` inside the data dir: under systemd's ReadWritePaths sandbox a hard link across two mounts fails.
 
 Old generations are kept for ``keep_hours`` so transfers in flight can finish, except when a package leaves the
 export (made private, deleted, repository removed from the list): then every old generation is removed at once.

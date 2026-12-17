@@ -51,6 +51,7 @@ lists them all with comments:
 | Packages | `alloy package delete NAME --yes`, `alloy prune --keep N` |
 | Signing | `alloy resign`, `alloy keys status` |
 | Export tree (rsync) | `alloy export build`, `alloy export status`, `alloy export clear` |
+| rsync SSH keys | `alloy ssh-keys list`, `alloy ssh-keys revoke ID`, `alloy ssh-keys write` |
 | Audit log | `alloy audit` |
 | Backups | `alloy backup DIR [--include-keys]`, `alloy restore DIR` |
 | Support messages | `alloy support list`, `alloy support close ID` |
@@ -66,9 +67,9 @@ changes, and hourly as a backstop. Each rebuild is a new folder swapped in atomi
 two releases. Private repositories are never exported; when a package leaves the export, older copies are removed
 at once.
 
-The tree holds hard links to Alloy's blobs, never the blob store or database itself. Serving it is a separate,
-reviewed step (a restricted SSH account with `rrsync -ro <dir>/current`); see
-{doc}`design/sync-transports`. A client can check an rsync copy against the signed manifest with
+The tree holds hard links to Alloy's blobs, never the blob store or database itself. Keep it inside the data dir
+(`/var/lib/alloy/export`) so hard links work under the service's sandbox. It is served by a separate, restricted
+SSH service; see {doc}`rsync`. A client can check an rsync copy against the signed manifest with
 `alloyctl sync <package>@<version> <folder> --verify --dry-run`.
 
 ## Other guides
