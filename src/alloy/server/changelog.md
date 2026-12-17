@@ -1,3 +1,14 @@
+## 0.10.0 — 2026-12-17
+
+**`alloyctl sync`.** Keeps a local folder identical to one verified release: `alloyctl sync example-pkg@stable ./dir`.
+The channel is pinned to one version up front, only missing or changed files are downloaded, each is checked against
+the signed manifest before it replaces the old one, and `--dry-run` shows the plan. `--delete` is opt-in and only
+removes files an earlier sync wrote and nobody changed since. It runs over the same HTTPS API as `pull`; it is not
+rsync delta transfer.
+
+**Private packages from `alloyctl`.** `pull`, `export` and `sync` now send your token when reading package manifests
+and files, so a token that may act on a private package can download it too.
+
 ## 0.9.0 — 2026-12-16
 
 **Launchpad PPAs.** An apt proxy now takes `--upstream ppa:OWNER/NAME`, the same spelling as

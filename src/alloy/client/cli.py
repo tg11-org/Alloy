@@ -37,6 +37,17 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--out", default=".")
     p.add_argument("--file", action="append", help="only this asset (repeatable)")
 
+    p = sub.add_parser("sync", help="make a folder match one verified release: alloyctl sync pkg@stable ./dir")
+    p.add_argument("spec", help="package@channel or package@version (an exact version is best for deployments)")
+    p.add_argument("dest", type=Path, help="local folder (created if missing)")
+    p.add_argument("-n", "--dry-run", action="store_true", help="show what would change, change nothing")
+    p.add_argument("--delete", action="store_true",
+                   help="also remove files an earlier sync wrote that this release no longer has")
+    p.add_argument("--verify", action="store_true", help="hash every local file instead of trusting the sync record")
+    p.add_argument("-v", "--verbose", action="store_true", help="also list unchanged files")
+    p.add_argument("-q", "--quiet", action="store_true", help="only print the summary")
+    p.add_argument("--json", action="store_true", help="print the plan or result as JSON")
+
     p = sub.add_parser("info", help="show a package's verified channels and versions")
     p.add_argument("package")
     p.add_argument("--json", action="store_true")
@@ -134,6 +145,8 @@ def main(argv=None):
             name, ref = _split(args.spec)
             for f in c.pull(name, ref, args.out, args.file):
                 print(f"verified  {f.path}  {f.sha256}")
+        elif args.cmd == "sync":
+            _sync(c, args)
         elif args.cmd == "info":
             m = c.manifest(args.package)
             if args.json:
@@ -242,8 +255,64 @@ def main(argv=None):
         elif args.cmd == "apt-copy":
             r = c.apt_copy(args.repository, args.package, args.version, args.source, args.dest)
             print(f"copied {r['copied']} file(s) to {args.dest}")
-    except (md.MetadataError, HTTPError, OSError, formats.FormatError) as e:
+    except (md.MetadataError, HTTPError, OSError, formats.FormatError) as e:  # SyncError is a MetadataError
         sys.exit(f"alloyctl: {e}")
+
+
+def _size(n: int) -> str:
+    for unit in ("B", "KiB", "MiB", "GiB"):
+        if n < 1024 or unit == "GiB":
+            return f"{n} {unit}" if unit == "B" else f"{n:.1f} {unit}"
+        n /= 1024
+    return str(n)
+
+
+def _sync(c: Client, args) -> None:
+    from . import sync
+
+    name, ref = _split(args.spec)
+    p = sync.plan(c, name, ref, args.dest, delete=args.delete, verify=args.verify)
+    would = "would " if args.dry_run else ""
+    labels = {"add": "add", "update": "update", "delete": "delete", "keep": "same",
+              "stale": "stale", "extra": "extra"}
+    tty = sys.stderr.isatty() and not args.quiet and not args.json
+    got = {"n": 0}
+
+    def on_event(kind, a, n):
+        if kind == "bytes" and tty:
+            got["n"] += n
+            print(f"\r  {a.name}: {_size(got['n'])} / {_size(a.size)}", end="", file=sys.stderr, flush=True)
+        elif kind == "start":
+            got["n"] = 0
+        elif kind == "done" and tty and a.kind in ("add", "update"):
+            print("\r\033[K", end="", file=sys.stderr, flush=True)
+
+    if not args.json and not args.quiet:
+        print(f"{name}@{p.version}" + (f" (from {ref})" if ref != p.version else "") + f" -> {p.dest}")
+        for a in p.actions:
+            if a.kind == "keep" and not args.verbose:
+                continue
+            note = f"  ({a.reason})" if a.reason else ""
+            size = f"  {_size(a.size)}" if a.kind in ("add", "update") else ""
+            print(f"  {would if a.kind in ('add', 'update', 'delete') else ''}{labels[a.kind]:7} {a.name}{size}{note}")
+    if not args.dry_run:
+        sync.apply(c, p, on_event)
+    if args.json:
+        print(json.dumps({"package": name, "ref": ref, "version": p.version, "dest": str(p.dest),
+                          "dry_run": args.dry_run,
+                          "actions": [{"action": a.kind, "name": a.name, "size": a.size, "sha256": a.sha256,
+                                       "reason": a.reason} for a in p.actions]}, indent=2))
+        return
+    counts = {k: len(p.of(k)) for k in labels}
+    parts = [f"{counts['add']} added", f"{counts['update']} updated", f"{counts['keep']} unchanged"]
+    if counts["delete"]:
+        parts.append(f"{counts['delete']} deleted")
+    if counts["stale"]:
+        parts.append(f"{counts['stale']} stale (kept; --delete removes them)")
+    if counts["extra"]:
+        parts.append(f"{counts['extra']} other file(s) left alone")
+    print(("dry run: " if args.dry_run else "") + ", ".join(parts) + f"; {_size(p.download_bytes)} "
+          + ("to download" if args.dry_run else "downloaded and verified"))
 
 
 def _login(c: Client, args) -> None:
