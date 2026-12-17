@@ -23,7 +23,7 @@ from markdown_it import MarkdownIt
 from .. import __version__
 from ..openpgp import armored_keyring, keyring
 from ..config import Config
-from . import admin, auth, browse, highlight, orgs, personal, site, sshkeys
+from . import admin, auth, browse, highlight, orgs, personal, site, sshkeys, uploads as uploads_mod
 from .accounts import Accounts, LoginFailed, SESSION_COOKIE, STATE_COOKIE, can_read, check_package_readable, \
     readable_repo_ids, safe_next, User
 from .apt import UpstreamError
@@ -69,6 +69,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                         log.exception("re-sign failed")
                     await asyncio.to_thread(repo.refresh_export)  # backstop; logs its own errors
                     await asyncio.to_thread(repo.write_ssh_keys)  # drops expired keys; logs its own errors
+                    await asyncio.to_thread(app.state.uploads.cleanup)  # unfinished uploads older than a day
                     try:
                         n, freed = await asyncio.to_thread(proxy.prune)
                         if n:
@@ -195,6 +196,85 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         uploads = [Upload(f.filename or "", f.file) for f in files]
         return repo.publish(who, package, version, uploads, repository, description, changelog, readme,
                             channel, client_ip(request))
+
+    # --- chunked uploads (for proxies that cap a request's size, like Cloudflare's 100 MB) -------------
+    upl = uploads_mod.Uploads(cfg.data_dir / "uploads", cfg.max_upload_bytes)
+    app.state.uploads = upl
+
+    def uploader(authorization: str | None) -> auth.Principal:
+        p = principal(authorization)
+        if not ("admin" in p.scopes or any(s.startswith("publish:") for s in p.scopes)):
+            raise Forbidden("token may not publish anything")
+        return p
+
+    @app.post("/v1/uploads", status_code=201)
+    def upload_start(authorization: str | None = Header(None)):
+        return upl.start(uploader(authorization).token_id)
+
+    @app.get("/v1/uploads/{upload_id}")
+    def upload_status(upload_id: str, authorization: str | None = Header(None)):
+        return {"id": upload_id, "size": upl.size(upload_id, uploader(authorization).token_id)}
+
+    @app.put("/v1/uploads/{upload_id}")
+    async def upload_chunk(request: Request, upload_id: str, offset: int = 0, authorization: str | None = Header(None)):
+        p = await asyncio.to_thread(uploader, authorization)
+        length = request.headers.get("content-length")
+        if length is not None and length.isdigit() and int(length) > uploads_mod.MAX_CHUNK:
+            raise AlloyError(f"a chunk may be at most {uploads_mod.MAX_CHUNK} bytes")
+        parts, n = [], 0
+        async for piece in request.stream():  # capped as it arrives, also for chunked transfer-encoding
+            n += len(piece)
+            if n > uploads_mod.MAX_CHUNK:
+                raise AlloyError(f"a chunk may be at most {uploads_mod.MAX_CHUNK} bytes")
+            parts.append(piece)
+        body = b"".join(parts)
+        try:
+            size = await asyncio.to_thread(upl.append, upload_id, p.token_id, offset, [body])
+        except uploads_mod.Conflict409 as e:
+            return JSONResponse({"error": str(e), "size": e.current}, status_code=409)
+        return {"id": upload_id, "size": size}
+
+    @app.delete("/v1/uploads/{upload_id}")
+    def upload_cancel(upload_id: str, authorization: str | None = Header(None)):
+        upl.delete(upload_id, uploader(authorization).token_id)
+        return {"deleted": upload_id}
+
+    @app.post("/v1/packages/{package}/versions/{version}/from-uploads", status_code=201)
+    async def publish_from_uploads(request: Request, package: str, version: str,
+                                   authorization: str | None = Header(None)):
+        try:
+            body = await request.json()
+        except ValueError:
+            raise AlloyError("expected a JSON body") from None
+        if not isinstance(body, dict) or not isinstance(body.get("files"), list) or not body["files"]:
+            raise AlloyError("give files: [{upload, name, size, sha256}, ...]")
+        ip = client_ip(request)
+
+        def run():
+            who = principal(authorization)
+            opened, ids = [], []
+            try:
+                for f in body["files"]:
+                    if not isinstance(f, dict):
+                        raise AlloyError("each file is {upload, name, size, sha256}")
+                    try:
+                        size = int(f.get("size", -1))
+                    except (TypeError, ValueError):
+                        raise AlloyError("size must be a number") from None
+                    fh = upl.open_verified(str(f.get("upload", "")), who.token_id, size, str(f.get("sha256", "")))
+                    opened.append(Upload(str(f.get("name", "")), fh))
+                    ids.append(str(f["upload"]))
+                opt = lambda k: body.get(k) if isinstance(body.get(k), str) else None  # noqa: E731
+                r = repo.publish(who, package, version, opened, opt("repository"), opt("description"),
+                                 opt("changelog") or "", opt("readme") or "", opt("channel"), ip)
+            finally:
+                for u in opened:
+                    u.stream.close()
+            for i in ids:
+                upl.delete(i)
+            return r
+
+        return await asyncio.to_thread(run)
 
     @app.put("/v1/packages/{package}/channels/{channel}")
     async def set_channel(request: Request, package: str, channel: str, authorization: str | None = Header(None)):

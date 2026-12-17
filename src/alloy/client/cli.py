@@ -63,6 +63,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--changelog", type=Path, help="markdown file")
     p.add_argument("--readme", type=Path, help="markdown file")
     p.add_argument("--channel", help="also point this channel at the new version")
+    up = p.add_mutually_exclusive_group()
+    up.add_argument("--chunked", dest="chunked", action="store_true", default=None,
+                    help="upload in resumable chunks (automatic above 64 MiB; needed behind Cloudflare's 100 MB cap)")
+    up.add_argument("--no-chunked", dest="chunked", action="store_false", help="send one request, even when large")
+    p.set_defaults(chunked=None)
+    p.add_argument("--quiet", "-q", action="store_true", help="no upload progress")
 
     p = sub.add_parser("promote", help="move a channel: alloyctl promote misery-pack@1.2.0 stable")
     p.add_argument("spec")
@@ -178,7 +184,10 @@ def main(argv=None):
                 sys.exit("alloyctl: publish needs package@version")
             r = c.publish(name, version, args.files, repository=args.repository, description=args.description,
                           changelog=args.changelog.read_text() if args.changelog else "",
-                          readme=args.readme.read_text() if args.readme else "", channel=args.channel)
+                          readme=args.readme.read_text() if args.readme else "", channel=args.channel,
+                          chunked=args.chunked, on_progress=None if args.quiet else _progress)
+            if not args.quiet and sys.stderr.isatty():
+                print(file=sys.stderr)
             for a in r["assets"]:
                 print(f"published {name}@{version}  {a['name']}  {a['sha256']}")
         elif args.cmd == "promote":
@@ -271,6 +280,15 @@ def main(argv=None):
             print(f"copied {r['copied']} file(s) to {args.dest}")
     except (md.MetadataError, HTTPError, OSError, formats.FormatError, ValueError) as e:  # SyncError is a MetadataError
         sys.exit(f"alloyctl: {e}")
+
+
+def _progress(name: str, done: int, total: int) -> None:
+    pct = 100 * done // total if total else 100
+    line = f"uploading {name}: {_size(done)} / {_size(total)} ({pct}%)"
+    if sys.stderr.isatty():
+        print("\r" + line.ljust(78), end="", file=sys.stderr, flush=True)
+    elif done == total:
+        print(line, file=sys.stderr)
 
 
 def _size(n: int) -> str:
