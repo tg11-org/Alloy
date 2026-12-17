@@ -1,3 +1,13 @@
+## 0.12.0 — 2026-12-17
+
+**rsync over SSH, read-only.** A separate, locked-down sshd (`deploy/alloy-sshd/`, 127.0.0.1:2222 behind
+Cloudflare Access) serves the export tree with `rrsync -ro`. Shells, uploads, forwarding, SFTP and paths outside the
+export are all refused. People add their own SSH public keys under **SSH keys for rsync** on the Account page, or
+with `alloyctl ssh setup`. That command makes a key, enrolls the public half, and writes a separate SSH config whose
+host key comes from Alloy's signed timestamp, so there's no trust-on-first-use. Keys expire and can be revoked, and
+revoking takes effect on the next connection. `alloy ssh-keys list|revoke|write` on the server. See the new rsync
+guide.
+
 ## 0.11.0 — 2026-12-17
 
 **Export tree for rsync.** With `[export] dir` and `repositories` set, Alloy keeps a read-only folder of public

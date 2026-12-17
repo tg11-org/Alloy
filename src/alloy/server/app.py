@@ -23,9 +23,9 @@ from markdown_it import MarkdownIt
 from .. import __version__
 from ..openpgp import armored_keyring, keyring
 from ..config import Config
-from . import admin, auth, browse, highlight, orgs, personal, site
+from . import admin, auth, browse, highlight, orgs, personal, site, sshkeys
 from .accounts import Accounts, LoginFailed, SESSION_COOKIE, STATE_COOKIE, can_read, check_package_readable, \
-    readable_repo_ids, safe_next
+    readable_repo_ids, safe_next, User
 from .apt import UpstreamError
 from .service import AlloyError, Forbidden, NotFound, Repository, Upload
 
@@ -68,6 +68,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                     except Exception:  # keep serving; the next pass retries
                         log.exception("re-sign failed")
                     await asyncio.to_thread(repo.refresh_export)  # backstop; logs its own errors
+                    await asyncio.to_thread(repo.write_ssh_keys)  # drops expired keys; logs its own errors
                     try:
                         n, freed = await asyncio.to_thread(proxy.prune)
                         if n:
@@ -778,7 +779,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         return {"u": u, "owned": owned, "member": member, "orgs": orgs.user_orgs(conn, u.id), "tokens": personal.list_for(conn, u.id),
                 "writable": personal.writable_repos(conn, u), "csrf": personal.csrf_token(request.cookies.get(SESSION_COOKIE)),
                 "expiry_choices": personal.EXPIRY_CHOICES, "default_expiry": personal.DEFAULT_EXPIRY,
-                "actions": personal.ACTIONS}
+                "actions": personal.ACTIONS,
+                "ssh_keys": sshkeys.list_for(conn, u.id), "ssh_service": repo.ssh_host_info(),
+                "ssh_expiry_choices": sshkeys.EXPIRY_CHOICES, "ssh_default_expiry": sshkeys.DEFAULT_EXPIRY}
 
     @app.get("/account", response_class=HTMLResponse)
     def account_page(request: Request):
@@ -820,6 +823,79 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         with repo.db.connect() as conn:
             personal.revoke(conn, u, token_id, client_ip(request))
         return RedirectResponse("/account#tokens", status_code=303)
+
+    # --- SSH keys for the read-only rsync service -------------------------------------------------
+    def user_of(p: auth.Principal):
+        if not p.user:
+            raise Forbidden("SSH keys belong to people: use a personal token (alloyctl login)")
+        r = repo.db.connect().execute("SELECT * FROM users WHERE username=? AND disabled=0", (p.user,)).fetchone()
+        if r is None:
+            raise Forbidden("account not found or disabled")
+        return User.from_row(r)
+
+    @app.post("/account/ssh-keys", response_class=HTMLResponse, include_in_schema=False)
+    def account_ssh_key_add(request: Request, csrf: str = Form(""), name: str = Form(""), public_key: str = Form(""),
+                            days: int = Form(sshkeys.DEFAULT_EXPIRY)):
+        u = viewer(request)
+        if u is None:
+            return RedirectResponse("/auth/login?next=/account", status_code=303)
+        ctx_extra: dict = {}
+        status = 200
+        try:
+            personal.check_csrf(request.cookies.get(SESSION_COOKIE), csrf)
+            with repo.db.connect() as conn:
+                ctx_extra["new_ssh_key"] = sshkeys.add(conn, u, public_key, name, days, ip=client_ip(request),
+                                                       audit=repo.audit)
+            repo.write_ssh_keys()
+        except AlloyError as e:
+            ctx_extra["ssh_error"] = str(e)
+            ctx_extra["ssh_form"] = {"name": name, "public_key": public_key, "days": days}
+            status = e.status
+        ctx = account_context(request, u)
+        ctx.update(ctx_extra)
+        return templates.TemplateResponse(request, "account.html", ctx, status_code=status)
+
+    @app.post("/account/ssh-keys/{key_id}/revoke", include_in_schema=False)
+    def account_ssh_key_revoke(request: Request, key_id: int, csrf: str = Form("")):
+        u = viewer(request)
+        if u is None:
+            return RedirectResponse("/auth/login?next=/account", status_code=303)
+        personal.check_csrf(request.cookies.get(SESSION_COOKIE), csrf)
+        with repo.db.connect() as conn:
+            sshkeys.revoke(conn, u, key_id, ip=client_ip(request), audit=repo.audit)
+        repo.write_ssh_keys()
+        return RedirectResponse("/account#ssh-keys", status_code=303)
+
+    @app.get("/v1/ssh-keys")
+    def ssh_keys_list(authorization: str | None = Header(None)):
+        u = user_of(principal(authorization))
+        return {"keys": sshkeys.list_for(repo.db.connect(), u.id), "service": repo.ssh_host_info()}
+
+    @app.post("/v1/ssh-keys", status_code=201)
+    async def ssh_keys_add(request: Request, authorization: str | None = Header(None)):
+        p = principal(authorization)
+        u = user_of(p)
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        body = body if isinstance(body, dict) else {}
+        days = body.get("days", sshkeys.DEFAULT_EXPIRY)
+        with repo.db.connect() as conn:
+            r = sshkeys.add(conn, u, str(body.get("public_key", "")), str(body.get("name", "")),
+                            int(days) if isinstance(days, int) else -1, actor=p.actor, ip=client_ip(request),
+                            audit=repo.audit)
+        repo.write_ssh_keys()
+        return r
+
+    @app.delete("/v1/ssh-keys/{key_id}")
+    def ssh_keys_revoke(request: Request, key_id: int, authorization: str | None = Header(None)):
+        p = principal(authorization)
+        u = user_of(p)
+        with repo.db.connect() as conn:
+            r = sshkeys.revoke(conn, u, key_id, actor=p.actor, ip=client_ip(request), audit=repo.audit)
+        repo.write_ssh_keys()
+        return r
 
     @app.get("/v1/tokens/current")
     def token_current(authorization: str | None = Header(None)):

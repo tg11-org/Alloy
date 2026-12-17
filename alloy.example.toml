@@ -46,9 +46,18 @@ max_file_bytes = 536870912        # 512 MiB
 # Read-only folder tree of public releases, for rsync/SFTP over a restricted SSH service (off until dir is set).
 # Only public, hosted raw repositories listed here are exported. Files are hard links to the blobs, so keep it on
 # the same filesystem as the data dir. Point the SSH forced command at <dir>/current. See docs/server.md.
-# dir = "/srv/alloy-export"
+# dir = "/var/lib/alloy/export"
 # repositories = ["raw"]
 keep_hours = 6                    # superseded trees stay this long so transfers in flight can finish
+# The read-only rsync SSH service (deploy/alloy-sshd/). With ssh_host and ssh_host_key_file set, the signed
+# timestamp tells clients where it is and which host key to expect. See docs/rsync.md.
+# ssh_host = "alloy-ssh.example.org"
+# ssh_port = 22
+# ssh_user = "alloy-sync"
+# ssh_proxy = "cloudflared"       # or "" for a direct connection
+# ssh_host_key_file = "/etc/ssh/alloy_sync_host_ed25519_key.pub"
+# ssh_authorized_keys = "/var/lib/alloy/ssh/authorized_keys"
+# ssh_command = "/usr/bin/rrsync -ro /srv/alloy-export/current"
 
 [accounts]
 # Sign-in with TG11-Accounts (OpenID Connect). Sign-in stays off until issuer and client_id are set.

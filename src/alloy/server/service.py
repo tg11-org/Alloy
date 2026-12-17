@@ -250,6 +250,9 @@ class Repository:
                 "root_version": root["signed"]["version"],
                 "manifests": manifests,
             }
+            ssh = self.ssh_host_info()
+            if ssh:  # the rsync service: clients pin its host key from here, never on first use
+                signed["ssh"] = ssh
             env = md.sign("timestamp", signed, [self.online_key("timestamp")])
             self._store_meta(conn, "timestamp", "", env)
 
@@ -555,6 +558,31 @@ class Repository:
         return removed
 
     # --- read-only export tree (rsync/SFTP) -----------------------------------------------
+
+    def ssh_host_info(self) -> dict | None:
+        from . import sshkeys
+
+        try:
+            return sshkeys.host_info(self.cfg)
+        except AlloyError:
+            import logging
+            logging.getLogger("alloy.export").exception("ssh_host_key_file is not a valid public key")
+            return None
+
+    def write_ssh_keys(self, strict: bool = False) -> int | None:
+        """Rewrite the rsync service's authorized_keys from enrolled keys (no-op unless configured)."""
+        if self.cfg.ssh_authorized_keys is None:
+            return None
+        from . import sshkeys
+
+        try:
+            return sshkeys.write_authorized_keys(self.db.connect(), self.cfg.ssh_authorized_keys, self.cfg.ssh_command)
+        except Exception:
+            if strict:
+                raise
+            import logging
+            logging.getLogger("alloy.export").exception("writing ssh authorized_keys failed")
+            return None
 
     def refresh_export(self, force: bool = False, strict: bool = False) -> str | None:
         """Rebuild the export tree if what it should hold changed. Never lets a failure break the caller

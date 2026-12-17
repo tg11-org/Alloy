@@ -738,6 +738,36 @@ def cmd_export_clear(args):
     print(f"removed every generation under {repo.cfg.export_dir}")
 
 
+def cmd_sshkeys_list(args):
+    repo = _repo(args)
+    conn = repo.db.connect()
+    rows = conn.execute("SELECT k.id, k.name, k.key_type, k.fingerprint, k.expires, k.revoked, u.username "
+                        "FROM ssh_keys k JOIN users u ON u.id=k.user_id ORDER BY k.id").fetchall()
+    for r in rows:
+        state = "revoked" if r["revoked"] else ("expired" if r["expires"] and r["expires"] <= md.iso(md.utcnow()) else "active")
+        print(f"{r['id']:4}  {r['username']:16} {state:8} {r['fingerprint']}  {r['name']}  expires {(r['expires'] or 'never')[:10]}")
+    if not rows:
+        print("no SSH keys enrolled")
+
+
+def cmd_sshkeys_revoke(args):
+    from . import sshkeys
+
+    repo = _repo(args)
+    with repo.db.connect() as conn:
+        r = sshkeys.revoke(conn, None, args.id, actor="cli", audit=repo.audit, any_user=True)
+    n = repo.write_ssh_keys(strict=True)
+    print(f"revoked {r['fingerprint']}" + (f"; authorized_keys now has {n} key(s)" if n is not None else ""))
+
+
+def cmd_sshkeys_write(args):
+    repo = _repo(args)
+    if repo.cfg.ssh_authorized_keys is None:
+        sys.exit("set [export] ssh_authorized_keys in alloy.toml first")
+    n = repo.write_ssh_keys(strict=True)
+    print(f"wrote {repo.cfg.ssh_authorized_keys}: {n} key(s)")
+
+
 def cmd_audit(args):
     rows = _repo(args).db.connect().execute("SELECT * FROM audit ORDER BY id DESC LIMIT ?", (args.limit,))
     for r in rows:
@@ -1047,6 +1077,13 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(fn=cmd_export_build)
     ex.add_parser("status", help="what the export holds").set_defaults(fn=cmd_export_status)
     ex.add_parser("clear", help="remove the whole tree (e.g. after turning export off)").set_defaults(fn=cmd_export_clear)
+    sk = sub.add_parser("ssh-keys", help="SSH keys people enrolled for the read-only rsync service").add_subparsers(
+        dest="sub", required=True)
+    sk.add_parser("list").set_defaults(fn=cmd_sshkeys_list)
+    p = sk.add_parser("revoke", help="revoke a key by id (takes effect on the next connection)")
+    p.add_argument("id", type=int)
+    p.set_defaults(fn=cmd_sshkeys_revoke)
+    sk.add_parser("write", help="rewrite the service's authorized_keys file now").set_defaults(fn=cmd_sshkeys_write)
     p = sub.add_parser("audit")
     p.add_argument("--limit", type=int, default=50)
     p.set_defaults(fn=cmd_audit)

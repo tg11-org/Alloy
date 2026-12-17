@@ -1,0 +1,50 @@
+# Alloy read-only rsync service: a SEPARATE sshd instance, not the system one.
+# The export tree /var/lib/alloy/export is bind-mounted read-only at /srv/alloy-export by alloy-sshd.service.
+# Installed as /etc/ssh/sshd_alloy_config by deploy/alloy-sshd/install.sh; run by alloy-sshd.service.
+# It never reads /etc/ssh/sshd_config, so admin SSH is unaffected by anything here.
+
+ListenAddress 127.0.0.1
+Port 2222
+HostKey /etc/ssh/alloy_sync_host_ed25519_key
+PidFile /run/alloy-sshd.pid
+
+# Only the restricted account, only public keys Alloy writes.
+AllowUsers alloy-sync
+AuthenticationMethods publickey
+PubkeyAuthentication yes
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+PermitEmptyPasswords no
+# Alloy (user alloy) writes the enrolled keys to its own data dir; sshd reads them through a root-owned command
+# running as alloy, so StrictModes stays on and the restricted account owns no files at all.
+AuthorizedKeysFile none
+AuthorizedKeysCommand /bin/cat /var/lib/alloy/ssh/authorized_keys
+AuthorizedKeysCommandUser alloy
+AuthorizedPrincipalsFile none
+StrictModes yes
+UsePAM no
+
+# Nothing but the forced read-only rsync server.
+ForceCommand /usr/bin/rrsync -ro /srv/alloy-export/current
+DisableForwarding yes
+AllowTcpForwarding no
+AllowStreamLocalForwarding no
+AllowAgentForwarding no
+X11Forwarding no
+PermitTunnel no
+PermitTTY no
+PermitUserRC no
+PermitUserEnvironment no
+GatewayPorts no
+# No Subsystem line: no sftp on this account.
+
+# Limits.
+LoginGraceTime 20
+MaxAuthTries 3
+MaxSessions 2
+MaxStartups 10:30:30
+ClientAliveInterval 60
+ClientAliveCountMax 3
+LogLevel VERBOSE
+SyslogFacility AUTH

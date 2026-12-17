@@ -304,6 +304,21 @@ class Client:
                                       None, self._auth())
         return self._check(status, resp)
 
+    # --- SSH keys for the read-only rsync service ----------------------------------------------
+    def ssh_keys(self) -> dict:
+        status, resp = self.t.request("GET", "/v1/ssh-keys", None, self._auth())
+        return self._check(status, resp)
+
+    def ssh_key_add(self, public_key: str, name: str = "", days: int = 365) -> dict:
+        status, resp = self.t.request("POST", "/v1/ssh-keys",
+                                      json.dumps({"public_key": public_key, "name": name, "days": days}).encode(),
+                                      {**self._auth(), "Content-Type": "application/json"})
+        return self._check(status, resp)
+
+    def ssh_key_revoke(self, key_id: int) -> dict:
+        status, resp = self.t.request("DELETE", f"/v1/ssh-keys/{int(key_id)}", None, self._auth())
+        return self._check(status, resp)
+
     # --- sign-in (alloyctl login) -----------------------------------------------------------
     def login_start(self, client_name: str) -> dict:
         """Start a device login: returns device_code (keep secret), user_code, verification_uri, interval."""
