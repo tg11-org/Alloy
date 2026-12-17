@@ -8,6 +8,11 @@
 | GET | `/v1/<pkg>/<channel>/latest` | public (unsigned convenience view) |
 | GET | `/files/<pkg>/<version>/<file>` | public |
 | POST | `/v1/packages/<pkg>/versions/<version>` (multipart `files`, `channel`, `readme`, `changelog`, `description`, `repository`) | `publish:` |
+| POST | `/v1/uploads` (start a chunked upload; answers `id`, `chunk_bytes`) | `publish:` |
+| GET | `/v1/uploads/<id>` (bytes received so far) | the token that started it |
+| PUT | `/v1/uploads/<id>?offset=N` (raw bytes, at most 64 MiB; 409 with `size` if N is not the current size) | the token that started it |
+| DELETE | `/v1/uploads/<id>` | the token that started it |
+| POST | `/v1/packages/<pkg>/versions/<version>/from-uploads` `{"files": [{"upload", "name", "size", "sha256"}], "channel", ...}` | `publish:` |
 | PUT | `/v1/packages/<pkg>/channels/<channel>` `{"version": ...}` | `promote:` |
 | DELETE | `/v1/packages/<pkg>/versions/<version>` | `delete:` |
 | GET | `/`, `/packages/<pkg>`, `/packages/<pkg>/<version>`, `/healthz`, `/api/docs` | public |

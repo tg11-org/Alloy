@@ -1,3 +1,12 @@
+## 0.13.0 — 2026-12-17
+
+**Big releases get through Cloudflare.** Cloudflare drops any request over 100 MB, so publishing a ~280 MB release
+in one request failed with an SSL "EOF" error. `alloyctl publish` now uploads releases over 64 MiB in resumable
+32 MiB chunks (`POST /v1/uploads`, `PUT /v1/uploads/<id>?offset=N`) and then publishes them with
+`POST /v1/packages/<p>/versions/<v>/from-uploads`. The server checks each file's size and SHA-256 first. `--chunked`
+and `--no-chunked` override the choice, and a progress line shows while uploading. `alloyctl` also checks package,
+version, file and channel names before uploading anything, and suggests a lowercase name when one is wrong.
+
 ## 0.12.0 — 2026-12-17
 
 **rsync over SSH, read-only.** A separate, locked-down sshd (`deploy/alloy-sshd/`, 127.0.0.1:2222 behind

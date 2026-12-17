@@ -34,6 +34,26 @@ Versions are immutable: once `1.3.0` is published its files never change. A chan
 `1.3.0` to `stable` is instant and rolling back is promoting the previous version again. `--readme`,
 `--description` and `--repository` set what the package page shows and which repository holds a new package.
 
+## Several files, and big releases
+
+One version can hold several files: list them all in one command.
+
+```console
+$ alloyctl publish example-app@0.1.0 example-app.AppImage example-app.flatpak example-app.snap \
+      example-app.tar.gz --channel testing
+```
+
+Package names are lowercase (letters, digits, `.`, `_`, `-`), and `alloyctl` checks every name before it uploads
+anything. A channel is created the first time you point it at a version, so any lowercase name works, though
+`stable` and `testing` are the ones people expect.
+
+Cloudflare, in front of alloy.tg11.org, drops any request over 100 MB. So when a release is bigger than 64 MiB,
+`alloyctl` uploads each file in resumable 32 MiB chunks and then publishes them in one step. A dropped chunk is
+retried from where the server says it got to. The server checks each file's size and SHA-256 before the version
+exists, and nothing is published if any file is missing. `--chunked` forces this for a smaller release,
+`--no-chunked` turns it off, and `-q` hides the progress line. Unfinished uploads are deleted after a day. Chunked
+uploads need an Alloy server at 0.13.0 or later.
+
 ## From Python
 
 ```python

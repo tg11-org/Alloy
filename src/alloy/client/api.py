@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -25,6 +26,29 @@ from .. import __version__, crypto, formats
 from .trust import TrustError, TrustStore
 
 DEFAULT_SERVER = "https://alloy.tg11.org"
+# Above this many bytes in one release, publish uploads in chunks (Cloudflare drops requests over 100 MB).
+CHUNKED_ABOVE = 64 * 1024 * 1024
+
+# The server's naming rules, checked before anything is uploaded (service.NAME_RE and friends).
+PACKAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
+VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
+ASSET_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_ ()-]{0,199}$")
+CHANNEL_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
+
+
+def check_publish_names(package: str, version: str, names: list[str], channel: str | None = None) -> None:
+    if not PACKAGE_RE.match(package):
+        hint = f" (try {re.sub(r'[^a-z0-9._-]+', '-', package.lower()).strip('-._')!r})" if package else ""
+        raise ValueError(f"package name {package!r}: lowercase letters, digits, '.', '_' and '-' only{hint}")
+    if not VERSION_RE.match(version):
+        raise ValueError(f"version {version!r}: letters, digits, '.', '+', '_' and '-', starting with a letter or digit")
+    for n in names:
+        if not ASSET_RE.match(n):
+            raise ValueError(f"file name {n!r}: letters, digits, spaces and . + _ - ( ), starting with a letter or digit")
+    if len(set(names)) != len(names):
+        raise ValueError("two files have the same name")
+    if channel is not None and not CHANNEL_RE.match(channel):
+        raise ValueError(f"channel {channel!r}: lowercase letters, digits, '_' and '-', starting with a letter")
 USER_AGENT = f"alloyctl/{__version__}"
 
 
@@ -147,6 +171,7 @@ class Client:
         self.trust = TrustStore(state_dir or config_dir() / "trust" / slug)
         self._token = token
         self._token_file = token_file
+        self.retry_delay = 1.0  # seconds scale for chunk-upload back-off (tests set 0)
 
     @property
     def token(self) -> str | None:
@@ -280,17 +305,98 @@ class Client:
 
     def publish(self, package: str, version: str, files: list[Path], *, repository: str | None = None,
                 description: str | None = None, changelog: str = "", readme: str = "",
-                channel: str | None = None) -> dict:
+                channel: str | None = None, chunked: bool | None = None, on_progress=None) -> dict:
+        """Publish a new version. Releases over CHUNKED_ABOVE bytes go up in resumable chunks (one request
+        per chunk) so proxies that cap a request's size, like Cloudflare's 100 MB, let them through."""
+        files = [Path(f) for f in files]
+        check_publish_names(package, version, [f.name for f in files], channel)
+        for f in files:
+            if not f.is_file():
+                raise FileNotFoundError(f"no such file: {f}")
+        total = sum(f.stat().st_size for f in files)
+        if chunked is None:
+            chunked = total > CHUNKED_ABOVE
+        if chunked:
+            return self._publish_chunked(package, version, files, repository=repository, description=description,
+                                         changelog=changelog, readme=readme, channel=channel, on_progress=on_progress)
         fields = {"changelog": changelog, "readme": readme}
         for k, v in (("repository", repository), ("description", description), ("channel", channel)):
             if v is not None:
                 fields[k] = v
-        mp = _Multipart(fields, [Path(f) for f in files])
+        mp = _Multipart(fields, files)
         headers = {**self._auth(), "Content-Type": f"multipart/form-data; boundary={mp.boundary}",
                    "Content-Length": str(mp.length)}
         body = mp if isinstance(self.t, UrllibTransport) else b"".join(mp)
-        status, resp = self.t.request("POST", f"/v1/packages/{package}/versions/{urllib.parse.quote(version)}",
-                                      body, headers)
+        try:
+            status, resp = self.t.request("POST", f"/v1/packages/{package}/versions/{urllib.parse.quote(version)}",
+                                          body, headers)
+        except OSError as e:
+            raise HTTPError(0, f"connection dropped while uploading {total} bytes ({e}); retry with --chunked") from None
+        return self._check(status, resp)
+
+    def _upload_one(self, path: Path, on_progress=None, retries: int = 5) -> dict:
+        import time
+
+        status, resp = self.t.request("POST", "/v1/uploads", b"", self._auth())
+        if status == 404:
+            raise HTTPError(404, "this server has no chunked uploads (Alloy < 0.13); upgrade it, or publish "
+                                 "files under 100 MB each without a proxy in between")
+        info = self._check(status, resp)
+        uid, step = info["id"], min(int(info.get("chunk_bytes", 32 << 20)), int(info.get("max_chunk_bytes", 64 << 20)))
+        size = path.stat().st_size
+        h = hashlib.sha256()
+        with open(path, "rb") as f:
+            while chunk := f.read(1 << 20):
+                h.update(chunk)
+        # Loop until the server holds every byte. `known` turns true once the server has told us its size,
+        # so an empty file still gets exactly one (empty) PUT.
+        offset, failures, known = 0, 0, False
+        with open(path, "rb") as f:
+            while not known or offset < size:
+                f.seek(offset)
+                chunk = f.read(step)
+                try:
+                    status, resp = self.t.request("PUT", f"/v1/uploads/{uid}?offset={offset}", chunk,
+                                                  {**self._auth(), "Content-Type": "application/octet-stream"})
+                except OSError as e:
+                    status, resp = 0, str(e).encode()
+                if status in (200, 409):  # 409: the server holds a different amount, carry on from there
+                    try:
+                        offset, known = int(json.loads(resp)["size"]), True
+                        if status == 200:
+                            failures = 0
+                            if on_progress:
+                                on_progress(path.name, offset, size)
+                        continue
+                    except (ValueError, KeyError, TypeError):
+                        pass
+                if 400 <= status < 500 and status not in (408, 409, 429):
+                    self._check(status, resp)
+                failures += 1
+                if failures > retries:
+                    raise HTTPError(status, f"upload of {path.name} kept failing at byte {offset}: "
+                                            f"{resp[:200].decode(errors='replace')}")
+                time.sleep(min(30, 2 ** failures) * self.retry_delay)
+                try:  # ask how much really arrived before resending
+                    st, r = self.t.request("GET", f"/v1/uploads/{uid}", None, self._auth())
+                    if st == 200:
+                        offset, known = int(json.loads(r)["size"]), True
+                except (OSError, ValueError, KeyError):
+                    pass
+        if offset != size:
+            raise HTTPError(0, f"upload of {path.name}: server holds {offset} of {size} bytes")
+        return {"upload": uid, "name": path.name, "size": size, "sha256": h.hexdigest()}
+
+    def _publish_chunked(self, package: str, version: str, files: list[Path], *, repository=None, description=None,
+                         changelog: str = "", readme: str = "", channel=None, on_progress=None) -> dict:
+        parts = [self._upload_one(f, on_progress) for f in files]
+        body = {"files": parts, "changelog": changelog, "readme": readme}
+        for k, v in (("repository", repository), ("description", description), ("channel", channel)):
+            if v is not None:
+                body[k] = v
+        status, resp = self.t.request(
+            "POST", f"/v1/packages/{package}/versions/{urllib.parse.quote(version)}/from-uploads",
+            json.dumps(body).encode(), {**self._auth(), "Content-Type": "application/json"})
         return self._check(status, resp)
 
     def promote(self, package: str, version: str, channel: str) -> dict:
