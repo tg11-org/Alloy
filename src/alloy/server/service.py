@@ -435,6 +435,7 @@ class Repository:
                 self.audit(conn, who.actor, "channel.set", f"{package}:{channel}", {"version": version}, ip)
             self._sign_package(conn, pkg_id)
             self._sign_timestamp(conn)
+        self.refresh_export()
         return {"package": package, "version": version, "assets": [
             {"name": n, "sha256": d, "size": s} for n, d, s in stored]}
 
@@ -474,6 +475,7 @@ class Repository:
                        {"version": version, "previous": old["version"] if old else None}, ip)
             self._sign_package(conn, pkg_id)
             self._sign_timestamp(conn)
+        self.refresh_export()
 
     def delete_version(self, who: Principal, package: str, version: str, ip: str | None = None) -> None:
         if not who.allows("delete", package):
@@ -489,6 +491,7 @@ class Repository:
             self._sign_package(conn, pkg_id)
             self._sign_timestamp(conn)
         self._gc_blobs(digests)
+        self.refresh_export()
 
     def delete_package(self, package: str, actor: str = "cli") -> list[str]:
         """Admin only: remove a package, its channels and every version. Clients stop seeing it
@@ -508,6 +511,7 @@ class Repository:
             self.audit(conn, actor, "package.delete", package, {"versions": versions})
             self._sign_timestamp(conn)
         self._gc_blobs(digests)
+        self.refresh_export()
         return versions
 
     def _delete_version_rows(self, conn, vid: int) -> list[str]:
@@ -546,7 +550,28 @@ class Repository:
             if removed:
                 self._sign_timestamp(conn)
         self._gc_blobs(digests)
+        if removed:
+            self.refresh_export()
         return removed
+
+    # --- read-only export tree (rsync/SFTP) -----------------------------------------------
+
+    def refresh_export(self, force: bool = False, strict: bool = False) -> str | None:
+        """Rebuild the export tree if what it should hold changed. Never lets a failure break the caller
+        (publish, promote ...) unless `strict`; the server's hourly pass retries."""
+        if self.cfg.export_dir is None:
+            return None
+        from . import export
+
+        try:
+            snap = export.snapshot(self.db.connect(), self.cfg.export_repositories)
+            return export.build(self.cfg.export_dir, snap, self.storage.path, self.cfg.export_keep_hours, force)
+        except Exception:
+            if strict:
+                raise
+            import logging
+            logging.getLogger("alloy.export").exception("export tree rebuild failed")
+            return None
 
     def _find_version(self, conn, package: str, version: str) -> tuple[int, int]:
         r = conn.execute(

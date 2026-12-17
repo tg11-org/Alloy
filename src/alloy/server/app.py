@@ -67,6 +67,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                             log.warning("%s", warning)
                     except Exception:  # keep serving; the next pass retries
                         log.exception("re-sign failed")
+                    await asyncio.to_thread(repo.refresh_export)  # backstop; logs its own errors
                     try:
                         n, freed = await asyncio.to_thread(proxy.prune)
                         if n:

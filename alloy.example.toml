@@ -42,6 +42,14 @@ unused_days = 90
 # Bigger files are not stored here: clients get the Hub's own CDN redirect. See docs/huggingface.md.
 max_file_bytes = 536870912        # 512 MiB
 
+[export]
+# Read-only folder tree of public releases, for rsync/SFTP over a restricted SSH service (off until dir is set).
+# Only public, hosted raw repositories listed here are exported. Files are hard links to the blobs, so keep it on
+# the same filesystem as the data dir. Point the SSH forced command at <dir>/current. See docs/server.md.
+# dir = "/srv/alloy-export"
+# repositories = ["raw"]
+keep_hours = 6                    # superseded trees stay this long so transfers in flight can finish
+
 [accounts]
 # Sign-in with TG11-Accounts (OpenID Connect). Sign-in stays off until issuer and client_id are set.
 # Register Alloy at the provider with redirect URI https://alloy.tg11.org/auth/callback. See docs/accounts.md.

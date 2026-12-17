@@ -405,6 +405,7 @@ def cmd_repo_set(args):
     print(f"{args.name}: " + ", ".join(f"{k}={v}" for k, v in detail.items()))
     if args.visibility == "private":
         print("note: package names in a private raw repository still appear in the signed timestamp.json")
+    _repo(args).refresh_export(strict=True)
 
 
 def cmd_repo_member(args):
@@ -700,6 +701,41 @@ def cmd_resign(args):
 def cmd_prune(args):
     removed = _repo(args).prune(args.keep)
     print("\n".join(removed) if removed else "nothing to prune")
+
+
+def cmd_export_build(args):
+    repo = _repo(args)
+    if repo.cfg.export_dir is None:
+        sys.exit("export is off: set [export] dir (and repositories) in alloy.toml")
+    name = repo.refresh_export(force=args.force, strict=True)
+    print(f"published {repo.cfg.export_dir}/current -> {name}" if name else "export tree already up to date")
+
+
+def cmd_export_status(args):
+    from . import export
+
+    repo = _repo(args)
+    if repo.cfg.export_dir is None:
+        print("export: off")
+        return
+    info = export.current_info(repo.cfg.export_dir)
+    print(f"export dir:   {repo.cfg.export_dir}")
+    print(f"repositories: {', '.join(repo.cfg.export_repositories) or '(none)'}")
+    if info is None:
+        print("current:      (not built yet; run `alloy export build`)")
+    else:
+        print(f"built:        {info['built']}")
+        print(f"packages:     {', '.join(info['packages']) or '(none)'}")
+
+
+def cmd_export_clear(args):
+    from . import export
+
+    repo = _repo(args)
+    if repo.cfg.export_dir is None:
+        sys.exit("export is off: nothing to clear")
+    export.clear(repo.cfg.export_dir)
+    print(f"removed every generation under {repo.cfg.export_dir}")
 
 
 def cmd_audit(args):
@@ -1004,6 +1040,13 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("prune", help="delete old versions no channel points at")
     p.add_argument("--keep", type=int)
     p.set_defaults(fn=cmd_prune)
+    ex = sub.add_parser("export", help="read-only tree of public releases for rsync/SFTP").add_subparsers(
+        dest="sub", required=True)
+    p = ex.add_parser("build", help="rebuild now (also happens on publish, promote, delete and hourly)")
+    p.add_argument("--force", action="store_true", help="rebuild even if nothing changed")
+    p.set_defaults(fn=cmd_export_build)
+    ex.add_parser("status", help="what the export holds").set_defaults(fn=cmd_export_status)
+    ex.add_parser("clear", help="remove the whole tree (e.g. after turning export off)").set_defaults(fn=cmd_export_clear)
     p = sub.add_parser("audit")
     p.add_argument("--limit", type=int, default=50)
     p.set_defaults(fn=cmd_audit)

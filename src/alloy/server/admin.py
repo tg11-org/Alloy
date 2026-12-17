@@ -255,7 +255,9 @@ def register(app: FastAPI, templates: Jinja2Templates, repo: Repository, viewer:
                 raise AlloyError(f"{o['name']} doesn't own a repository called {repository}")
             orgs.set_repo_visibility(conn, r, visibility, actor(u), client_ip(request))
             return f"{repository} is now {visibility}"
-        return org_change(request, name, csrf, fn)
+        out = org_change(request, name, csrf, fn)
+        repo.refresh_export()
+        return out
 
     @app.post("/orgs/{name}/delete", include_in_schema=False)
     def org_delete(request: Request, name: str, csrf: str = Form(""), confirm: str = Form("")):
@@ -316,6 +318,7 @@ def register(app: FastAPI, templates: Jinja2Templates, repo: Repository, viewer:
                     orgs.set_repo_visibility(conn, r, "private", actor(u), client_ip(request))
         except AlloyError as e:
             return back("/admin/repos", err=str(e))
+        repo.refresh_export()
         return back(f"/admin/repos/{urllib.parse.quote(name)}", msg=f"created {type_} {fmt} repository {name}")
 
     @app.get("/admin/repos/{name}", response_class=HTMLResponse, include_in_schema=False)
@@ -372,6 +375,7 @@ def register(app: FastAPI, templates: Jinja2Templates, repo: Repository, viewer:
                     raise AlloyError("unknown action")
         except AlloyError as e:
             return back(path, err=str(e))
+        repo.refresh_export()
         return back(path, msg=msg)
 
     # --- tokens --------------------------------------------------------------------------------
