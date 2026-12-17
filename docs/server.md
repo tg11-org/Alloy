@@ -50,11 +50,26 @@ lists them all with comments:
 | Tokens | `alloy token create`, `alloy token list`, `alloy token revoke` |
 | Packages | `alloy package delete NAME --yes`, `alloy prune --keep N` |
 | Signing | `alloy resign`, `alloy keys status` |
+| Export tree (rsync) | `alloy export build`, `alloy export status`, `alloy export clear` |
 | Audit log | `alloy audit` |
 | Backups | `alloy backup DIR [--include-keys]`, `alloy restore DIR` |
 | Support messages | `alloy support list`, `alloy support close ID` |
 
 Every option is in the {doc}`command-line reference <cli>`.
+
+## Export tree for rsync and SFTP
+
+With `[export] dir` set, Alloy keeps a read-only copy of the public releases of the listed repositories at
+`<dir>/current`: `<package>/<channel>/` and `<package>/versions/<version>/`, each with `.SHA256SUMS` and
+`.alloy-release.json`. It is rebuilt on every publish, promote and delete, after a repository's visibility
+changes, and hourly as a backstop. Each rebuild is a new folder swapped in atomically, so a transfer never mixes
+two releases. Private repositories are never exported; when a package leaves the export, older copies are removed
+at once.
+
+The tree holds hard links to Alloy's blobs, never the blob store or database itself. Serving it is a separate,
+reviewed step (a restricted SSH account with `rrsync -ro <dir>/current`); see
+{doc}`design/sync-transports`. A client can check an rsync copy against the signed manifest with
+`alloyctl sync <package>@<version> <folder> --verify --dry-run`.
 
 ## Other guides
 

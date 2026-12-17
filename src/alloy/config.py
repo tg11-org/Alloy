@@ -72,6 +72,10 @@ class Config:
     hf_max_file_bytes: int = 512 * 1024**2
     # Python (PyPI) proxy: same idea; bigger wheels are a redirect to files.pythonhosted.org.
     pypi_max_file_bytes: int = 512 * 1024**2
+    # Read-only export tree of public releases for rsync/SFTP (off while export_dir is unset).
+    export_dir: Path | None = None
+    export_repositories: list[str] = field(default_factory=list)
+    export_keep_hours: float = 6
     accounts: AccountsConfig = field(default_factory=AccountsConfig)
 
     @property
@@ -134,6 +138,13 @@ def from_dict(raw: dict) -> Config:
     pypi = raw.get("pypi", {})
     if "max_file_bytes" in pypi:
         cfg.pypi_max_file_bytes = int(pypi["max_file_bytes"])
+    export = raw.get("export", {})
+    if export.get("dir"):
+        cfg.export_dir = Path(export["dir"])
+    if "repositories" in export:
+        cfg.export_repositories = [str(r) for r in export["repositories"]]
+    if "keep_hours" in export:
+        cfg.export_keep_hours = float(export["keep_hours"])
     accounts = raw.get("accounts", {})
     for k in AccountsConfig.__dataclass_fields__:
         if k in accounts:

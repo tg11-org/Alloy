@@ -1,3 +1,10 @@
+## 0.11.0 — 2026-12-17
+
+**Export tree for rsync.** With `[export] dir` and `repositories` set, Alloy keeps a read-only folder of public
+releases (`<package>/<channel>/`, `<package>/versions/<version>/`, with `.SHA256SUMS`), made of hard links to its
+blobs and swapped in atomically on every change. It is the groundwork for read-only `rsync` access; no SSH service
+ships with it. `alloy export build|status|clear`.
+
 ## 0.10.0 — 2026-12-17
 
 **`alloyctl sync`.** Keeps a local folder identical to one verified release: `alloyctl sync example-pkg@stable ./dir`.
