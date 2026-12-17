@@ -24,6 +24,7 @@ quickstart
 :caption: Guides
 
 publishing
+sync
 apt
 pypi
 snap
@@ -58,6 +59,7 @@ keys
 :caption: Project
 
 changelog
+design/sync-transports
 GitHub repository <https://github.com/tg11-org/alloy>
 alloy.tg11.org <https://alloy.tg11.org>
 ```

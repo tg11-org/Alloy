@@ -25,8 +25,8 @@ class TestTransport:
         r = self.tc.request(method, path, content=body, headers=headers or {})
         return r.status_code, r.content
 
-    def download(self, path, out):
-        r = self.tc.get(path)
+    def download(self, path, out, headers=None):
+        r = self.tc.get(path, headers=headers or {})
         if r.status_code == 200:
             out.write(r.content)
         return r.status_code

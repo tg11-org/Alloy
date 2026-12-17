@@ -56,8 +56,8 @@ class UrllibTransport:
         except urllib.error.HTTPError as e:
             return e.code, e.read()
 
-    def download(self, path: str, out: BinaryIO) -> int:
-        req = urllib.request.Request(self.base + path, headers={"User-Agent": USER_AGENT})
+    def download(self, path: str, out: BinaryIO, headers: dict | None = None) -> int:
+        req = urllib.request.Request(self.base + path, headers={"User-Agent": USER_AGENT, **(headers or {})})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as r:
                 shutil.copyfileobj(r, out, 1 << 20)
@@ -159,8 +159,21 @@ class Client:
         self._token = value
 
     # --- trust -----------------------------------------------------------------------------
-    def _get(self, path: str) -> bytes | None:
-        status, body = self.t.request("GET", path)
+    def _read_auth(self) -> dict:
+        """Authorization for reads of package manifests and files, so private packages work when the
+        token may read them. Reads never fail for want of a token: public packages need none."""
+        try:
+            token = self.token
+        except (TrustError, OSError, formats.FormatError):
+            return {}
+        return {"Authorization": f"Bearer {token}"} if token else {}
+
+    def download_file(self, path: str, out: BinaryIO) -> int:
+        h = self._read_auth()
+        return self.t.download(path, out, headers=h) if h else self.t.download(path, out)
+
+    def _get(self, path: str, auth: bool = False) -> bytes | None:
+        status, body = self.t.request("GET", path, None, self._read_auth() if auth else None)
         if status == 404:
             return None
         if status != 200:
@@ -197,7 +210,7 @@ class Client:
         entry = r["timestamp"]["manifests"].get(package)
         if entry is None:
             raise TrustError(f"no package {package} on {self.server}")
-        body = self._get(f"/v1/metadata/packages/{package}/{entry['version']}.json")
+        body = self._get(f"/v1/metadata/packages/{package}/{entry['version']}.json", auth=True)
         if body is None:
             raise TrustError(f"manifest for {package} missing")
         return self.trust.verify_manifest(r["root"], r["timestamp"], package, body), body
@@ -228,7 +241,7 @@ class Client:
             fd, tmp = tempfile.mkstemp(dir=dest, prefix=".alloy-")
             try:
                 with os.fdopen(fd, "wb") as f:
-                    status = self.t.download(f"/files/{package}/{urllib.parse.quote(version)}/{urllib.parse.quote(a['name'])}", f)
+                    status = self.download_file(f"/files/{package}/{urllib.parse.quote(version)}/{urllib.parse.quote(a['name'])}", f)
                 if status != 200:
                     raise HTTPError(status, f"download of {a['name']} failed")
                 h = hashlib.sha256()
@@ -440,7 +453,7 @@ def snap_arch() -> str:
 def _download_to(client: "Client", package: str, version: str, asset: dict, dest_dir: Path) -> Path:
     fd, tmp = tempfile.mkstemp(dir=dest_dir, prefix=".alloy-")
     with os.fdopen(fd, "wb") as f:
-        status = client.t.download(
+        status = client.download_file(
             f"/files/{package}/{urllib.parse.quote(version)}/{urllib.parse.quote(asset['name'])}", f)
     if status != 200:
         os.unlink(tmp)
