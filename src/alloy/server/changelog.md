@@ -1,3 +1,10 @@
+## 0.15.0 — 2026-12-18
+
+**Rate limits.** With `[ratelimit] enabled = true`, Alloy limits reads per client IP (600 a minute, bursts of 300)
+or per API token (3,000 a minute), writes to 60 a minute, and sign-in, `alloyctl login` and the support form to 10 a
+minute per IP. Over the limit is a `429` with `Retry-After`. Admin tokens, `exempt_ips` and health checks are never
+limited, and requests without a real client IP are let through with a warning. Off by default.
+
 ## 0.14.0 — 2026-12-18
 
 **GitHub Releases proxy.** A new `github` proxy format caches release downloads: put

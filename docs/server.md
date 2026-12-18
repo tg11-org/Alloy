@@ -58,6 +58,19 @@ lists them all with comments:
 
 Every option is in the {doc}`command-line reference <cli>`.
 
+## Rate limits
+
+`[ratelimit] enabled = true` turns on per-client limits, kept in memory by the one server process. Reads are limited
+per client IP (600 a minute, bursts of 300), or per API token for requests that carry a valid one (3,000 a minute);
+writes to 60 a minute per IP or token; sign-in, `alloyctl login` and the support form to 10 a minute per IP. Admin
+tokens, `exempt_ips`, `/static/` and `/healthz` are never limited. Over the limit, Alloy answers
+`429 Too Many Requests` with a `Retry-After` header; pip, npm, apt and `alloyctl` all retry.
+
+Before turning it on behind Cloudflare and Apache, make sure Alloy sees real client IPs: `trusted_proxies` must list
+the address Apache connects from, so the `CF-Connecting-IP` header is believed. A request that arrives from a trusted
+proxy without that header is not limited (otherwise every visitor would share one bucket), and Alloy logs a warning
+the first time it happens.
+
 ## Export tree for rsync and SFTP
 
 With `[export] dir` set, Alloy keeps a read-only copy of the public releases of the listed repositories at

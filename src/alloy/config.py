@@ -41,6 +41,18 @@ class AccountsConfig:
 
 
 @dataclass
+class RateLimitConfig:
+    """[ratelimit]: token buckets per client IP and per token (alloy.server.ratelimit). Off by default."""
+    enabled: bool = False
+    requests_per_minute: float = 600        # reads per client IP
+    burst: int = 300
+    token_requests_per_minute: float = 3000  # reads per valid API token
+    writes_per_minute: float = 60           # POST/PUT/PATCH/DELETE per IP or token
+    signin_per_minute: float = 10           # sign-in, CLI login start and the support form, per IP
+    exempt_ips: list[str] = field(default_factory=list)
+
+
+@dataclass
 class Config:
     data_dir: Path = Path("/var/lib/alloy")
     public_url: str = "http://127.0.0.1:8000"
@@ -88,6 +100,7 @@ class Config:
     ssh_authorized_keys: Path | None = None  # written by Alloy from enrolled keys, read by the service's sshd
     ssh_command: str = "/usr/bin/rrsync -ro /srv/alloy-export/current"
     accounts: AccountsConfig = field(default_factory=AccountsConfig)
+    ratelimit: RateLimitConfig = field(default_factory=RateLimitConfig)
 
     @property
     def db_path(self) -> Path:
@@ -167,6 +180,12 @@ def from_dict(raw: dict) -> Config:
     for k in ("ssh_host_key_file", "ssh_authorized_keys"):
         if export.get(k):
             setattr(cfg, k, Path(export[k]))
+    rl = raw.get("ratelimit", {})
+    for k, f in RateLimitConfig.__dataclass_fields__.items():
+        if k in rl:
+            v = rl[k]
+            setattr(cfg.ratelimit, k, bool(v) if k == "enabled" else [str(x) for x in v] if k == "exempt_ips"
+                    else int(v) if k == "burst" else float(v))
     accounts = raw.get("accounts", {})
     for k in AccountsConfig.__dataclass_fields__:
         if k in accounts:

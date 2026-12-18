@@ -119,16 +119,27 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     trusted = [ipaddress.ip_network(p, strict=False) for p in cfg.trusted_proxies]
 
-    def client_ip(request: Request) -> str | None:
-        ip = request.client.host if request.client else None
+    def ip_from(peer: str | None, headers) -> str | None:
         try:
-            if ip and any(ipaddress.ip_address(ip) in n for n in trusted):
+            if peer and any(ipaddress.ip_address(peer) in n for n in trusted):
                 for h in ("cf-connecting-ip", "x-forwarded-for"):
-                    if request.headers.get(h):
-                        return request.headers[h].split(",")[0].strip()
+                    if headers.get(h):
+                        return headers[h].split(",")[0].strip()
         except ValueError:
             pass
-        return ip
+        return peer
+
+    def client_ip(request: Request) -> str | None:
+        return ip_from(request.client.host if request.client else None, request.headers)
+
+    def token_lookup(token: str):
+        with repo.db.connect() as conn:
+            return auth.lookup(conn, token)
+
+    from .ratelimit import RateLimiter, RateLimitMiddleware
+
+    app.state.limiter = RateLimiter(cfg.ratelimit, token_lookup, trusted)
+    app.add_middleware(RateLimitMiddleware, limiter=app.state.limiter, client_ip=ip_from)
 
     site.register(app, templates, repo, cfg, viewer, client_ip)
 

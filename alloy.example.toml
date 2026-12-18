@@ -42,6 +42,22 @@ unused_days = 90
 # Bigger files are not stored here: clients get the Hub's own CDN redirect. See docs/huggingface.md.
 max_file_bytes = 536870912        # 512 MiB
 
+[github]
+# GitHub Releases proxies: assets up to this size are cached, bigger ones redirect to GitHub. See docs/github.md.
+max_file_bytes = 536870912        # 512 MiB
+
+[ratelimit]
+# Token buckets per client IP and per API token, in memory. Off until enabled. Check first that the client IP is
+# right (trusted_proxies above, CF-Connecting-IP behind Cloudflare): requests that arrive from a trusted proxy
+# without a client IP header are never limited. Admin tokens, /static/ and /healthz are never limited.
+enabled = false
+requests_per_minute = 600         # reads (GET/HEAD) per client IP
+burst = 300                       # how many reads may arrive at once
+token_requests_per_minute = 3000  # reads per valid API token (personal or server token)
+writes_per_minute = 60            # POST/PUT/PATCH/DELETE per IP or token (a chunked upload is one per 32 MiB)
+signin_per_minute = 10            # sign-in, alloyctl login and the support form, per IP
+# exempt_ips = ["203.0.113.7", "10.0.0.0/8"]
+
 [export]
 # Read-only folder tree of public releases, for rsync/SFTP over a restricted SSH service (off until dir is set).
 # Only public, hosted raw repositories listed here are exported. Files are hard links to the blobs, so keep it on
