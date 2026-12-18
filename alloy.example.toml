@@ -16,6 +16,20 @@ trusted_proxies = ["127.0.0.1"]
 
 [storage]
 data_dir = "/var/lib/alloy"
+# Where published files (blobs) live: "local" (under data_dir) or "s3", an S3-compatible bucket such as
+# Cloudflare R2 (no download fees), Backblaze B2 or AWS S3. "s3" needs `pip install 'tg11-alloy[s3]'`.
+# Switching an existing server: set these, restart, then `alloy storage push` uploads the blobs it already has.
+backend = "local"
+# s3_bucket = "alloy-blobs"
+# s3_endpoint = "https://<account id>.r2.cloudflarestorage.com"
+# s3_region = "auto"
+# s3_prefix = ""
+# s3_access_key_id = "..."
+# s3_secret_access_key_file = "/etc/alloy/s3-secret"   # 0600 alloy:alloy
+# s3_public_url = ""            # a public bucket or custom domain: redirect there instead of presigned URLs
+# s3_redirect = true            # files not on local disk: redirect clients to the bucket (false: fetch and send)
+# s3_presign_seconds = 3600
+# local_cache_bytes = 10737418240   # local copies kept in front of the bucket (10 GiB)
 
 [signing]
 # Seconds. The server re-signs before half the lifetime is used up.
@@ -41,6 +55,26 @@ unused_days = 90
 # Files up to this size (configs, tokenizers, small models) are cached by the Hugging Face proxy.
 # Bigger files are not stored here: clients get the Hub's own CDN redirect. See docs/huggingface.md.
 max_file_bytes = 536870912        # 512 MiB
+
+[github]
+# GitHub Releases proxies: assets up to this size are cached, bigger ones redirect to GitHub. See docs/github.md.
+max_file_bytes = 536870912        # 512 MiB
+
+[npm]
+# npm proxies: tarballs up to this size are cached, bigger ones redirect upstream. See docs/npm.md.
+max_file_bytes = 536870912        # 512 MiB
+
+[ratelimit]
+# Token buckets per client IP and per API token, in memory. Off until enabled. Check first that the client IP is
+# right (trusted_proxies above, CF-Connecting-IP behind Cloudflare): requests that arrive from a trusted proxy
+# without a client IP header are never limited. Admin tokens, /static/ and /healthz are never limited.
+enabled = false
+requests_per_minute = 1200        # reads (GET/HEAD) per client IP
+burst = 600                       # how many reads may arrive at once (an npm install fetches 2 per package)
+token_requests_per_minute = 3000  # reads per valid API token (personal or server token)
+writes_per_minute = 60            # POST/PUT/PATCH/DELETE per IP or token (a chunked upload is one per 32 MiB)
+signin_per_minute = 10            # sign-in, alloyctl login and the support form, per IP
+# exempt_ips = ["203.0.113.7", "10.0.0.0/8"]
 
 [export]
 # Read-only folder tree of public releases, for rsync/SFTP over a restricted SSH service (off until dir is set).

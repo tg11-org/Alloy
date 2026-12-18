@@ -19,7 +19,7 @@ from fastapi.templating import Jinja2Templates
 from .. import metadata as md
 from . import auth, orgs, personal
 from .accounts import SESSION_COOKIE, readable_repo_ids
-from .service import REPO_KINDS, AlloyError, Repository
+from .service import DEFAULT_UPSTREAMS, REPO_KINDS, AlloyError, Repository
 
 AUDIT_PAGE = 50
 MEMBER_REPO_ROLES = ("read", "write", "admin")
@@ -304,8 +304,7 @@ def register(app: FastAPI, templates: Jinja2Templates, repo: Repository, viewer:
         type_, _, fmt = kind.partition(" ")
         config: dict = {}
         if type_ == "proxy":
-            config["upstream"] = upstream.strip() or {"hf": "https://huggingface.co", "pypi": "https://pypi.org/simple",
-                                                      "snap": "https://api.snapcraft.io"}.get(fmt, "")
+            config["upstream"] = upstream.strip() or DEFAULT_UPSTREAMS.get(fmt, "")
         if type_ == "group":
             config["members"] = members
         try:

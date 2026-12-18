@@ -46,6 +46,7 @@ lists them all with comments:
 | Organizations | `alloy org create`, `alloy org list`, `alloy org member`, `alloy org delete` |
 | Users | `alloy user list`, `alloy user set` |
 | apt | `alloy apt upload`, `alloy apt copy`, `alloy apt remove`, `alloy apt list`, `alloy keys generate-apt` |
+| npm | `alloy npm list REPO`, `alloy npm remove REPO PACKAGE VERSION` |
 | Proxy cache | `alloy cache stats`, `alloy cache prune` |
 | Tokens | `alloy token create`, `alloy token list`, `alloy token revoke` |
 | Packages | `alloy package delete NAME --yes`, `alloy prune --keep N` |
@@ -54,9 +55,54 @@ lists them all with comments:
 | rsync SSH keys | `alloy ssh-keys list`, `alloy ssh-keys revoke ID`, `alloy ssh-keys write` |
 | Audit log | `alloy audit` |
 | Backups | `alloy backup DIR [--include-keys]`, `alloy restore DIR` |
+| Object storage | `alloy storage status`, `alloy storage push`, `alloy storage prune-local` |
 | Support messages | `alloy support list`, `alloy support close ID` |
 
 Every option is in the {doc}`command-line reference <cli>`.
+
+## Object storage (S3, Cloudflare R2)
+
+By default every published file lives under `/var/lib/alloy/blobs/`. With `[storage] backend = "s3"`, files go to an
+S3-compatible bucket instead, and local disk only keeps a cache of the most recently served ones
+(`local_cache_bytes`, 10 GiB). Cloudflare R2 suits Alloy well: it charges nothing for downloads.
+
+    pip install 'tg11-alloy[server,s3]'
+
+```toml
+[storage]
+backend = "s3"
+s3_bucket = "alloy-blobs"
+s3_endpoint = "https://<account id>.r2.cloudflarestorage.com"
+s3_access_key_id = "..."
+s3_secret_access_key_file = "/etc/alloy/s3-secret"
+```
+
+Every upload is written to the bucket before the publish succeeds. A download is sent from local disk if the file
+is there; otherwise the client gets a redirect to the bucket (a presigned URL valid for an hour, or `s3_public_url`
+for a public bucket or custom domain). Clients still check every file against the hash in the signed manifest, the
+apt index or the pip index, so the bucket is not trusted with integrity. `alloyctl` 0.16.0 and later drop their
+Alloy token on a redirect to another host; older versions send it along, which presigned URLs refuse, so set
+`s3_redirect = false` until clients are upgraded (Alloy then fetches the file into its cache and sends it).
+
+Moving an existing server: set the options, restart, run `alloy storage push` (uploads every local blob the bucket
+lacks), and check `alloy storage status`. The local copies are trimmed to `local_cache_bytes` once an hour, least
+recently used first, and only after the bucket is confirmed to hold them; files the export tree hard-links stay.
+`alloy backup` then only copies the local cache: back up the bucket with the provider's own tools.
+
+The proxy caches (apt, Hugging Face, PyPI, GitHub, npm) stay on local disk.
+
+## Rate limits
+
+`[ratelimit] enabled = true` turns on per-client limits, kept in memory by the one server process. Reads are limited
+per client IP (1,200 a minute, bursts of 600), or per API token for requests that carry a valid one (3,000 a minute);
+writes to 60 a minute per IP or token; sign-in, `alloyctl login` and the support form to 10 a minute per IP. Admin
+tokens, `exempt_ips`, `/static/` and `/healthz` are never limited. Over the limit, Alloy answers
+`429 Too Many Requests` with a `Retry-After` header; pip, npm, apt and `alloyctl` all retry.
+
+Before turning it on behind Cloudflare and Apache, make sure Alloy sees real client IPs: `trusted_proxies` must list
+the address Apache connects from, so the `CF-Connecting-IP` header is believed. A request that arrives from a trusted
+proxy without that header is not limited (otherwise every visitor would share one bucket), and Alloy logs a warning
+the first time it happens.
 
 ## Export tree for rsync and SFTP
 

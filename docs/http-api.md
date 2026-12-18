@@ -18,6 +18,11 @@
 | GET | `/`, `/packages/<pkg>`, `/packages/<pkg>/<version>`, `/healthz`, `/api/docs` | public |
 | GET | `/apt/<repo>/`, `/apt/<repo>/dists/...`, `/apt/<repo>/pool/...`, `/apt/keys/alloy.asc`, `/apt/<ppa repo>/key.asc` | public |
 | GET | `/snap/<repo>/`, `/snap/<repo>/info/<name>`, `/snap/<repo>/resolve/<name>`, `/snap/<repo>/download/<id>_<rev>.snap`, `/snap/<repo>/assertions/<sha3-384>.assert` | public |
+| GET | `/github/<repo>/`, `/github/<repo>/<owner>/<name>/releases/download/<tag>/<asset>`, `.../releases/latest/download/<asset>`, `.../archive/refs/tags/<tag>.zip\|.tar.gz`, `/github/<repo>/api/repos/<owner>/<name>/releases[/latest\|/tags/<tag>]` | public |
+| GET | `/npm/<repo>/<name>`, `/npm/<repo>/<name>/<version or tag>`, `/npm/<repo>/<name>/-/<file>.tgz`, `/npm/<repo>/-/ping`, `/npm/<repo>/-/v1/search`, `/npm/<repo>/-/package/<name>/dist-tags` | public (private repositories: token) |
+| PUT | `/npm/<repo>/<name>` (npm publish, npm deprecate), `/npm/<repo>/-/package/<name>/dist-tags/<tag>`, `/npm/<repo>/-/user/org.couchdb.user:<name>` (npm login) | token |
+| DELETE | `/npm/<repo>/-/package/<name>/dist-tags/<tag>`, `/v1/npm/<repo>/packages/<name>/versions/<version>` | token |
+| POST | `/npm/<repo>/-/npm/v1/security/...` (npm audit, forwarded upstream) | public |
 | GET, HEAD | `/hf/<repo>/api/models/...`, `/hf/<repo>/<org>/<model>/resolve/<rev>/<file>` (Hub API subset) | public |
 | GET | `/pypi/<repo>/simple/`, `/pypi/<repo>/simple/<project>/` (PEP 503 / 691), `/pypi/<repo>/packages/...`, `/pypi/<repo>/files/...` | public |
 | GET | `/browse/`, `/browse/<repo>/<dir>/` (`?format=json` for JSON) | public |

@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{% block title %}npm / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+{% set registry = public_url ~ "/npm/" ~ r.name ~ "/" %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">npm {{ r.type }}</span></h1>
+{% if r.type == "group" %}
+<p class="muted">Group repository: one registry URL in front of the repositories below. For each package Alloy asks them in
+this order, and the first one that has the package answers for all of its versions. Packages are never merged across
+members, so a private package name can't be taken over by a public package of the same name.</p>
+<div class="panel"><table>
+  <tr><th>#</th><th>Member</th><th>Kind</th><th>Holds</th></tr>
+  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td><a href="/npm/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
+    <td><span class="pill {{ 'test' if m.type == 'proxy' else '' }}">{{ m.type }}</span></td>
+    <td class="muted">{{ m.upstream if m.type == 'proxy' else 'packages published to Alloy' }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">No members you can see.</td></tr>{% endfor %}
+</table></div>
+{% elif r.type == "proxy" %}
+<p class="muted">Caching proxy for the npm registry at <code>{{ upstream }}</code>. Package documents are refreshed every few
+minutes (and served from the cache if the upstream is down); tarballs up to {{ (max_file_bytes / 1048576) | round | int }} MiB
+are kept here. npm checks every tarball against the <code>integrity</code> hash in the package document, wherever it
+comes from.</p>
+{% else %}
+<p class="muted">Hosted npm repository: packages published to Alloy with <code>npm publish</code>.</p>
+{% endif %}
+
+<h2>Install from it</h2>
+{% filter code("sh") %}npm config set registry {{ registry }}
+# or for one project, in .npmrc:
+#   registry={{ registry }}
+# or only for a scope:
+#   @tg11:registry={{ registry }}{% endfilter %}
+<p class="muted">pnpm, Yarn (<code>npmRegistryServer</code> in <code>.yarnrc.yml</code>) and Bun read the same settings.</p>
+{% if r.visibility != "public" %}
+<p class="muted small">This repository is private: add a personal token to <code>.npmrc</code>:
+<code>//{{ public_url.split("://")[-1] }}/npm/{{ r.name }}/:_authToken=alloy_...</code></p>
+{% endif %}
+
+{% if r.type == "hosted" %}
+<h2>Publish to it</h2>
+<p class="muted">With an Alloy token that may publish the package (Account page, or <code>alloy token create</code>):</p>
+{% filter code("sh") %}npm login --registry {{ registry }}     # any user name; the Alloy token is the password
+npm publish --registry {{ registry }}
+# or put the token in .npmrc instead of logging in:
+#   //{{ public_url.split("://")[-1] }}/npm/{{ r.name }}/:_authToken=alloy_...{% endfilter %}
+<p class="muted small">A version can be published once. <code>npm dist-tag add</code> needs the promote right (like moving a
+channel); <code>npm deprecate</code> works; removing a version is done on the server with <code>alloy npm remove</code>.</p>
+<h2>Packages</h2>
+<div class="panel"><table>
+  <tr><th>Package</th><th>Latest</th><th>Versions</th><th>Updated</th></tr>
+  {% for p in packages %}<tr><td><a href="/npm/{{ r.name }}/{{ p.package }}"><strong>{{ p.package }}</strong></a>
+    {% if p.description %}<br><span class="muted">{{ p.description }}</span>{% endif %}</td>
+    <td><span class="pill">{{ p.latest }}</span></td><td class="muted">{{ p.versions }}</td>
+    <td class="muted">{{ (p.updated or '')[:10] }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">Nothing published yet.</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+{% if cached %}<h2>Cached so far</h2>
+<p class="muted">{% for n in cached[:200] %}<a href="/npm/{{ r.name }}/{{ n }}"><code>{{ n }}</code></a>{% if not loop.last %}, {% endif %}{% endfor %}{% if cached | length > 200 %} and {{ cached | length - 200 }} more{% endif %}</p>{% endif %}
+{% if r.type != "group" %}<p class="muted"><a href="/browse/{{ r.name | urlencode }}/">{{ 'All cached files' if r.type == 'proxy' else 'Browse files' }}</a></p>{% endif %}
+{% endblock %}

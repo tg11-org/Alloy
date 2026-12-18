@@ -3,7 +3,7 @@
 **One repository. Every ecosystem.**
 
 Alloy is TG11's artifact repository, running at [alloy.tg11.org](https://alloy.tg11.org). It hosts packages with
-immutable versions and channels, serves apt and Python (pip) repositories, proxies Launchpad PPAs, the Snap Store and the Hugging Face Hub, and signs every manifest twice, with
+immutable versions and channels, serves apt, Python (pip) and npm repositories, proxies Launchpad PPAs, the Snap Store, GitHub Releases and the Hugging Face Hub, and signs every manifest twice, with
 Ed25519 and with the post-quantum SLH-DSA, so a client can prove it got exactly what was published.
 
 This documentation covers `alloyctl` (the verifying command-line client and Python library) and `alloy` (the server).
@@ -28,7 +28,9 @@ sync
 rsync
 apt
 pypi
+npm
 snap
+github
 huggingface
 accounts
 ```

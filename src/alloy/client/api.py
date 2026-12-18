@@ -60,6 +60,23 @@ def config_dir() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "alloy"
 
 
+
+class _SameOriginAuthRedirect(urllib.request.HTTPRedirectHandler):
+    """Follow redirects, but never carry the Authorization header to another host. urllib would forward it as
+    is: that would hand an Alloy token to the object store a download redirects to (and S3/R2 refuse a request
+    that is both presigned and carries Authorization)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            a, b = urllib.parse.urlsplit(req.full_url), urllib.parse.urlsplit(new.full_url)
+            if (a.scheme, a.netloc) != (b.scheme, b.netloc):
+                new.remove_header("Authorization")
+        return new
+
+
+_opener = urllib.request.build_opener(_SameOriginAuthRedirect)
+
 class HTTPError(Exception):
     def __init__(self, status: int, message: str):
         super().__init__(f"HTTP {status}: {message}")
@@ -75,7 +92,7 @@ class UrllibTransport:
         req = urllib.request.Request(self.base + path, data=body, method=method,
                                      headers={"User-Agent": USER_AGENT, **(headers or {})})
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            with _opener.open(req, timeout=self.timeout) as r:
                 return r.status, r.read()
         except urllib.error.HTTPError as e:
             return e.code, e.read()
@@ -83,7 +100,7 @@ class UrllibTransport:
     def download(self, path: str, out: BinaryIO, headers: dict | None = None) -> int:
         req = urllib.request.Request(self.base + path, headers={"User-Agent": USER_AGENT, **(headers or {})})
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            with _opener.open(req, timeout=self.timeout) as r:
                 shutil.copyfileobj(r, out, 1 << 20)
                 return r.status
         except urllib.error.HTTPError as e:

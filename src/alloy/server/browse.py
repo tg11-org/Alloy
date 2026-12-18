@@ -74,6 +74,12 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
             "SELECT project || '/' || filename path, size, uploaded, project, filename FROM pypi_files"
             " WHERE repository_id=? AND (project || '/' || filename) LIKE ? ESCAPE '\\'", (r["id"], like)):
             out.append((a["path"], a["size"], a["uploaded"], base + quote(a["project"]) + "/" + quote(a["filename"])))
+    elif r["format"] == "npm" and r["type"] == "hosted":
+        base = f"/npm/{quote(r['name'])}/"
+        for a in conn.execute(
+            "SELECT package || '/' || filename path, size, published, package, filename FROM npm_versions"
+            " WHERE repository_id=? AND (package || '/' || filename) LIKE ? ESCAPE '\\'", (r["id"], like)):
+            out.append((a["path"], a["size"], a["published"], base + a["package"] + "/-/" + quote(a["filename"])))
     elif r["format"] == "apt" and r["type"] == "hosted":
         base = f"/apt/{quote(r['name'])}/"
         for a in conn.execute(
@@ -95,6 +101,14 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
                 href = base + "simple/" + quote(c["path"][7:-5]) + "/"  # cached as JSON, served as the index page
             if r["format"] == "snap" and c["path"].startswith("info/") and c["path"].endswith(".json"):
                 href = base + c["path"][:-5]
+            if r["format"] == "github":
+                from .github import browse_href
+
+                href = browse_href(r, c["path"])
+            if r["format"] == "npm":
+                from .npm import browse_href as npm_href
+
+                href = npm_href(r, c["path"])
             out.append((c["path"], c["size"], c["fetched"], href))
     return out
 

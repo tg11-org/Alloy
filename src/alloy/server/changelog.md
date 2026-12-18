@@ -1,3 +1,36 @@
+## 0.17.0 — 2026-12-18
+
+**npm repositories.** A registry at `/npm/<repo>/` for npm, pnpm, Yarn and Bun: hosted repositories take
+`npm publish` (`npm login` with an Alloy token as the password, or `_authToken` in `.npmrc`), with immutable
+versions, `npm dist-tag` (needs the promote right) and `npm deprecate`; a proxy caches registry.npmjs.org (package
+documents for a few minutes, tarballs for good); a group serves both from one URL, each package from the first
+member that has it, so a private name can't be taken over from the public registry. `npm audit` and `npm search`
+work through it. Token scopes now accept npm scopes (`publish:@tg11/*`). `alloy npm list|remove`.
+
+## 0.16.0 — 2026-12-18
+
+**S3 and Cloudflare R2 storage.** `[storage] backend = "s3"` keeps published files in an S3-compatible bucket
+(R2, B2, AWS) instead of the server's disk. Local disk becomes a cache of recently served files, trimmed to
+`local_cache_bytes`; other downloads redirect to the bucket, and clients still check every hash. `alloy storage
+status|push|prune-local`; `pip install 'tg11-alloy[s3]'`. **`alloyctl` no longer sends its token to another host
+when a download redirects** (it used to pass it along, which also broke presigned URLs).
+
+## 0.15.0 — 2026-12-18
+
+**Rate limits.** With `[ratelimit] enabled = true`, Alloy limits reads per client IP (1,200 a minute, bursts of 600)
+or per API token (3,000 a minute), writes to 60 a minute, and sign-in, `alloyctl login` and the support form to 10 a
+minute per IP. Over the limit is a `429` with `Retry-After`. Admin tokens, `exempt_ips` and health checks are never
+limited, and requests without a real client IP are let through with a warning. Off by default.
+
+## 0.14.0 — 2026-12-18
+
+**GitHub Releases proxy.** A new `github` proxy format caches release downloads: put
+`https://alloy.tg11.org/github/<repo>` where a URL says `https://github.com`. Assets up to 512 MiB are kept after the
+first download, and only once they match the SHA-256 digest GitHub publishes for them; bigger ones redirect to
+GitHub. `releases/latest/download/<file>` redirects to the newest tag, source archives of tags are cached too, and
+the GitHub API's release JSON is served (cached, with download links pointing at Alloy) for update checkers.
+`alloy repo create github --type proxy --format github [--allow OWNER/*] [--token-file F]`. See the new GitHub guide.
+
 ## 0.13.0 — 2026-12-17
 
 **Big releases get through Cloudflare.** Cloudflare drops any request over 100 MB, so publishing a ~280 MB release

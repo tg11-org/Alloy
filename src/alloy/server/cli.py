@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .. import config as config_mod, crypto, formats, metadata as md
 from ..keys import HybridKey
+from .service import DEFAULT_UPSTREAMS
 
 
 def _repo(args):
@@ -328,14 +329,17 @@ def cmd_repo_create(args):
             config[k] = getattr(args, k)
     if args.type == "group":
         config["members"] = args.member or []
-    elif args.format == "snap":
-        config.setdefault("upstream", "https://api.snapcraft.io")
-    elif args.format in ("hf", "pypi") and args.type == "proxy":
-        config.setdefault("upstream", "https://huggingface.co" if args.format == "hf" else "https://pypi.org/simple")
-        if args.max_file_mb is not None:
+    elif args.type == "proxy" and args.format in DEFAULT_UPSTREAMS:
+        config.setdefault("upstream", DEFAULT_UPSTREAMS[args.format])
+        if args.max_file_mb is not None and args.format != "snap":
             config["max_file_bytes"] = int(args.max_file_mb * 1024**2)
         if args.format == "pypi" and args.files_upstream:
             config["files_upstream"] = args.files_upstream
+        if args.format == "github":
+            if args.allow:
+                config["allow"] = args.allow
+            if args.token_file:
+                config["token_file"] = args.token_file
     _repo(args).create_repository(args.name, args.type, args.format, config=config)
     print(f"created {args.type} {args.format} repository {args.name}")
     if args.format == "apt":
@@ -347,6 +351,14 @@ def cmd_repo_create(args):
     if args.format == "hf":
         cfg = config_mod.load(args.config)
         print(f"  export HF_ENDPOINT={cfg.public_url}/hf/{args.name}")
+    if args.format == "npm":
+        cfg = config_mod.load(args.config)
+        print(f"  npm config set registry {cfg.public_url}/npm/{args.name}/")
+        if args.type == "hosted":
+            print(f"  npm login --registry {cfg.public_url}/npm/{args.name}/   (any user name, an Alloy token as password)")
+    if args.format == "github":
+        cfg = config_mod.load(args.config)
+        print(f"  {cfg.public_url}/github/{args.name}/<owner>/<project>/releases/download/<tag>/<asset>")
     if args.format == "pypi":
         cfg = config_mod.load(args.config)
         print(f"  pip install --index-url {cfg.public_url}/pypi/{args.name}/simple/ <package>")
@@ -796,6 +808,9 @@ def cmd_backup(args):
         shutil.copytree(cfg.key_dir, dest / "keys", dirs_exist_ok=True)
         os.chmod(dest / "keys", 0o700)
     print(f"backup at {dest}: database + {copied} new blobs" + (" + online keys" if args.include_keys else ""))
+    if cfg.storage.backend == "s3":
+        print("  note: blobs live in the S3 bucket; this backup holds only the local cache of them. Back up the "
+              "bucket with your provider's tools (R2/B2 versioning or replication).")
 
 
 def cmd_restore(args):
@@ -819,11 +834,47 @@ def cmd_restore(args):
     bad = []
     for a in repo.db.connect().execute("SELECT DISTINCT sha256 FROM assets"):
         p = repo.storage.path(a["sha256"])
-        if not p.is_file() or crypto.sha256_hex(p.read_bytes()) != a["sha256"]:
+        if p.is_file():
+            if crypto.sha256_hex(p.read_bytes()) != a["sha256"]:
+                bad.append(a["sha256"])
+        elif not repo.storage.exists(a["sha256"]):  # S3: only in the bucket is fine
             bad.append(a["sha256"])
     if bad:
         sys.exit(f"restore finished but {len(bad)} blobs are missing or corrupt: {bad[:5]}")
     print("restore verified: database and every blob hash match")
+
+
+def cmd_npm(args):
+    from .auth import Principal
+
+    repo = _repo(args)
+    conn = repo.db.connect()
+    r = _repo_row(conn, args.repo)
+    if r["format"] != "npm" or r["type"] != "hosted":
+        sys.exit(f"{args.repo} is not a hosted npm repository")
+    if args.sub == "list":
+        for p in repo.npm.summary(r["id"]):
+            print(f"{p['package']:40} latest {p['latest']:14} {p['versions']:4} versions  {p['updated'][:10]}")
+    elif args.sub == "remove":
+        repo.npm.remove(Principal(0, "cli", ["admin"]), args.repo, args.package, args.version)
+        print(f"removed {args.package}@{args.version} from {args.repo}")
+
+
+def cmd_storage(args):
+    repo = _repo(args)
+    st = repo.storage
+    if args.sub == "status":
+        for k, v in st.status().items():
+            print(f"{k:18} {v}")
+        return
+    if st.kind != "s3":
+        sys.exit("only for [storage] backend = \"s3\"")
+    if args.sub == "push":
+        up, checked = st.push()
+        print(f"{checked} local blobs checked, {up} uploaded to {st.bucket}")
+    elif args.sub == "prune-local":
+        n, freed = st.prune_local()
+        print(f"dropped {n} local copies ({freed} bytes); the bucket keeps them")
 
 
 def cmd_serve(args):
@@ -918,15 +969,19 @@ def build_parser() -> argparse.ArgumentParser:
     p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
     p.add_argument("--type", default="hosted", choices=("hosted", "proxy", "group"))
-    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap"),
-                   help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index); snap = Snap Store proxy")
+    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm"),
+                   help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index); snap = Snap Store proxy;"
+                        " github = GitHub Releases proxy; npm = npm registry")
     p.add_argument("--upstream", help="proxy: upstream base URL, or ppa:OWNER/NAME for a Launchpad PPA (apt)")
     p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
     p.add_argument("--origin")
     p.add_argument("--label")
     p.add_argument("--description")
-    p.add_argument("--max-file-mb", type=float, help="hf/pypi proxy: cache files up to this size (default 512); bigger ones redirect upstream")
+    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm proxy: cache files up to this size (default 512); bigger ones redirect upstream")
     p.add_argument("--files-upstream", help="pypi proxy: where the index's files live (default https://files.pythonhosted.org)")
+    p.add_argument("--allow", action="append",
+                   help="github proxy: only mirror these projects (OWNER/NAME, shell-style globs allowed); repeat")
+    p.add_argument("--token-file", help="github proxy: file holding a GitHub token, for the API's higher rate limit")
     p.add_argument("--member", action="append", help="group: a member repository; repeat, in lookup order")
     p.set_defaults(fn=cmd_repo_create)
     repo.add_parser("list").set_defaults(fn=cmd_repo_list)
@@ -1087,6 +1142,21 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("audit")
     p.add_argument("--limit", type=int, default=50)
     p.set_defaults(fn=cmd_audit)
+    npm = sub.add_parser("npm", help="hosted npm repositories").add_subparsers(dest="sub", required=True)
+    p = npm.add_parser("list")
+    p.add_argument("repo")
+    p.set_defaults(fn=cmd_npm)
+    p = npm.add_parser("remove", help="delete one published version for good (npm unpublish isn't served)")
+    p.add_argument("repo")
+    p.add_argument("package")
+    p.add_argument("version")
+    p.set_defaults(fn=cmd_npm)
+    storage = sub.add_parser("storage", help="blob storage (local disk or an S3/R2 bucket)").add_subparsers(
+        dest="sub", required=True)
+    storage.add_parser("status", help="backend, bucket and local cache size").set_defaults(fn=cmd_storage)
+    storage.add_parser("push", help="S3: upload every local blob the bucket lacks (after switching to S3)"
+                       ).set_defaults(fn=cmd_storage)
+    storage.add_parser("prune-local", help="S3: trim local copies to local_cache_bytes now").set_defaults(fn=cmd_storage)
     p = sub.add_parser("backup")
     p.add_argument("dest")
     p.add_argument("--include-keys", action="store_true")

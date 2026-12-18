@@ -41,6 +41,35 @@ class AccountsConfig:
 
 
 @dataclass
+class StorageConfig:
+    """[storage]: where blobs live. "local" (default) or "s3" (Cloudflare R2, Backblaze B2, AWS S3; needs boto3)."""
+    backend: str = "local"
+    s3_bucket: str = ""
+    s3_endpoint: str = ""                 # R2: https://<account id>.r2.cloudflarestorage.com
+    s3_region: str = "auto"
+    s3_prefix: str = ""
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    s3_secret_access_key_file: str = ""
+    s3_public_url: str = ""               # public bucket / custom domain: redirect there instead of presigning
+    s3_redirect: bool = True              # downloads not on local disk: redirect to the bucket (else fetch + send)
+    s3_presign_seconds: int = 3600
+    local_cache_bytes: int = 10 * 1024**3  # local copies kept in front of the bucket
+
+
+@dataclass
+class RateLimitConfig:
+    """[ratelimit]: token buckets per client IP and per token (alloy.server.ratelimit). Off by default."""
+    enabled: bool = False
+    requests_per_minute: float = 1200       # reads per client IP
+    burst: int = 600
+    token_requests_per_minute: float = 3000  # reads per valid API token
+    writes_per_minute: float = 60           # POST/PUT/PATCH/DELETE per IP or token
+    signin_per_minute: float = 10           # sign-in, CLI login start and the support form, per IP
+    exempt_ips: list[str] = field(default_factory=list)
+
+
+@dataclass
 class Config:
     data_dir: Path = Path("/var/lib/alloy")
     public_url: str = "http://127.0.0.1:8000"
@@ -72,6 +101,10 @@ class Config:
     hf_max_file_bytes: int = 512 * 1024**2
     # Python (PyPI) proxy: same idea; bigger wheels are a redirect to files.pythonhosted.org.
     pypi_max_file_bytes: int = 512 * 1024**2
+    # GitHub Releases proxy: release assets up to this size are cached; bigger ones redirect to GitHub.
+    github_max_file_bytes: int = 512 * 1024**2
+    # npm proxy: tarballs up to this size are cached; bigger ones redirect to the upstream registry.
+    npm_max_file_bytes: int = 512 * 1024**2
     # Read-only export tree of public releases for rsync/SFTP (off while export_dir is unset).
     export_dir: Path | None = None
     export_repositories: list[str] = field(default_factory=list)
@@ -86,6 +119,8 @@ class Config:
     ssh_authorized_keys: Path | None = None  # written by Alloy from enrolled keys, read by the service's sshd
     ssh_command: str = "/usr/bin/rrsync -ro /srv/alloy-export/current"
     accounts: AccountsConfig = field(default_factory=AccountsConfig)
+    ratelimit: RateLimitConfig = field(default_factory=RateLimitConfig)
+    storage: StorageConfig = field(default_factory=StorageConfig)
 
     @property
     def db_path(self) -> Path:
@@ -124,6 +159,10 @@ def from_dict(raw: dict) -> Config:
     retention = raw.get("retention", {})
     if "data_dir" in storage:
         cfg.data_dir = Path(storage["data_dir"])
+    for k, f in StorageConfig.__dataclass_fields__.items():
+        if k in storage:
+            v = storage[k]
+            setattr(cfg.storage, k, bool(v) if k == "s3_redirect" else int(v) if f.type in ("int", int) else str(v))
     for k in ("public_url", "host", "port", "site_name", "max_upload_bytes", "trusted_proxies",
               "operator", "support_email", "security_email", "source_url", "docs_url"):
         if k in server:
@@ -147,6 +186,12 @@ def from_dict(raw: dict) -> Config:
     pypi = raw.get("pypi", {})
     if "max_file_bytes" in pypi:
         cfg.pypi_max_file_bytes = int(pypi["max_file_bytes"])
+    gh = raw.get("github", {})
+    if "max_file_bytes" in gh:
+        cfg.github_max_file_bytes = int(gh["max_file_bytes"])
+    npm = raw.get("npm", {})
+    if "max_file_bytes" in npm:
+        cfg.npm_max_file_bytes = int(npm["max_file_bytes"])
     export = raw.get("export", {})
     if export.get("dir"):
         cfg.export_dir = Path(export["dir"])
@@ -162,6 +207,12 @@ def from_dict(raw: dict) -> Config:
     for k in ("ssh_host_key_file", "ssh_authorized_keys"):
         if export.get(k):
             setattr(cfg, k, Path(export[k]))
+    rl = raw.get("ratelimit", {})
+    for k, f in RateLimitConfig.__dataclass_fields__.items():
+        if k in rl:
+            v = rl[k]
+            setattr(cfg.ratelimit, k, bool(v) if k == "enabled" else [str(x) for x in v] if k == "exempt_ips"
+                    else int(v) if k == "burst" else float(v))
     accounts = raw.get("accounts", {})
     for k in AccountsConfig.__dataclass_fields__:
         if k in accounts:

@@ -38,6 +38,15 @@ take `twine upload` and `uv publish`, a proxy caches PyPI, and a group serves bo
 first member that has it (so a private name can't be taken over from PyPI). `tg11-alloy` itself installs from
 `https://alloy.tg11.org/pypi/pip/simple/`; PyPI stays its main home.
 
+**npm** ([docs/npm.md](docs/npm.md)): a registry at `/npm/<repo>/` for npm, pnpm, Yarn and Bun. Hosted repositories
+take `npm publish` (log in with an Alloy token), a proxy caches registry.npmjs.org, and a group serves both from one
+URL, each package from the first member that has it.
+
+**GitHub Releases** ([docs/github.md](docs/github.md)): swap `https://github.com` for
+`https://alloy.tg11.org/github/<repo>` in a release download URL. Assets are cached after the first download, once they
+match the SHA-256 digest GitHub publishes; `releases/latest/download/...`, tag source archives and the release JSON
+of the GitHub API work too.
+
 **Admin panel, organizations, group repositories** ([docs/admin.md](docs/admin.md)): `/admin` for site admins,
 organizations that own repositories together, and group repositories that put several apt, Python or Hugging Face
 repositories behind one URL.
@@ -52,8 +61,7 @@ timestamp freshness), Changelog (`src/alloy/server/changelog.md`) and a Support 
 server: `alloy support list` and `alloy support close <id>`. Contact addresses and the operator name are
 `[server]` settings in `alloy.toml`.
 
-Groups (one URL over hosted + proxy), other proxies (PyPI, npm, GitHub releases), the Windows feed, S3 storage
-and rate limits come next.
+The Windows feed, container images and chunk dedup come next.
 
 ## Install
 
