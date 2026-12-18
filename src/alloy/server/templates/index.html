@@ -25,7 +25,7 @@
 <h2>Proxies and apt repositories</h2>
 <div class="panel"><table>
   {% for a in apt_repos %}<tr><td><a href="/{{ a.format }}/{{ a.name }}/"><strong>{{ a.name }}</strong></a></td>
-    <td><span class="pill {{ 'test' if a.type == 'proxy' else '' }}">{{ a.type }} {{ {'hf': 'huggingface', 'pypi': 'python'}.get(a.format, a.format) }}</span></td>
+    <td><span class="pill {{ 'test' if a.type == 'proxy' else '' }}">{{ a.type }} {{ {'hf': 'huggingface', 'pypi': 'python', 'github': 'github releases'}.get(a.format, a.format) }}</span></td>
     <td class="muted">{{ a.upstream or 'signed by Alloy' }}</td></tr>{% endfor %}
 </table></div>
 {% endif %}

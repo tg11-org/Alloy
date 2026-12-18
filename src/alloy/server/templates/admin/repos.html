@@ -16,7 +16,7 @@
   {% include "admin/_csrf.html" %}
   <label class="field">Name <input type="text" name="name" placeholder="e.g. builds, debian, all" required spellcheck="false"></label>
   <label class="field">Kind
-    <select name="kind" id="repo-kind">{% for t, f in kinds %}<option value="{{ t }} {{ f }}">{{ t }} {{ {'hf': 'huggingface', 'pypi': 'python (pip)'}.get(f, f) }}</option>{% endfor %}</select></label>
+    <select name="kind" id="repo-kind">{% for t, f in kinds %}<option value="{{ t }} {{ f }}">{{ t }} {{ {'hf': 'huggingface', 'pypi': 'python (pip)', 'github': 'github releases'}.get(f, f) }}</option>{% endfor %}</select></label>
   <label class="field" data-for="proxy">Upstream URL (proxies) <input type="text" name="upstream" placeholder="http://deb.debian.org/debian, ppa:owner/name, https://huggingface.co, https://pypi.org/simple or https://api.snapcraft.io" spellcheck="false"></label>
   <fieldset data-for="group"><legend>Members, in lookup order (groups)</legend>
     <p class="muted small" style="margin:2px 0 8px">Tick them in the order they should be asked; the first that has a file answers.

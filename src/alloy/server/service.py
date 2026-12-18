@@ -23,7 +23,11 @@ ASSET_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_ ()-]{0,199}$")
 CHANNEL_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 RESERVED = {"metadata", "packages", "files", "static", "admin", "api", "v1", "root", "timestamp", "keys"}
 REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt"), ("proxy", "hf"), ("group", "apt"), ("group", "hf"),
-              ("hosted", "pypi"), ("proxy", "pypi"), ("group", "pypi"), ("proxy", "snap")}
+              ("hosted", "pypi"), ("proxy", "pypi"), ("group", "pypi"), ("proxy", "snap"),
+              ("proxy", "github")}
+# Where a new proxy repository points when no --upstream is given.
+DEFAULT_UPSTREAMS = {"hf": "https://huggingface.co", "pypi": "https://pypi.org/simple", "snap": "https://api.snapcraft.io",
+                     "github": "https://github.com"}
 
 
 class AlloyError(Exception):

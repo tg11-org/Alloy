@@ -13,6 +13,7 @@ from pathlib import Path
 
 from .. import config as config_mod, crypto, formats, metadata as md
 from ..keys import HybridKey
+from .service import DEFAULT_UPSTREAMS
 
 
 def _repo(args):
@@ -328,14 +329,17 @@ def cmd_repo_create(args):
             config[k] = getattr(args, k)
     if args.type == "group":
         config["members"] = args.member or []
-    elif args.format == "snap":
-        config.setdefault("upstream", "https://api.snapcraft.io")
-    elif args.format in ("hf", "pypi") and args.type == "proxy":
-        config.setdefault("upstream", "https://huggingface.co" if args.format == "hf" else "https://pypi.org/simple")
-        if args.max_file_mb is not None:
+    elif args.type == "proxy" and args.format in DEFAULT_UPSTREAMS:
+        config.setdefault("upstream", DEFAULT_UPSTREAMS[args.format])
+        if args.max_file_mb is not None and args.format != "snap":
             config["max_file_bytes"] = int(args.max_file_mb * 1024**2)
         if args.format == "pypi" and args.files_upstream:
             config["files_upstream"] = args.files_upstream
+        if args.format == "github":
+            if args.allow:
+                config["allow"] = args.allow
+            if args.token_file:
+                config["token_file"] = args.token_file
     _repo(args).create_repository(args.name, args.type, args.format, config=config)
     print(f"created {args.type} {args.format} repository {args.name}")
     if args.format == "apt":
@@ -347,6 +351,9 @@ def cmd_repo_create(args):
     if args.format == "hf":
         cfg = config_mod.load(args.config)
         print(f"  export HF_ENDPOINT={cfg.public_url}/hf/{args.name}")
+    if args.format == "github":
+        cfg = config_mod.load(args.config)
+        print(f"  {cfg.public_url}/github/{args.name}/<owner>/<project>/releases/download/<tag>/<asset>")
     if args.format == "pypi":
         cfg = config_mod.load(args.config)
         print(f"  pip install --index-url {cfg.public_url}/pypi/{args.name}/simple/ <package>")
@@ -918,15 +925,19 @@ def build_parser() -> argparse.ArgumentParser:
     p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
     p.add_argument("--type", default="hosted", choices=("hosted", "proxy", "group"))
-    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap"),
-                   help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index); snap = Snap Store proxy")
+    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github"),
+                   help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index); snap = Snap Store proxy;"
+                        " github = GitHub Releases proxy")
     p.add_argument("--upstream", help="proxy: upstream base URL, or ppa:OWNER/NAME for a Launchpad PPA (apt)")
     p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
     p.add_argument("--origin")
     p.add_argument("--label")
     p.add_argument("--description")
-    p.add_argument("--max-file-mb", type=float, help="hf/pypi proxy: cache files up to this size (default 512); bigger ones redirect upstream")
+    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github proxy: cache files up to this size (default 512); bigger ones redirect upstream")
     p.add_argument("--files-upstream", help="pypi proxy: where the index's files live (default https://files.pythonhosted.org)")
+    p.add_argument("--allow", action="append",
+                   help="github proxy: only mirror these projects (OWNER/NAME, globs like OWNER/*); repeat")
+    p.add_argument("--token-file", help="github proxy: file holding a GitHub token, for the API's higher rate limit")
     p.add_argument("--member", action="append", help="group: a member repository; repeat, in lookup order")
     p.set_defaults(fn=cmd_repo_create)
     repo.add_parser("list").set_defaults(fn=cmd_repo_list)

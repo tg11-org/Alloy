@@ -51,6 +51,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     from .snap import SnapProxy
 
     snap_proxy = SnapProxy(repo, proxy, upstream_transport)
+    from .github import GithubProxy
+
+    github_proxy = GithubProxy(repo, upstream_transport)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -85,6 +88,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         await hf_proxy.close()
         await pypi_proxy.close()
         await snap_proxy.close()
+        await github_proxy.close()
 
     app = FastAPI(title="Alloy", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.repo = repo
@@ -720,6 +724,60 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             return await pypi_file(request, r, parts[0], rest)
         raise NotFound(f"no {path}; the index is at /pypi/{repository}/simple/")
 
+    # --- GitHub Releases proxy ---------------------------------------------------------------
+    def github_repo(name: str, request: Request):
+        row = repo.db.connect().execute("SELECT * FROM repositories WHERE name=? AND format='github'", (name,)).fetchone()
+        if row is None or row["id"] not in pypi_readable(request):
+            raise NotFound(f"no GitHub Releases repository {name}")
+        return row
+
+    @app.get("/github/{repository}/", response_class=HTMLResponse)
+    @app.get("/github/{repository}", response_class=HTMLResponse)
+    def github_page(request: Request, repository: str):
+        r = github_repo(repository, request)
+        s = github_proxy.settings(r)
+        return templates.TemplateResponse(request, "github.html", {
+            "r": dict(r), "upstream": s["upstream"], "allow": s["allow"], "max_file_bytes": s["max_file"],
+            "token": bool(s["token_file"]), "releases": github_proxy.cached_releases(r)})
+
+    @app.get("/github/{repository}/api/repos/{owner}/{name}/releases")
+    async def github_api_list(request: Request, repository: str, owner: str, name: str, page: int = 1,
+                              per_page: int = 30):
+        from .github import check_project
+
+        r = github_repo(repository, request)
+        check_project(owner, name)
+        github_proxy.allowed(r, owner, name)
+        page, per_page = max(1, min(page, 100)), max(1, min(per_page, 100))
+        data, note = await github_proxy.api(r, owner, name, "list", page, per_page)
+        if not isinstance(data, list):
+            raise UpstreamError("GitHub API sent an unexpected answer")
+        return JSONResponse([github_proxy.rewrite_release(r, owner, name, x) for x in data],
+                            headers={"X-Alloy-Cache": note})
+
+    @app.get("/github/{repository}/api/repos/{owner}/{name}/releases/latest")
+    @app.get("/github/{repository}/api/repos/{owner}/{name}/releases/tags/{tag}")
+    async def github_api_one(request: Request, repository: str, owner: str, name: str, tag: str | None = None):
+        from .github import check_project, check_seg
+
+        r = github_repo(repository, request)
+        check_project(owner, name)
+        github_proxy.allowed(r, owner, name)
+        data, note = await github_proxy.api(r, owner, name, "tags/" + check_seg("tag", tag) if tag else "latest")
+        return JSONResponse(github_proxy.rewrite_release(r, owner, name, data), headers={"X-Alloy-Cache": note})
+
+    @app.get("/github/{repository}/{owner}/{name}/releases/download/{tag}/{asset}")
+    async def github_asset(request: Request, repository: str, owner: str, name: str, tag: str, asset: str):
+        return await github_proxy.asset(github_repo(repository, request), owner, name, tag, asset)
+
+    @app.get("/github/{repository}/{owner}/{name}/releases/latest/download/{asset}")
+    async def github_latest(request: Request, repository: str, owner: str, name: str, asset: str):
+        return await github_proxy.latest_asset(github_repo(repository, request), owner, name, asset)
+
+    @app.get("/github/{repository}/{owner}/{name}/archive/refs/tags/{tag_file}")
+    async def github_archive(request: Request, repository: str, owner: str, name: str, tag_file: str):
+        return await github_proxy.archive(github_repo(repository, request), owner, name, tag_file)
+
     @app.get("/healthz")
     def healthz():
         repo.db.connect().execute("SELECT 1")
@@ -747,7 +805,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         ).fetchall()
         rows = [r for r in rows if r["repo_id"] in readable]
         apt_repos = [dict(r) for r in conn.execute(
-            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap')"
+            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github')"
             " ORDER BY format, type, name")
             if r["id"] in readable]
         for a in apt_repos:

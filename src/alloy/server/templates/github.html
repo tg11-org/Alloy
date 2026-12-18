@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}github / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+{% set base = public_url ~ "/github/" ~ r.name %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">GitHub Releases proxy</span></h1>
+<p class="muted">Caching proxy for release downloads from <code>{{ upstream }}</code>. Release assets up to
+{{ (max_file_bytes / 1048576) | round | int }} MiB are kept here after the first download; bigger ones are a redirect to GitHub.
+Before keeping a file, Alloy checks it against the SHA-256 digest GitHub publishes for that asset, and sends it as
+<code>X-Alloy-SHA256</code>.
+{% if allow %}This repository only mirrors {% for a in allow %}<code>{{ a }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}</p>
+
+<h2>Use it</h2>
+<p class="muted">Put <code>{{ base }}</code> where a download URL says <code>https://github.com</code>:</p>
+{% filter code("sh") %}# https://github.com/OWNER/PROJECT/releases/download/TAG/FILE becomes
+curl -fLO {{ base }}/OWNER/PROJECT/releases/download/TAG/FILE
+
+# the newest release (a redirect to its tagged URL)
+curl -fLO {{ base }}/OWNER/PROJECT/releases/latest/download/FILE
+
+# source archive of a tag
+curl -fLO {{ base }}/OWNER/PROJECT/archive/refs/tags/TAG.tar.gz{% endfilter %}
+<p class="muted">Update checkers can read the release list through Alloy too. It is the GitHub API's own JSON, with
+<code>browser_download_url</code> pointing here:</p>
+{% filter code("sh") %}curl -fsS {{ base }}/api/repos/OWNER/PROJECT/releases/latest
+curl -fsS {{ base }}/api/repos/OWNER/PROJECT/releases/tags/TAG
+curl -fsS "{{ base }}/api/repos/OWNER/PROJECT/releases?per_page=10"{% endfilter %}
+{% if not token %}<p class="muted small">This server asks the GitHub API without a token, which GitHub limits to 60
+requests an hour. Answers are cached, so that is usually enough.</p>{% endif %}
+
+<h2>Cached so far</h2>
+<div class="panel"><table>
+  <tr><th>Project</th><th>Release</th><th>Files</th></tr>
+  {% for g in releases %}<tr><td><strong>{{ g.project }}</strong></td><td><span class="pill">{{ g.tag }}</span></td>
+    <td>{% for f in g.files %}<a href="{{ f.href }}">{{ f.name }}</a> <span class="muted">{{ f.size | filesize }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
+  {% else %}<tr><td colspan="3" class="muted">Nothing downloaded through this repository yet.</td></tr>{% endfor %}
+</table></div>
+<p class="muted"><a href="/browse/{{ r.name | urlencode }}/">All cached files</a></p>
+{% endblock %}

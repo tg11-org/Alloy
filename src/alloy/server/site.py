@@ -17,7 +17,7 @@ from fastapi.templating import Jinja2Templates
 from .. import __version__
 from .. import metadata as md
 from ..config import Config
-from .service import Repository
+from .service import DEFAULT_UPSTREAMS, Repository
 
 log = logging.getLogger("alloy")
 HERE = Path(__file__).parent
@@ -116,7 +116,7 @@ def register(app: FastAPI, templates: Jinja2Templates, repo: Repository, cfg: Co
         out = []
         for r in repo.db.connect().execute(
                 "SELECT name, format, config FROM repositories WHERE type='proxy' AND visibility='public' ORDER BY format, name"):
-            up = json.loads(r["config"] or "{}").get("upstream") or {"hf": "https://huggingface.co", "pypi": "https://pypi.org/simple"}.get(r["format"], "")
+            up = json.loads(r["config"] or "{}").get("upstream") or DEFAULT_UPSTREAMS.get(r["format"], "")
             out.append({"name": r["name"], "format": r["format"], "upstream": up,
                         "host": urllib.parse.urlsplit(up).hostname or up})
         return out

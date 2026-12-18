@@ -1,3 +1,12 @@
+## 0.14.0 — 2026-12-18
+
+**GitHub Releases proxy.** A new `github` proxy format caches release downloads: put
+`https://alloy.tg11.org/github/<repo>` where a URL says `https://github.com`. Assets up to 512 MiB are kept after the
+first download, and only once they match the SHA-256 digest GitHub publishes for them; bigger ones redirect to
+GitHub. `releases/latest/download/<file>` redirects to the newest tag, source archives of tags are cached too, and
+the GitHub API's release JSON is served (cached, with download links pointing at Alloy) for update checkers.
+`alloy repo create github --type proxy --format github [--allow OWNER/*] [--token-file F]`. See the new GitHub guide.
+
 ## 0.13.0 — 2026-12-17
 
 **Big releases get through Cloudflare.** Cloudflare drops any request over 100 MB, so publishing a ~280 MB release

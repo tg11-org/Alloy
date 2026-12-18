@@ -95,6 +95,10 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
                 href = base + "simple/" + quote(c["path"][7:-5]) + "/"  # cached as JSON, served as the index page
             if r["format"] == "snap" and c["path"].startswith("info/") and c["path"].endswith(".json"):
                 href = base + c["path"][:-5]
+            if r["format"] == "github":
+                from .github import browse_href
+
+                href = browse_href(r, c["path"])
             out.append((c["path"], c["size"], c["fetched"], href))
     return out
 
