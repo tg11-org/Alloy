@@ -1,3 +1,9 @@
+## 0.17.1 — 2026-12-18
+
+**HEAD requests work.** Every page and download now answers `HEAD` (`curl -I`, link checkers, download managers
+asking for a file's size) instead of `405 Method Not Allowed`. A `HEAD` for a file a proxy hasn't cached yet
+fetches it into the cache, as a `GET` would.
+
 ## 0.17.0 — 2026-12-18
 
 **npm repositories.** A registry at `/npm/<repo>/` for npm, pnpm, Yarn and Bun: hosted repositories take

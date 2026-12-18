@@ -1359,6 +1359,13 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         return templates.TemplateResponse(request, "cli_done.html",
                                           {"approved": decision == "approve", "client_name": row["client_name"]})
 
+    # Every GET route answers HEAD too (link checkers, `curl -I`, download managers asking for the size).
+    # FastAPI routes only take the methods they list; uvicorn leaves the body out of a HEAD answer.
+    from fastapi.routing import APIRoute
+
+    for route in app.router.routes:
+        if isinstance(route, APIRoute) and "GET" in route.methods:
+            route.methods.add("HEAD")
     return app
 
 
