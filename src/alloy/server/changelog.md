@@ -1,3 +1,13 @@
+## 0.17.1 — 2026-12-18
+
+**HEAD requests work.** Every page and download now answers `HEAD` (`curl -I`, link checkers, download managers
+asking for a file's size) instead of `405 Method Not Allowed`. A `HEAD` for a file a proxy hasn't cached yet
+fetches it into the cache, as a `GET` would.
+
+**The server as a fallback for S3/R2.** While the bucket is unreachable, publishing still works: the file stays on
+the server's disk and is uploaded when the bucket is back (`s3_fallback`, on by default; `alloy storage status`
+shows the queue). `local_cache_bytes = 0` keeps every file on the server too, so downloads never depend on the bucket.
+
 ## 0.17.0 — 2026-12-18
 
 **npm repositories.** A registry at `/npm/<repo>/` for npm, pnpm, Yarn and Bun: hosted repositories take

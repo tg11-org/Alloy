@@ -78,6 +78,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                     await asyncio.to_thread(repo.write_ssh_keys)  # drops expired keys; logs its own errors
                     await asyncio.to_thread(app.state.uploads.cleanup)  # unfinished uploads older than a day
                     try:
+                        up, left = await asyncio.to_thread(repo.storage.flush_pending)
+                        if up or left:
+                            log.info("object storage: uploaded %d queued files, %d still queued", up, left)
                         n, freed = await asyncio.to_thread(repo.storage.prune_local)
                         if n:
                             log.info("blob cache: dropped %d local copies (%d bytes); the bucket keeps them", n, freed)
@@ -1359,6 +1362,13 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         return templates.TemplateResponse(request, "cli_done.html",
                                           {"approved": decision == "approve", "client_name": row["client_name"]})
 
+    # Every GET route answers HEAD too (link checkers, `curl -I`, download managers asking for the size).
+    # FastAPI routes only take the methods they list; uvicorn leaves the body out of a HEAD answer.
+    from fastapi.routing import APIRoute
+
+    for route in app.router.routes:
+        if isinstance(route, APIRoute) and "GET" in route.methods:
+            route.methods.add("HEAD")
     return app
 
 
