@@ -28,6 +28,7 @@ from .accounts import Accounts, LoginFailed, SESSION_COOKIE, STATE_COOKIE, can_r
     readable_repo_ids, safe_next, User
 from .apt import UpstreamError
 from .service import AlloyError, Forbidden, NotFound, Repository, Upload
+from .storage import StorageUnavailable
 
 log = logging.getLogger("alloy")
 HERE = Path(__file__).parent
@@ -73,6 +74,12 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                     await asyncio.to_thread(repo.refresh_export)  # backstop; logs its own errors
                     await asyncio.to_thread(repo.write_ssh_keys)  # drops expired keys; logs its own errors
                     await asyncio.to_thread(app.state.uploads.cleanup)  # unfinished uploads older than a day
+                    try:
+                        n, freed = await asyncio.to_thread(repo.storage.prune_local)
+                        if n:
+                            log.info("blob cache: dropped %d local copies (%d bytes); the bucket keeps them", n, freed)
+                    except Exception:
+                        log.exception("blob cache prune failed")
                     try:
                         n, freed = await asyncio.to_thread(proxy.prune)
                         if n:
@@ -160,6 +167,19 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     def check_readable(request: Request, package: str, authorization: str | None = None) -> None:
         check_package_readable(repo.db.connect(), viewer(request), package, optional_principal(authorization))
+
+    def serve_blob(sha256: str, media_type: str = "application/octet-stream", headers: dict | None = None,
+                   filename: str | None = None):
+        try:
+            return repo.storage.serve(sha256, media_type, headers, filename)
+        except FileNotFoundError:
+            raise NotFound("file missing from storage") from None
+
+    @app.exception_handler(StorageUnavailable)
+    async def storage_error(request: Request, exc: StorageUnavailable):
+        log.error("%s", exc)
+        return JSONResponse({"error": "object storage is unavailable; try again shortly"}, status_code=503,
+                            headers={"Retry-After": "30"})
 
     @app.exception_handler(AlloyError)
     async def alloy_error(request: Request, exc: AlloyError):
@@ -327,14 +347,11 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     @app.get("/files/{package}/{version}/{name}")
     def download(request: Request, package: str, version: str, name: str, authorization: str | None = Header(None)):
         check_readable(request, package, authorization)
-        a, path = repo.asset(package, version, name)
-        if not path.is_file():
-            raise NotFound("file missing from storage")
+        a, _ = repo.asset(package, version, name)
+        resp = serve_blob(a["sha256"], filename=name,
+                          headers={"Cache-Control": "public, max-age=31536000, immutable", "X-Alloy-SHA256": a["sha256"]})
         repo.count_download(a["pid"], a["vid"])
-        return FileResponse(
-            path, filename=name, media_type="application/octet-stream",
-            headers={"Cache-Control": "public, max-age=31536000, immutable", "X-Alloy-SHA256": a["sha256"]},
-        )
+        return resp
 
     # --- apt -------------------------------------------------------------------------
     # Every active apt key, back to back: during a rollover the old and the new key are both here, and
@@ -476,11 +493,11 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             return Response(body, media_type=ctype, headers={"Cache-Control": "public, max-age=60"})
         if parts[0] == "pool":
             found = repo.apt.pool_file(r["id"], path)
-            if found is None or not found[1].is_file():
+            if found is None:
                 raise NotFound(f"no {path}")
-            return FileResponse(found[1], media_type="application/vnd.debian.binary-package",
-                                headers={"Cache-Control": "public, max-age=31536000, immutable",
-                                         "X-Alloy-SHA256": found[0]["sha256"]})
+            return await asyncio.to_thread(
+                serve_blob, found[0]["sha256"], "application/vnd.debian.binary-package",
+                {"Cache-Control": "public, max-age=31536000, immutable", "X-Alloy-SHA256": found[0]["sha256"]})
         raise NotFound(f"no {path}")
 
     # --- snap ------------------------------------------------------------------------
@@ -701,10 +718,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             if f["core_metadata"] is None:
                 raise NotFound(f"no metadata for {f['filename']}")
             return Response(bytes(f["core_metadata"]), media_type="text/plain; charset=utf-8", headers=immutable)
-        p = repo.storage.path(f["sha256"])
-        if not p.is_file():
-            raise NotFound("file missing from storage")
-        return FileResponse(p, media_type="application/octet-stream", headers={**immutable, "X-Alloy-SHA256": f["sha256"]})
+        return await asyncio.to_thread(serve_blob, f["sha256"], "application/octet-stream",
+                                       {**immutable, "X-Alloy-SHA256": f["sha256"]})
 
     @app.get("/pypi/{repository}/{path:path}")
     async def pypi_get(request: Request, repository: str, path: str):

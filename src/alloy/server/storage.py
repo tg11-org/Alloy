@@ -1,26 +1,53 @@
-"""Content-addressed blob store on local disk (S3-compatible later)."""
+"""Content-addressed blob store: local disk, or an S3-compatible bucket (Cloudflare R2, Backblaze B2, AWS S3).
+
+Blobs are named by SHA-256. Both backends keep files on local disk under <data_dir>/blobs/sha256/ab/cd/<sha256>:
+for "local" that is the store itself; for "s3" it is a cache in front of the bucket, trimmed to
+`local_cache_bytes` (least recently served first, only blobs the bucket is confirmed to hold, never a file that
+the export tree hard-links).
+
+Downloads go through serve(): a file on local disk is sent from there. With S3 and `s3_redirect` on, a blob that
+isn't on local disk is a redirect to the bucket (a presigned URL, or `s3_public_url` for a public bucket), so the
+server's disk and bandwidth stay out of it; the client still checks the hash it got from the signed manifest or
+index. With `s3_redirect` off, Alloy fetches the blob into its cache and sends it.
+"""
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import tempfile
 from pathlib import Path
 from typing import BinaryIO
+from urllib.parse import quote
+
+log = logging.getLogger("alloy.storage")
 
 
 class TooLarge(Exception):
     pass
 
 
+class StorageUnavailable(Exception):
+    pass
+
+
+def _check(sha256: str) -> str:
+    if len(sha256) != 64 or any(c not in "0123456789abcdef" for c in sha256):
+        raise ValueError("bad sha256")
+    return sha256
+
+
 class LocalStorage:
+    kind = "local"
+
     def __init__(self, root: Path):
         self.root = Path(root)
         (self.root / "tmp").mkdir(parents=True, exist_ok=True)
 
     def path(self, sha256: str) -> Path:
-        if len(sha256) != 64 or any(c not in "0123456789abcdef" for c in sha256):
-            raise ValueError("bad sha256")
+        """Where the blob is (or would be) on local disk. No network access."""
+        _check(sha256)
         return self.root / "sha256" / sha256[:2] / sha256[2:4] / sha256
 
     def put(self, stream: BinaryIO, max_bytes: int) -> tuple[str, int]:
@@ -48,11 +75,15 @@ class LocalStorage:
             else:
                 os.chmod(tmp, 0o644)
                 os.replace(tmp, dest)
+            self._after_put(digest, dest)
             return digest, size
         except BaseException:
             if os.path.exists(tmp):
                 os.unlink(tmp)
             raise
+
+    def _after_put(self, digest: str, local: Path) -> None:
+        pass
 
     def exists(self, sha256: str) -> bool:
         return self.path(sha256).is_file()
@@ -61,3 +92,233 @@ class LocalStorage:
         p = self.path(sha256)
         if p.exists():
             p.unlink()
+
+    def ensure_local(self, sha256: str) -> Path:
+        """The blob on local disk, fetched first if it only lives in the bucket. The path may not exist if
+        the blob is missing everywhere; callers check."""
+        return self.path(sha256)
+
+    def serve(self, sha256: str, media_type: str = "application/octet-stream", headers: dict | None = None,
+              filename: str | None = None):
+        """A response for downloading the blob. Blocking (may fetch from the bucket): call it in a thread from
+        async code. Raises FileNotFoundError when the blob is gone."""
+        from fastapi.responses import FileResponse
+
+        p = self.path(sha256)
+        if not p.is_file():
+            raise FileNotFoundError(sha256)
+        return FileResponse(p, media_type=media_type, headers=headers, filename=filename)
+
+    def local_files(self):
+        base = self.root / "sha256"
+        if base.is_dir():
+            for p in base.rglob("*"):
+                if p.is_file() and len(p.name) == 64:
+                    yield p
+
+    def prune_local(self) -> tuple[int, int]:
+        return 0, 0
+
+    def status(self) -> dict:
+        n = size = 0
+        for p in self.local_files():
+            n += 1
+            size += p.stat().st_size
+        return {"backend": self.kind, "local_files": n, "local_bytes": size}
+
+
+class S3Storage(LocalStorage):
+    kind = "s3"
+
+    def __init__(self, root: Path, client, bucket: str, prefix: str = "", public_url: str = "",
+                 redirect: bool = True, presign_seconds: int = 3600, local_cache_bytes: int = 10 * 1024**3):
+        super().__init__(root)
+        self.client = client
+        self.bucket = bucket
+        self.prefix = prefix.strip("/") + "/" if prefix.strip("/") else ""
+        self.public_url = public_url.rstrip("/")
+        self.redirect = redirect
+        self.presign_seconds = presign_seconds
+        self.local_cache_bytes = local_cache_bytes
+
+    def key(self, sha256: str) -> str:
+        _check(sha256)
+        return f"{self.prefix}sha256/{sha256[:2]}/{sha256[2:4]}/{sha256}"
+
+    def remote_exists(self, sha256: str) -> bool:
+        try:
+            self.client.head_object(Bucket=self.bucket, Key=self.key(sha256))
+            return True
+        except Exception as e:
+            if _not_found(e):
+                return False
+            raise StorageUnavailable(f"object storage: {e}") from None
+
+    def upload(self, sha256: str, local: Path) -> None:
+        try:
+            self.client.upload_file(str(local), self.bucket, self.key(sha256), ExtraArgs={
+                "ContentType": "application/octet-stream", "Metadata": {"sha256": sha256}})
+        except Exception as e:
+            raise StorageUnavailable(f"could not upload to object storage: {e}") from None
+
+    def _after_put(self, digest: str, local: Path) -> None:
+        if not self.remote_exists(digest):
+            self.upload(digest, local)
+        self._touch(local)
+
+    def exists(self, sha256: str) -> bool:
+        return self.path(sha256).is_file() or self.remote_exists(sha256)
+
+    def delete(self, sha256: str) -> None:
+        super().delete(sha256)
+        try:
+            self.client.delete_object(Bucket=self.bucket, Key=self.key(sha256))
+        except Exception as e:
+            if not _not_found(e):
+                log.warning("could not delete %s from object storage: %s", sha256, e)
+
+    def ensure_local(self, sha256: str) -> Path:
+        p = self.path(sha256)
+        if p.is_file():
+            return p
+        p.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=self.root / "tmp")
+        os.close(fd)
+        try:
+            try:
+                self.client.download_file(self.bucket, self.key(sha256), tmp)
+            except Exception as e:
+                if _not_found(e):
+                    return p
+                raise StorageUnavailable(f"could not fetch from object storage: {e}") from None
+            h = hashlib.sha256()
+            with open(tmp, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            if h.hexdigest() != sha256:
+                log.error("object storage returned wrong bytes for %s; not using them", sha256)
+                return p
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, p)
+            return p
+        finally:
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+
+    def url(self, sha256: str, filename: str | None = None) -> str:
+        if self.public_url:
+            return f"{self.public_url}/{quote(self.key(sha256))}"
+        params = {"Bucket": self.bucket, "Key": self.key(sha256)}
+        if filename:
+            params["ResponseContentDisposition"] = f"attachment; filename*=UTF-8''{quote(filename)}"
+        return self.client.generate_presigned_url("get_object", Params=params, ExpiresIn=self.presign_seconds)
+
+    def serve(self, sha256: str, media_type: str = "application/octet-stream", headers: dict | None = None,
+              filename: str | None = None):
+        from fastapi.responses import FileResponse, Response
+
+        p = self.path(sha256)
+        if not p.is_file():
+            if self.redirect:
+                if not self.remote_exists(sha256):
+                    raise FileNotFoundError(sha256)
+                h = {k: v for k, v in (headers or {}).items() if k.lower() == "x-alloy-sha256"}
+                h["Location"] = self.url(sha256, filename)
+                h["Cache-Control"] = "private, max-age=60"
+                return Response(status_code=302, headers=h)
+            p = self.ensure_local(sha256)
+            if not p.is_file():
+                raise FileNotFoundError(sha256)
+        self._touch(p)
+        return FileResponse(p, media_type=media_type, headers=headers, filename=filename)
+
+    @staticmethod
+    def _touch(p: Path) -> None:
+        """Mark as recently used (atime is unreliable under relatime/noatime, so use mtime)."""
+        try:
+            os.utime(p)
+        except OSError:
+            pass
+
+    def push(self) -> tuple[int, int]:
+        """Upload every local blob the bucket lacks (moving an existing server to S3). (uploaded, checked)."""
+        up = checked = 0
+        for p in self.local_files():
+            checked += 1
+            if not self.remote_exists(p.name):
+                self.upload(p.name, p)
+                up += 1
+        return up, checked
+
+    def prune_local(self) -> tuple[int, int]:
+        """Trim the local cache to local_cache_bytes, least recently used first. (files removed, bytes freed)."""
+        files = []
+        total = 0
+        for p in self.local_files():
+            st = p.stat()
+            total += st.st_size
+            files.append((st.st_mtime, st.st_size, st.st_nlink, p))
+        if total <= self.local_cache_bytes:
+            return 0, 0
+        files.sort()
+        n = freed = 0
+        for _, size, nlink, p in files:
+            if total <= self.local_cache_bytes:
+                break
+            if nlink > 1:  # hard-linked by the export tree: deleting frees nothing
+                continue
+            try:
+                if not self.remote_exists(p.name):
+                    self.upload(p.name, p)  # never drop the only copy
+                    continue
+            except StorageUnavailable as e:
+                log.warning("local cache prune stopped: %s", e)
+                break
+            p.unlink()
+            total -= size
+            n += 1
+            freed += size
+        return n, freed
+
+    def status(self) -> dict:
+        d = super().status()
+        d.update(bucket=self.bucket, prefix=self.prefix, redirect=self.redirect,
+                 local_cache_bytes=self.local_cache_bytes, public_url=self.public_url or None)
+        return d
+
+
+def _not_found(e: Exception) -> bool:
+    resp = getattr(e, "response", None)
+    if isinstance(resp, dict):
+        code = str(resp.get("Error", {}).get("Code", ""))
+        status = resp.get("ResponseMetadata", {}).get("HTTPStatusCode")
+        return code in ("404", "NoSuchKey", "NotFound") or status == 404
+    return isinstance(e, (FileNotFoundError, KeyError))
+
+
+def make_storage(cfg) -> LocalStorage:
+    s = cfg.storage
+    if s.backend == "local":
+        return LocalStorage(cfg.blob_dir)
+    if s.backend != "s3":
+        raise ValueError(f"[storage] backend must be 'local' or 's3', not {s.backend!r}")
+    if not s.s3_bucket:
+        raise ValueError("[storage] backend = 's3' needs s3_bucket")
+    try:
+        import boto3
+        from botocore.config import Config as BotoConfig
+    except ImportError:
+        raise ValueError("[storage] backend = 's3' needs boto3: pip install 'tg11-alloy[s3]'") from None
+    secret = s.s3_secret_access_key
+    if s.s3_secret_access_key_file:
+        secret = Path(s.s3_secret_access_key_file).read_text().strip()
+    kw = {"region_name": s.s3_region or None,
+          "config": BotoConfig(signature_version="s3v4", retries={"max_attempts": 5, "mode": "standard"})}
+    if s.s3_endpoint:
+        kw["endpoint_url"] = s.s3_endpoint
+    if s.s3_access_key_id:
+        kw["aws_access_key_id"] = s.s3_access_key_id
+        kw["aws_secret_access_key"] = secret
+    client = boto3.client("s3", **kw)
+    return S3Storage(cfg.blob_dir, client, s.s3_bucket, s.s3_prefix, s.s3_public_url, s.s3_redirect,
+                     s.s3_presign_seconds, s.local_cache_bytes)

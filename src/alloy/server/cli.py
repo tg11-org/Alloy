@@ -803,6 +803,9 @@ def cmd_backup(args):
         shutil.copytree(cfg.key_dir, dest / "keys", dirs_exist_ok=True)
         os.chmod(dest / "keys", 0o700)
     print(f"backup at {dest}: database + {copied} new blobs" + (" + online keys" if args.include_keys else ""))
+    if cfg.storage.backend == "s3":
+        print("  note: blobs live in the S3 bucket; this backup holds only the local cache of them. Back up the "
+              "bucket with your provider's tools (R2/B2 versioning or replication).")
 
 
 def cmd_restore(args):
@@ -826,11 +829,31 @@ def cmd_restore(args):
     bad = []
     for a in repo.db.connect().execute("SELECT DISTINCT sha256 FROM assets"):
         p = repo.storage.path(a["sha256"])
-        if not p.is_file() or crypto.sha256_hex(p.read_bytes()) != a["sha256"]:
+        if p.is_file():
+            if crypto.sha256_hex(p.read_bytes()) != a["sha256"]:
+                bad.append(a["sha256"])
+        elif not repo.storage.exists(a["sha256"]):  # S3: only in the bucket is fine
             bad.append(a["sha256"])
     if bad:
         sys.exit(f"restore finished but {len(bad)} blobs are missing or corrupt: {bad[:5]}")
     print("restore verified: database and every blob hash match")
+
+
+def cmd_storage(args):
+    repo = _repo(args)
+    st = repo.storage
+    if args.sub == "status":
+        for k, v in st.status().items():
+            print(f"{k:18} {v}")
+        return
+    if st.kind != "s3":
+        sys.exit("only for [storage] backend = \"s3\"")
+    if args.sub == "push":
+        up, checked = st.push()
+        print(f"{checked} local blobs checked, {up} uploaded to {st.bucket}")
+    elif args.sub == "prune-local":
+        n, freed = st.prune_local()
+        print(f"dropped {n} local copies ({freed} bytes); the bucket keeps them")
 
 
 def cmd_serve(args):
@@ -1098,6 +1121,12 @@ def build_parser() -> argparse.ArgumentParser:
     p = sub.add_parser("audit")
     p.add_argument("--limit", type=int, default=50)
     p.set_defaults(fn=cmd_audit)
+    storage = sub.add_parser("storage", help="blob storage (local disk or an S3/R2 bucket)").add_subparsers(
+        dest="sub", required=True)
+    storage.add_parser("status", help="backend, bucket and local cache size").set_defaults(fn=cmd_storage)
+    storage.add_parser("push", help="S3: upload every local blob the bucket lacks (after switching to S3)"
+                       ).set_defaults(fn=cmd_storage)
+    storage.add_parser("prune-local", help="S3: trim local copies to local_cache_bytes now").set_defaults(fn=cmd_storage)
     p = sub.add_parser("backup")
     p.add_argument("dest")
     p.add_argument("--include-keys", action="store_true")

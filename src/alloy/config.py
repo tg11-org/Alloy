@@ -41,6 +41,23 @@ class AccountsConfig:
 
 
 @dataclass
+class StorageConfig:
+    """[storage]: where blobs live. "local" (default) or "s3" (Cloudflare R2, Backblaze B2, AWS S3; needs boto3)."""
+    backend: str = "local"
+    s3_bucket: str = ""
+    s3_endpoint: str = ""                 # R2: https://<account id>.r2.cloudflarestorage.com
+    s3_region: str = "auto"
+    s3_prefix: str = ""
+    s3_access_key_id: str = ""
+    s3_secret_access_key: str = ""
+    s3_secret_access_key_file: str = ""
+    s3_public_url: str = ""               # public bucket / custom domain: redirect there instead of presigning
+    s3_redirect: bool = True              # downloads not on local disk: redirect to the bucket (else fetch + send)
+    s3_presign_seconds: int = 3600
+    local_cache_bytes: int = 10 * 1024**3  # local copies kept in front of the bucket
+
+
+@dataclass
 class RateLimitConfig:
     """[ratelimit]: token buckets per client IP and per token (alloy.server.ratelimit). Off by default."""
     enabled: bool = False
@@ -101,6 +118,7 @@ class Config:
     ssh_command: str = "/usr/bin/rrsync -ro /srv/alloy-export/current"
     accounts: AccountsConfig = field(default_factory=AccountsConfig)
     ratelimit: RateLimitConfig = field(default_factory=RateLimitConfig)
+    storage: StorageConfig = field(default_factory=StorageConfig)
 
     @property
     def db_path(self) -> Path:
@@ -139,6 +157,10 @@ def from_dict(raw: dict) -> Config:
     retention = raw.get("retention", {})
     if "data_dir" in storage:
         cfg.data_dir = Path(storage["data_dir"])
+    for k, f in StorageConfig.__dataclass_fields__.items():
+        if k in storage:
+            v = storage[k]
+            setattr(cfg.storage, k, bool(v) if k == "s3_redirect" else int(v) if f.type in ("int", int) else str(v))
     for k in ("public_url", "host", "port", "site_name", "max_upload_bytes", "trusted_proxies",
               "operator", "support_email", "security_email", "source_url", "docs_url"):
         if k in server:

@@ -54,9 +54,41 @@ lists them all with comments:
 | rsync SSH keys | `alloy ssh-keys list`, `alloy ssh-keys revoke ID`, `alloy ssh-keys write` |
 | Audit log | `alloy audit` |
 | Backups | `alloy backup DIR [--include-keys]`, `alloy restore DIR` |
+| Object storage | `alloy storage status`, `alloy storage push`, `alloy storage prune-local` |
 | Support messages | `alloy support list`, `alloy support close ID` |
 
 Every option is in the {doc}`command-line reference <cli>`.
+
+## Object storage (S3, Cloudflare R2)
+
+By default every published file lives under `/var/lib/alloy/blobs/`. With `[storage] backend = "s3"`, files go to an
+S3-compatible bucket instead, and local disk only keeps a cache of the most recently served ones
+(`local_cache_bytes`, 10 GiB). Cloudflare R2 suits Alloy well: it charges nothing for downloads.
+
+    pip install 'tg11-alloy[server,s3]'
+
+```toml
+[storage]
+backend = "s3"
+s3_bucket = "alloy-blobs"
+s3_endpoint = "https://<account id>.r2.cloudflarestorage.com"
+s3_access_key_id = "..."
+s3_secret_access_key_file = "/etc/alloy/s3-secret"
+```
+
+Every upload is written to the bucket before the publish succeeds. A download is sent from local disk if the file
+is there; otherwise the client gets a redirect to the bucket (a presigned URL valid for an hour, or `s3_public_url`
+for a public bucket or custom domain). Clients still check every file against the hash in the signed manifest, the
+apt index or the pip index, so the bucket is not trusted with integrity. `alloyctl` 0.16.0 and later drop their
+Alloy token on a redirect to another host; older versions send it along, which presigned URLs refuse, so set
+`s3_redirect = false` until clients are upgraded (Alloy then fetches the file into its cache and sends it).
+
+Moving an existing server: set the options, restart, run `alloy storage push` (uploads every local blob the bucket
+lacks), and check `alloy storage status`. The local copies are trimmed to `local_cache_bytes` once an hour, least
+recently used first, and only after the bucket is confirmed to hold them; files the export tree hard-links stay.
+`alloy backup` then only copies the local cache: back up the bucket with the provider's own tools.
+
+The proxy caches (apt, Hugging Face, PyPI, GitHub, npm) stay on local disk.
 
 ## Rate limits
 

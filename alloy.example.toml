@@ -16,6 +16,20 @@ trusted_proxies = ["127.0.0.1"]
 
 [storage]
 data_dir = "/var/lib/alloy"
+# Where published files (blobs) live: "local" (under data_dir) or "s3", an S3-compatible bucket such as
+# Cloudflare R2 (no download fees), Backblaze B2 or AWS S3. "s3" needs `pip install 'tg11-alloy[s3]'`.
+# Switching an existing server: set these, restart, then `alloy storage push` uploads the blobs it already has.
+backend = "local"
+# s3_bucket = "alloy-blobs"
+# s3_endpoint = "https://<account id>.r2.cloudflarestorage.com"
+# s3_region = "auto"
+# s3_prefix = ""
+# s3_access_key_id = "..."
+# s3_secret_access_key_file = "/etc/alloy/s3-secret"   # 0600 alloy:alloy
+# s3_public_url = ""            # a public bucket or custom domain: redirect there instead of presigned URLs
+# s3_redirect = true            # files not on local disk: redirect clients to the bucket (false: fetch and send)
+# s3_presign_seconds = 3600
+# local_cache_bytes = 10737418240   # local copies kept in front of the bucket (10 GiB)
 
 [signing]
 # Seconds. The server re-signs before half the lifetime is used up.

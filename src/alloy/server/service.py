@@ -15,7 +15,7 @@ from ..config import Config
 from ..keys import HybridKey
 from .auth import Principal
 from .db import Database
-from .storage import LocalStorage
+from .storage import make_storage
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
 VERSION_RE = re.compile(r"^[0-9A-Za-z][0-9A-Za-z.+_-]{0,63}$")
@@ -68,7 +68,7 @@ class Repository:
     def __init__(self, cfg: Config):
         self.cfg = cfg
         self.db = Database(cfg.db_path)
-        self.storage = LocalStorage(cfg.blob_dir)
+        self.storage = make_storage(cfg)
         self._sign_lock = threading.RLock()
         self._keys: dict[str, tuple[tuple, HybridKey]] = {}
         self._apt = None
@@ -597,7 +597,7 @@ class Repository:
 
         try:
             snap = export.snapshot(self.db.connect(), self.cfg.export_repositories)
-            return export.build(self.cfg.export_dir, snap, self.storage.path, self.cfg.export_keep_hours, force)
+            return export.build(self.cfg.export_dir, snap, self.storage.ensure_local, self.cfg.export_keep_hours, force)
         except Exception:
             if strict:
                 raise

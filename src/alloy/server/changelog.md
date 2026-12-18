@@ -1,3 +1,11 @@
+## 0.16.0 — 2026-12-18
+
+**S3 and Cloudflare R2 storage.** `[storage] backend = "s3"` keeps published files in an S3-compatible bucket
+(R2, B2, AWS) instead of the server's disk. Local disk becomes a cache of recently served files, trimmed to
+`local_cache_bytes`; other downloads redirect to the bucket, and clients still check every hash. `alloy storage
+status|push|prune-local`; `pip install 'tg11-alloy[s3]'`. **`alloyctl` no longer sends its token to another host
+when a download redirects** (it used to pass it along, which also broke presigned URLs).
+
 ## 0.15.0 — 2026-12-18
 
 **Rate limits.** With `[ratelimit] enabled = true`, Alloy limits reads per client IP (600 a minute, bursts of 300)
