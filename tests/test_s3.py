@@ -98,10 +98,43 @@ def test_public_url_and_missing_everywhere(s3):
         st.serve(digest)
 
 
-def test_bucket_down_is_503(s3):
+def test_bucket_down_is_503_without_fallback(s3):
+    s3.repo.storage.fallback = False
     s3.s3.down = True
     r = upload(s3.tc, s3.build, "misery-pack", "1.0.0", {"a.zip": b"x"})
     assert r.status_code == 503 and r.headers["retry-after"] == "30"
+
+
+def test_bucket_down_publish_queues_upload(s3):
+    st = s3.repo.storage
+    body = b"made while R2 was down"
+    s3.s3.down = True
+    r = upload(s3.tc, s3.build, "misery-pack", "1.0.0", {"a.zip": body})
+    assert r.status_code == 201, r.text
+    assert st.pending() == [sha(body)]
+    assert st.status()["pending_uploads"] == 1
+    # downloads work from the server's own copy meanwhile
+    r = s3.tc.get("/files/misery-pack/1.0.0/a.zip")
+    assert r.status_code == 200 and r.content == body
+    # still down: nothing lost, nothing pruned
+    st.local_cache_bytes = 1
+    assert st.flush_pending() == (0, 1)
+    st.prune_local()
+    assert st.path(sha(body)).is_file()
+    s3.s3.down = False
+    assert st.flush_pending() == (1, 0)
+    assert ("alloy", st.key(sha(body))) in s3.s3.objects
+    assert st.pending() == [] and not st.pending_file.exists()
+
+
+def test_full_local_mirror_never_prunes(s3):
+    st = s3.repo.storage
+    st.local_cache_bytes = 0
+    digest, _ = st.put(open(__file__, "rb"), 10**9)
+    os.utime(st.path(digest), (1, 1))
+    assert st.prune_local() == (0, 0)
+    assert st.path(digest).is_file()
+    assert "full local mirror" in str(st.status()["local_cache_bytes"])
 
 
 def test_wrong_bytes_from_bucket_rejected(s3):
@@ -155,8 +188,9 @@ def test_pypi_and_apt_files_redirect(s3):
 def test_config_and_factory(tmp_path):
     cfg = from_dict({"storage": {"data_dir": str(tmp_path), "backend": "s3", "s3_bucket": "b",
                                  "s3_endpoint": "https://acct.r2.cloudflarestorage.com", "s3_redirect": False,
-                                 "local_cache_bytes": 1024}})
+                                 "local_cache_bytes": 1024, "s3_fallback": False}})
     assert cfg.storage.backend == "s3" and cfg.storage.s3_redirect is False and cfg.storage.local_cache_bytes == 1024
+    assert cfg.storage.s3_fallback is False and from_dict({}).storage.s3_fallback is True
     assert make_storage(from_dict({"storage": {"data_dir": str(tmp_path)}})).kind == "local"
     with pytest.raises(ValueError):
         make_storage(from_dict({"storage": {"data_dir": str(tmp_path), "backend": "s3"}}))

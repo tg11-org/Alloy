@@ -29,7 +29,9 @@ backend = "local"
 # s3_public_url = ""            # a public bucket or custom domain: redirect there instead of presigned URLs
 # s3_redirect = true            # files not on local disk: redirect clients to the bucket (false: fetch and send)
 # s3_presign_seconds = 3600
-# local_cache_bytes = 10737418240   # local copies kept in front of the bucket (10 GiB)
+# local_cache_bytes = 10737418240   # local copies kept in front of the bucket (10 GiB); 0 = keep every file
+#                                   # locally too (full mirror: downloads keep working while the bucket is down)
+# s3_fallback = true            # bucket unreachable: publishes still succeed, files are uploaded later
 
 [signing]
 # Seconds. The server re-signs before half the lifetime is used up.

@@ -3,7 +3,11 @@
 Blobs are named by SHA-256. Both backends keep files on local disk under <data_dir>/blobs/sha256/ab/cd/<sha256>:
 for "local" that is the store itself; for "s3" it is a cache in front of the bucket, trimmed to
 `local_cache_bytes` (least recently served first, only blobs the bucket is confirmed to hold, never a file that
-the export tree hard-links).
+the export tree hard-links). `local_cache_bytes = 0` keeps every blob on local disk too: a full mirror, so
+downloads keep working from the server while the bucket is unreachable.
+
+With `s3_fallback` (the default), a publish still succeeds while the bucket is unreachable: the blob stays on local
+disk, is listed in blobs/pending-upload, and is uploaded on the next background pass (or `alloy storage push`).
 
 Downloads go through serve(): a file on local disk is sent from there. With S3 and `s3_redirect` on, a blob that
 isn't on local disk is a redirect to the bucket (a presigned URL, or `s3_public_url` for a public bucket), so the
@@ -119,6 +123,9 @@ class LocalStorage:
     def prune_local(self) -> tuple[int, int]:
         return 0, 0
 
+    def flush_pending(self) -> tuple[int, int]:
+        return 0, 0
+
     def status(self) -> dict:
         n = size = 0
         for p in self.local_files():
@@ -131,8 +138,14 @@ class S3Storage(LocalStorage):
     kind = "s3"
 
     def __init__(self, root: Path, client, bucket: str, prefix: str = "", public_url: str = "",
-                 redirect: bool = True, presign_seconds: int = 3600, local_cache_bytes: int = 10 * 1024**3):
+                 redirect: bool = True, presign_seconds: int = 3600, local_cache_bytes: int = 10 * 1024**3,
+                 fallback: bool = True):
         super().__init__(root)
+        self.fallback = fallback
+        self.pending_file = self.root / "pending-upload"
+        import threading
+
+        self._pending_lock = threading.Lock()
         self.client = client
         self.bucket = bucket
         self.prefix = prefix.strip("/") + "/" if prefix.strip("/") else ""
@@ -162,15 +175,63 @@ class S3Storage(LocalStorage):
             raise StorageUnavailable(f"could not upload to object storage: {e}") from None
 
     def _after_put(self, digest: str, local: Path) -> None:
-        if not self.remote_exists(digest):
-            self.upload(digest, local)
         self._touch(local)
+        try:
+            if not self.remote_exists(digest):
+                self.upload(digest, local)
+        except StorageUnavailable as e:
+            if not self.fallback:
+                raise
+            log.warning("object storage unreachable (%s); keeping %s on local disk, upload queued", e, digest)
+            self._pending_add(digest)
+
+    # --- uploads queued while the bucket was unreachable ------------------------------------------
+
+    def pending(self) -> list[str]:
+        try:
+            lines = self.pending_file.read_text().split()
+        except FileNotFoundError:
+            return []
+        return list(dict.fromkeys(x for x in lines if len(x) == 64))
+
+    def _pending_write(self, digests: list[str]) -> None:
+        if not digests:
+            self.pending_file.unlink(missing_ok=True)
+            return
+        tmp = self.pending_file.with_suffix(".tmp")
+        tmp.write_text("".join(d + "\n" for d in digests))
+        os.replace(tmp, self.pending_file)
+
+    def _pending_add(self, digest: str) -> None:
+        with self._pending_lock:
+            self._pending_write(self.pending() + [digest])
+
+    def _pending_drop(self, digest: str) -> None:
+        with self._pending_lock:
+            self._pending_write([d for d in self.pending() if d != digest])
+
+    def flush_pending(self) -> tuple[int, int]:
+        """Upload blobs queued while the bucket was down. (uploaded, still pending)."""
+        done = 0
+        for d in self.pending():
+            p = self.path(d)
+            try:
+                if p.is_file() and not self.remote_exists(d):
+                    self.upload(d, p)
+            except StorageUnavailable as e:
+                log.warning("queued uploads still waiting: %s", e)
+                break
+            self._pending_drop(d)
+            done += 1
+        return done, len(self.pending())
 
     def exists(self, sha256: str) -> bool:
         return self.path(sha256).is_file() or self.remote_exists(sha256)
 
     def delete(self, sha256: str) -> None:
         super().delete(sha256)
+        if sha256 in self.pending():
+            self._pending_drop(sha256)
         try:
             self.client.delete_object(Bucket=self.bucket, Key=self.key(sha256))
         except Exception as e:
@@ -251,7 +312,10 @@ class S3Storage(LocalStorage):
         return up, checked
 
     def prune_local(self) -> tuple[int, int]:
-        """Trim the local cache to local_cache_bytes, least recently used first. (files removed, bytes freed)."""
+        """Trim the local cache to local_cache_bytes, least recently used first. (files removed, bytes freed).
+        local_cache_bytes = 0 keeps everything (a full local mirror)."""
+        if self.local_cache_bytes <= 0:
+            return 0, 0
         files = []
         total = 0
         for p in self.local_files():
@@ -283,7 +347,8 @@ class S3Storage(LocalStorage):
     def status(self) -> dict:
         d = super().status()
         d.update(bucket=self.bucket, prefix=self.prefix, redirect=self.redirect,
-                 local_cache_bytes=self.local_cache_bytes, public_url=self.public_url or None)
+                 local_cache_bytes=self.local_cache_bytes or "0 (full local mirror)",
+                 public_url=self.public_url or None, fallback=self.fallback, pending_uploads=len(self.pending()))
         return d
 
 
@@ -321,4 +386,4 @@ def make_storage(cfg) -> LocalStorage:
         kw["aws_secret_access_key"] = secret
     client = boto3.client("s3", **kw)
     return S3Storage(cfg.blob_dir, client, s.s3_bucket, s.s3_prefix, s.s3_public_url, s.s3_redirect,
-                     s.s3_presign_seconds, s.local_cache_bytes)
+                     s.s3_presign_seconds, s.local_cache_bytes, s.s3_fallback)

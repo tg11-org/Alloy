@@ -54,7 +54,8 @@ class StorageConfig:
     s3_public_url: str = ""               # public bucket / custom domain: redirect there instead of presigning
     s3_redirect: bool = True              # downloads not on local disk: redirect to the bucket (else fetch + send)
     s3_presign_seconds: int = 3600
-    local_cache_bytes: int = 10 * 1024**3  # local copies kept in front of the bucket
+    local_cache_bytes: int = 10 * 1024**3  # local copies kept in front of the bucket; 0 = keep all (full mirror)
+    s3_fallback: bool = True              # bucket unreachable: publish anyway, keep the file locally, upload later
 
 
 @dataclass
@@ -162,7 +163,7 @@ def from_dict(raw: dict) -> Config:
     for k, f in StorageConfig.__dataclass_fields__.items():
         if k in storage:
             v = storage[k]
-            setattr(cfg.storage, k, bool(v) if k == "s3_redirect" else int(v) if f.type in ("int", int) else str(v))
+            setattr(cfg.storage, k, bool(v) if k in ("s3_redirect", "s3_fallback") else int(v) if f.type in ("int", int) else str(v))
     for k in ("public_url", "host", "port", "site_name", "max_upload_bytes", "trusted_proxies",
               "operator", "support_email", "security_email", "source_url", "docs_url"):
         if k in server:

@@ -871,6 +871,7 @@ def cmd_storage(args):
         sys.exit("only for [storage] backend = \"s3\"")
     if args.sub == "push":
         up, checked = st.push()
+        st.flush_pending()  # push uploaded everything, queued files included
         print(f"{checked} local blobs checked, {up} uploaded to {st.bucket}")
     elif args.sub == "prune-local":
         n, freed = st.prune_local()

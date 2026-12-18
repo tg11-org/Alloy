@@ -87,7 +87,15 @@ Alloy token on a redirect to another host; older versions send it along, which p
 Moving an existing server: set the options, restart, run `alloy storage push` (uploads every local blob the bucket
 lacks), and check `alloy storage status`. The local copies are trimmed to `local_cache_bytes` once an hour, least
 recently used first, and only after the bucket is confirmed to hold them; files the export tree hard-links stay.
+With `local_cache_bytes = 0` nothing is trimmed.
 `alloy backup` then only copies the local cache: back up the bucket with the provider's own tools.
+
+**When the bucket is down.** Downloads are sent from local disk whenever the file is there, so with
+`local_cache_bytes = 0` (keep every file locally: the server is a full mirror of the bucket) they never depend on
+the bucket. Publishing keeps working too (`s3_fallback = true`, the default): a file that can't be uploaded stays on
+local disk, is listed in `blobs/pending-upload`, and is uploaded on the next hourly pass or by `alloy storage push`.
+A queued file is never dropped from local disk before it is in the bucket. `alloy storage status` shows how many
+are waiting. With `s3_fallback = false`, a publish fails with 503 while the bucket is unreachable.
 
 The proxy caches (apt, Hugging Face, PyPI, GitHub, npm) stay on local disk.
 
