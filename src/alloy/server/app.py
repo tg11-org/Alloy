@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markdown_it import MarkdownIt
 
-from .. import __version__
+from .. import __version__, metadata as md
 from ..openpgp import armored_keyring, keyring
 from ..config import Config
 from . import admin, auth, browse, highlight, orgs, personal, site, sshkeys, uploads as uploads_mod
@@ -55,6 +55,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     from .github import GithubProxy
 
     github_proxy = GithubProxy(repo, upstream_transport)
+    from .npm import NpmProxy
+
+    npm_proxy = NpmProxy(repo, upstream_transport)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -96,6 +99,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         await pypi_proxy.close()
         await snap_proxy.close()
         await github_proxy.close()
+        await npm_proxy.close()
 
     app = FastAPI(title="Alloy", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.repo = repo
@@ -804,6 +808,211 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     async def github_archive(request: Request, repository: str, owner: str, name: str, tag_file: str):
         return await github_proxy.archive(github_repo(repository, request), owner, name, tag_file)
 
+    # --- npm ------------------------------------------------------------------------------------
+    def npm_repo(name: str, request: Request):
+        row = repo.db.connect().execute("SELECT * FROM repositories WHERE name=? AND format='npm'", (name,)).fetchone()
+        if row is None or row["id"] not in pypi_readable(request):
+            raise NotFound(f"no npm repository {name}")
+        return row
+
+    def npm_members(request: Request, r) -> list:
+        return browse.group_members(repo.db.connect(), r, pypi_readable(request))
+
+    def npm_token(request: Request) -> auth.Principal:
+        who = token_from(request.headers.get("authorization"))
+        if who is None:
+            raise NpmAuthNeeded("an Alloy token is needed: npm login, or //host/npm/<repo>/:_authToken=alloy_... in .npmrc")
+        return who
+
+    class NpmAuthNeeded(AlloyError):
+        status = 401
+
+    async def npm_packument(request: Request, r, package: str, abbreviated: bool):
+        """(body bytes, content type, cache note) from r, or for a group its first member that has the package."""
+        if r["type"] == "hosted":
+            doc = await asyncio.to_thread(repo.npm.packument, r, package)
+            if doc is None:
+                raise NotFound(f"no package {package} in {r['name']}")
+            return json.dumps(doc, separators=(",", ":")).encode(), "application/json", None
+        if r["type"] == "proxy":
+            return await npm_proxy.packument(r, package, abbreviated)
+        upstream_error = None
+        for m in npm_members(request, r):
+            try:
+                return await npm_packument(request, m, package, abbreviated)
+            except NotFound:
+                continue
+            except UpstreamError as e:
+                upstream_error = e
+        raise upstream_error or NotFound(f"no package {package} in any member of {r['name']}")
+
+    async def npm_tarball(request: Request, r, package: str, filename: str):
+        if r["type"] == "hosted":
+            row = repo.npm.tarball(r, package, filename)
+            if row is None:
+                raise NotFound(f"no {package}/-/{filename}")
+            return await asyncio.to_thread(serve_blob, row["sha256"], "application/octet-stream",
+                                           {"Cache-Control": "public, max-age=31536000, immutable",
+                                            "X-Alloy-SHA256": row["sha256"]})
+        if r["type"] == "proxy":
+            return await npm_proxy.tarball(r, package, filename)
+        upstream_error = None
+        for m in npm_members(request, r):
+            try:
+                return await npm_tarball(request, m, package, filename)
+            except NotFound:
+                continue
+            except UpstreamError as e:
+                upstream_error = e
+        raise upstream_error or NotFound(f"no {package}/-/{filename} in any member of {r['name']}")
+
+    def npm_first_proxy(request: Request, r):
+        if r["type"] == "proxy":
+            return r
+        if r["type"] == "group":
+            return next((m for m in npm_members(request, r) if m["type"] == "proxy"), None)
+        return None
+
+    @app.get("/npm/{repository}/", response_class=HTMLResponse)
+    @app.get("/npm/{repository}", response_class=HTMLResponse)
+    def npm_page(request: Request, repository: str):
+        r = npm_repo(repository, request)
+        members = [{"name": m["name"], "type": m["type"],
+                    "upstream": json.loads(m["config"] or "{}").get("upstream")} for m in npm_members(request, r)] \
+            if r["type"] == "group" else []
+        s = npm_proxy.settings(r)
+        return templates.TemplateResponse(request, "npm.html", {
+            "r": dict(r), "members": members, "upstream": s["upstream"], "max_file_bytes": s["max_file"],
+            "packages": repo.npm.summary(r["id"]) if r["type"] == "hosted" else [],
+            "cached": npm_proxy.cached_packages(r) if r["type"] == "proxy" else []})
+
+    @app.get("/npm/{repository}/{path:path}")
+    async def npm_get(request: Request, repository: str, path: str):
+        from . import npm as npm_mod
+
+        r = npm_repo(repository, request)
+        if path.startswith("-/"):
+            rest = path[2:]
+            if rest == "ping":
+                return {}
+            if rest == "whoami":
+                who = npm_token(request)
+                return {"username": who.user or who.name}
+            if rest.startswith("package/") and rest.endswith("/dist-tags"):
+                name = npm_mod.check_name(urllib.parse.unquote(rest[len("package/"):-len("/dist-tags")]))
+                body, _, _ = await npm_packument(request, r, name, True)
+                return json.loads(body).get("dist-tags", {})
+            if rest == "v1/search":
+                text = request.query_params.get("text", "")
+                size = max(1, min(int(request.query_params.get("size", "20") or 20), 250))
+                hosted = [r] if r["type"] == "hosted" else [m for m in npm_members(request, r) if m["type"] == "hosted"]
+                objects = [{"package": {"name": x["package"], "version": x["latest"], "description": x["description"],
+                                        "date": x["updated"]}, "score": {"final": 1}, "searchScore": 1}
+                           for h in hosted for x in repo.npm.search(h["id"], text, size)][:size]
+                prox = npm_first_proxy(request, r)
+                if prox is not None and len(objects) < size:
+                    try:
+                        up = await npm_proxy.forward(prox, "GET", "-/v1/search", None,
+                                                     params={"text": text, "size": size - len(objects)})
+                        if up.status_code == 200:
+                            objects += json.loads(up.body).get("objects", [])
+                    except (UpstreamError, ValueError):
+                        pass
+                return {"objects": objects, "total": len(objects), "time": md.iso(md.utcnow())}
+            raise NotFound(f"no {path}")
+        name, rest = npm_mod.split_path(path)
+        if not rest:
+            abbreviated = npm_mod.ABBREVIATED in (request.headers.get("accept") or "")
+            body, ctype, note = await npm_packument(request, r, name, abbreviated)
+            h = {"Cache-Control": "public, max-age=60", "Vary": "Accept, Authorization"}
+            if note:
+                h["X-Alloy-Cache"] = note
+            return Response(body, media_type=ctype, headers=h)
+        if len(rest) == 2 and rest[0] == "-":
+            return await npm_tarball(request, r, name, rest[1])
+        if len(rest) == 1:  # one version, or the version a dist-tag points at
+            body, _, _ = await npm_packument(request, r, name, False)
+            doc = json.loads(body)
+            v = (doc.get("dist-tags") or {}).get(rest[0], rest[0])
+            m = (doc.get("versions") or {}).get(v)
+            if m is None:
+                raise NotFound(f"no version {rest[0]} of {name}")
+            return JSONResponse(m)
+        raise NotFound(f"no {path}")
+
+    @app.put("/npm/{repository}/{path:path}")
+    async def npm_put(request: Request, repository: str, path: str):
+        from . import npm as npm_mod
+
+        r = npm_repo(repository, request)
+        raw = await request.body()
+        if len(raw) > cfg.max_upload_bytes * 4 // 3 + 1024**2:
+            raise npm_mod.PublishError("request too large")
+        try:
+            body = json.loads(raw or b"null")
+        except ValueError:
+            raise npm_mod.PublishError("body is not JSON") from None
+        if path.startswith("-/user/org.couchdb.user:"):
+            # `npm login`: any user name, the Alloy token as the password; npm keeps it as _authToken.
+            pw = body.get("password", "") if isinstance(body, dict) else ""
+            if token_from(f"Bearer {pw}") is None:
+                raise NpmAuthNeeded("log in with any user name and an Alloy token (alloy_...) as the password")
+            return JSONResponse({"ok": True, "id": "org.couchdb.user:" + str(body.get("name", "")), "token": pw},
+                                status_code=201)
+        who = npm_token(request)
+        if path.startswith("-/package/") and "/dist-tags/" in path:
+            name, _, tag = path[len("-/package/"):].rpartition("/dist-tags/")
+            name = npm_mod.check_name(urllib.parse.unquote(name))
+            if not isinstance(body, str):
+                raise npm_mod.PublishError("body must be the version, as a JSON string")
+            return await asyncio.to_thread(repo.npm.set_tag, who, repository, name, tag, body, client_ip(request))
+        name, rest = npm_mod.split_path(path)
+        if not isinstance(body, dict):
+            raise npm_mod.PublishError("body must be a package document")
+        if rest and rest[0] == "-rev":  # npm deprecate / unpublish write the whole document back
+            existing = await asyncio.to_thread(repo.npm.packument, r, name) if r["type"] == "hosted" else None
+            if existing and set(existing["versions"]) - set(body.get("versions") or {}):
+                raise npm_mod.PublishError("npm unpublish isn't supported; remove a version with "
+                                           "`alloy npm remove` on the server")
+        elif rest:
+            raise NotFound(f"no {path}")
+        return await asyncio.to_thread(repo.npm.publish, who, repository, name, body, client_ip(request))
+
+    @app.delete("/npm/{repository}/{path:path}")
+    async def npm_delete(request: Request, repository: str, path: str):
+        from . import npm as npm_mod
+
+        npm_repo(repository, request)
+        who = npm_token(request)
+        if path.startswith("-/package/") and "/dist-tags/" in path:
+            name, _, tag = path[len("-/package/"):].rpartition("/dist-tags/")
+            name = npm_mod.check_name(urllib.parse.unquote(name))
+            return await asyncio.to_thread(repo.npm.set_tag, who, repository, name, tag, None, client_ip(request))
+        raise npm_mod.PublishError("npm unpublish isn't supported; remove a version with `alloy npm remove` on the server")
+
+    @app.post("/npm/{repository}/-/npm/v1/security/{rest:path}")
+    async def npm_audit(request: Request, repository: str, rest: str):
+        r = npm_repo(repository, request)
+        body = await request.body()
+        if len(body) > 16 * 1024**2:
+            raise AlloyError("audit request too large")
+        prox = npm_first_proxy(request, r)
+        if prox is None:
+            return {}
+        h = {"Content-Type": request.headers.get("content-type", "application/json")}
+        if request.headers.get("content-encoding"):
+            h["Content-Encoding"] = request.headers["content-encoding"]
+        return await npm_proxy.forward(prox, "POST", f"-/npm/v1/security/{rest}", body, headers=h)
+
+    @app.delete("/v1/npm/{repository}/packages/{name:path}/versions/{version}")
+    def npm_remove(request: Request, repository: str, name: str, version: str,
+                   authorization: str | None = Header(None)):
+        who = token_from(authorization)
+        if who is None:
+            raise Forbidden("missing or invalid token")
+        repo.npm.remove(who, repository, name, version, client_ip(request))
+        return {"removed": f"{name}@{version}"}
+
     @app.get("/healthz")
     def healthz():
         repo.db.connect().execute("SELECT 1")
@@ -831,7 +1040,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         ).fetchall()
         rows = [r for r in rows if r["repo_id"] in readable]
         apt_repos = [dict(r) for r in conn.execute(
-            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github')"
+            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github', 'npm')"
             " ORDER BY format, type, name")
             if r["id"] in readable]
         for a in apt_repos:

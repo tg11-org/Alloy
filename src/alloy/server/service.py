@@ -24,10 +24,10 @@ CHANNEL_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 RESERVED = {"metadata", "packages", "files", "static", "admin", "api", "v1", "root", "timestamp", "keys"}
 REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt"), ("proxy", "hf"), ("group", "apt"), ("group", "hf"),
               ("hosted", "pypi"), ("proxy", "pypi"), ("group", "pypi"), ("proxy", "snap"),
-              ("proxy", "github")}
+              ("proxy", "github"), ("hosted", "npm"), ("proxy", "npm"), ("group", "npm")}
 # Where a new proxy repository points when no --upstream is given.
 DEFAULT_UPSTREAMS = {"hf": "https://huggingface.co", "pypi": "https://pypi.org/simple", "snap": "https://api.snapcraft.io",
-                     "github": "https://github.com"}
+                     "github": "https://github.com", "npm": "https://registry.npmjs.org"}
 
 
 class AlloyError(Exception):
@@ -73,6 +73,7 @@ class Repository:
         self._keys: dict[str, tuple[tuple, HybridKey]] = {}
         self._apt = None
         self._pypi = None
+        self._npm = None
 
     @property
     def apt(self):
@@ -91,6 +92,15 @@ class Repository:
 
             self._pypi = PypiService(self)
         return self._pypi
+
+    @property
+    def npm(self):
+        """npm hosted repositories (alloy.server.npm.NpmService)."""
+        if self._npm is None:
+            from .npm import NpmService
+
+            self._npm = NpmService(self)
+        return self._npm
 
     # --- keys ----------------------------------------------------------------------------
 
@@ -533,7 +543,8 @@ class Repository:
         for d in set(digests):
             if not conn.execute("SELECT 1 FROM assets WHERE sha256=?", (d,)).fetchone() and \
                     not conn.execute("SELECT 1 FROM apt_packages WHERE sha256=?", (d,)).fetchone() and \
-                    not conn.execute("SELECT 1 FROM pypi_files WHERE sha256=?", (d,)).fetchone():
+                    not conn.execute("SELECT 1 FROM pypi_files WHERE sha256=?", (d,)).fetchone() and \
+                    not conn.execute("SELECT 1 FROM npm_versions WHERE sha256=?", (d,)).fetchone():
                 self.storage.delete(d)
 
     def prune(self, keep: int | None = None, actor: str = "cli") -> list[str]:

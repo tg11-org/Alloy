@@ -1,3 +1,12 @@
+## 0.17.0 — 2026-12-18
+
+**npm repositories.** A registry at `/npm/<repo>/` for npm, pnpm, Yarn and Bun: hosted repositories take
+`npm publish` (`npm login` with an Alloy token as the password, or `_authToken` in `.npmrc`), with immutable
+versions, `npm dist-tag` (needs the promote right) and `npm deprecate`; a proxy caches registry.npmjs.org (package
+documents for a few minutes, tarballs for good); a group serves both from one URL, each package from the first
+member that has it, so a private name can't be taken over from the public registry. `npm audit` and `npm search`
+work through it. Token scopes now accept npm scopes (`publish:@tg11/*`). `alloy npm list|remove`.
+
 ## 0.16.0 — 2026-12-18
 
 **S3 and Cloudflare R2 storage.** `[storage] backend = "s3"` keeps published files in an S3-compatible bucket
@@ -8,7 +17,7 @@ when a download redirects** (it used to pass it along, which also broke presigne
 
 ## 0.15.0 — 2026-12-18
 
-**Rate limits.** With `[ratelimit] enabled = true`, Alloy limits reads per client IP (600 a minute, bursts of 300)
+**Rate limits.** With `[ratelimit] enabled = true`, Alloy limits reads per client IP (1,200 a minute, bursts of 600)
 or per API token (3,000 a minute), writes to 60 a minute, and sign-in, `alloyctl login` and the support form to 10 a
 minute per IP. Over the limit is a `429` with `Retry-After`. Admin tokens, `exempt_ips` and health checks are never
 limited, and requests without a real client IP are let through with a warning. Off by default.

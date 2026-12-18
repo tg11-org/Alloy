@@ -61,8 +61,8 @@ class StorageConfig:
 class RateLimitConfig:
     """[ratelimit]: token buckets per client IP and per token (alloy.server.ratelimit). Off by default."""
     enabled: bool = False
-    requests_per_minute: float = 600        # reads per client IP
-    burst: int = 300
+    requests_per_minute: float = 1200       # reads per client IP
+    burst: int = 600
     token_requests_per_minute: float = 3000  # reads per valid API token
     writes_per_minute: float = 60           # POST/PUT/PATCH/DELETE per IP or token
     signin_per_minute: float = 10           # sign-in, CLI login start and the support form, per IP
@@ -103,6 +103,8 @@ class Config:
     pypi_max_file_bytes: int = 512 * 1024**2
     # GitHub Releases proxy: release assets up to this size are cached; bigger ones redirect to GitHub.
     github_max_file_bytes: int = 512 * 1024**2
+    # npm proxy: tarballs up to this size are cached; bigger ones redirect to the upstream registry.
+    npm_max_file_bytes: int = 512 * 1024**2
     # Read-only export tree of public releases for rsync/SFTP (off while export_dir is unset).
     export_dir: Path | None = None
     export_repositories: list[str] = field(default_factory=list)
@@ -187,6 +189,9 @@ def from_dict(raw: dict) -> Config:
     gh = raw.get("github", {})
     if "max_file_bytes" in gh:
         cfg.github_max_file_bytes = int(gh["max_file_bytes"])
+    npm = raw.get("npm", {})
+    if "max_file_bytes" in npm:
+        cfg.npm_max_file_bytes = int(npm["max_file_bytes"])
     export = raw.get("export", {})
     if export.get("dir"):
         cfg.export_dir = Path(export["dir"])

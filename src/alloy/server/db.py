@@ -265,6 +265,32 @@ CREATE TABLE IF NOT EXISTS ssh_keys (
   expires TEXT,
   revoked INTEGER NOT NULL DEFAULT 0
 );
+-- npm hosted repositories: one row per published version, its tarball in the blob store.
+CREATE TABLE IF NOT EXISTS npm_versions (
+  id INTEGER PRIMARY KEY,
+  repository_id INTEGER NOT NULL REFERENCES repositories(id),
+  package TEXT NOT NULL,       -- e.g. left-pad or @scope/name
+  version TEXT NOT NULL,
+  manifest TEXT NOT NULL,      -- the version's package.json as published (JSON), dist.tarball rewritten on serve
+  readme TEXT NOT NULL DEFAULT '',
+  filename TEXT NOT NULL,      -- name-1.0.0.tgz
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  integrity TEXT NOT NULL,     -- sha512-<base64>, what npm checks
+  shasum TEXT NOT NULL,        -- sha1 hex, for old clients
+  deprecated TEXT,
+  published TEXT NOT NULL,
+  published_by TEXT NOT NULL,
+  UNIQUE (repository_id, package, version)
+);
+CREATE INDEX IF NOT EXISTS npm_versions_sha ON npm_versions (sha256);
+CREATE TABLE IF NOT EXISTS npm_tags (
+  repository_id INTEGER NOT NULL REFERENCES repositories(id),
+  package TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  version TEXT NOT NULL,
+  PRIMARY KEY (repository_id, package, tag)
+);
 """
 
 # Columns added to existing tables, by schema version.
@@ -286,7 +312,7 @@ MIGRATIONS = {
     ],
 }
 
-SCHEMA_VERSION = 9  # 8: pypi_files, 9: ssh_keys (new tables, no column changes)
+SCHEMA_VERSION = 10  # 8: pypi_files, 9: ssh_keys, 10: npm_versions + npm_tags (new tables, no column changes)
 
 
 class Database:
