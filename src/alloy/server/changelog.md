@@ -1,3 +1,16 @@
+## 0.18.0 — 2026-12-20
+
+**Webhooks.** A repository's owners and admins can have Alloy post to Discord, Slack or their own URL when
+something happens in it, like GitHub's repository webhooks: open **Webhooks** on the repository's Browse page
+(`/repos/<name>/webhooks`), paste a Discord channel webhook URL, and every publish shows up in the channel as a
+message with the version, files, who published it and a link. Events: publish, promote (a channel, npm dist-tag or
+apt distribution moved), delete and yank, for every hosted format (raw, apt, Python, npm), optionally only for
+packages matching a glob. A wheel and its sdist, or one .deb per architecture, become one message. Your own URL gets
+a JSON body signed with `X-Alloy-Signature-256` (HMAC-SHA256, like GitHub's). Failed deliveries are retried with
+backoff for about 7 hours; the page shows recent deliveries with a redeliver button, and a Discord webhook that was
+deleted on Discord's side is switched off. Webhooks only go to public addresses. Also `alloy webhook
+list|add|test|remove|enable|disable|deliveries` and `/v1/repositories/<name>/webhooks`. Schema 11 (new tables).
+
 ## 0.17.1 — 2026-12-18
 
 **HEAD requests work.** Every page and download now answers `HEAD` (`curl -I`, link checkers, download managers

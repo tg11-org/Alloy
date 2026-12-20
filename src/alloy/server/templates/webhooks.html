@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Webhooks · {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+<h1>Webhooks <span class="muted" style="font-weight:400">· <a href="{{ repo_url }}">{{ r.name }}</a></span></h1>
+<p class="muted">Post a message to Discord, Slack or your own URL when something is published in <strong>{{ r.name }}</strong>,
+like GitHub's repository webhooks. Messages for one version are sent once, a few seconds after the last upload of it.
+{% if r.visibility != "public" %}<strong>This repository is private:</strong> package names and versions go to wherever you point a webhook.{% endif %}</p>
+{% if not enabled %}<div class="notice error">Webhooks are turned off on this server (<code>[webhooks] enabled = false</code>); deliveries wait in the queue.</div>{% endif %}
+{% if msg %}<div class="notice">{{ msg }}</div>{% endif %}
+{% if err %}<div class="notice error">{{ err }}</div>{% endif %}
+{% if created and created.secret %}<div class="notice"><strong>Signing secret.</strong> Copy it now; it is not shown again.
+Check <code>X-Alloy-Signature-256</code> against it (HMAC-SHA256 of the body, like GitHub's <code>X-Hub-Signature-256</code>).
+<div class="secret" style="margin:10px 0">{{ created.secret }}</div></div>{% endif %}
+
+{% for h in hooks %}
+<div class="panel" id="hook-{{ h.id }}">
+  <h3 style="margin-top:0">{{ h.name or {"discord": "Discord", "slack": "Slack", "json": "JSON"}[h.kind] }}
+    <span class="pill {{ 'ok' if h.active else 'bad' }}">{{ 'active' if h.active else 'disabled' }}</span>
+    <span class="pill test">{{ h.kind }}</span>
+    {% if h.last_status %}<span class="pill {{ 'ok' if 200 <= h.last_status < 300 else 'bad' }}" title="last answer, {{ h.last_delivery }}">{{ h.last_status }}</span>{% endif %}</h3>
+  <p class="muted small"><code>{{ h.url_masked }}</code>{% if h.has_secret %} · signed{% endif %} · added {{ h.created[:10] }} by {{ h.created_by }}
+  {% if h.disabled_reason %}<br><strong>Disabled:</strong> {{ h.disabled_reason }}{% endif %}</p>
+  <form class="inline-form" method="post" action="/repos/{{ r.name }}/webhooks/{{ h.id }}">{% include "admin/_csrf.html" %}
+    <input type="hidden" name="action" value="save">
+    {% for e in events %}<label><input type="checkbox" name="events" value="{{ e }}" {% if e in h.events %}checked{% endif %}> {{ e }}</label>{% endfor %}
+    <input type="text" name="packages" value="{{ h.packages }}" placeholder="all packages" spellcheck="false" title="package glob, e.g. misery-*">
+    <button class="btn small" type="submit">Save</button></form>
+  <div class="inline-form" style="margin-top:8px">
+    {% for action, label, cls in [("test", "Send test", "btn ghost small"), ("disable" if h.active else "enable", "Disable" if h.active else "Enable", "btn ghost small"), ("delete", "Delete", "danger")] %}
+    <form method="post" action="/repos/{{ r.name }}/webhooks/{{ h.id }}" style="margin:0">{% include "admin/_csrf.html" %}
+      <input type="hidden" name="action" value="{{ action }}"><button class="{{ cls }}" type="submit">{{ label }}</button></form>
+    {% endfor %}
+  </div>
+  {% if h.deliveries %}<details style="margin-top:10px"><summary class="muted small">Recent deliveries</summary>
+  <table>
+    <tr><th>When</th><th>Event</th><th>Status</th><th>Answer</th><th></th></tr>
+    {% for d in h.deliveries %}<tr>
+      <td class="muted">{{ d.created[:16] | replace("T", " ") }}</td>
+      <td>{{ d.summary }}</td>
+      <td><span class="pill {{ 'ok' if d.status == 'delivered' else 'bad' if d.status == 'failed' else 'test' }}">{{ d.status }}</span>
+        {% if d.attempts > 1 %}<span class="muted small">{{ d.attempts }} tries</span>{% endif %}</td>
+      <td class="muted small">{{ d.response_status or '' }} {{ (d.error or '')[:120] }}</td>
+      <td>{% if d.status != 'pending' %}<form method="post" action="/repos/{{ r.name }}/webhooks/{{ h.id }}" style="margin:0">{% include "admin/_csrf.html" %}
+        <input type="hidden" name="action" value="redeliver"><input type="hidden" name="delivery" value="{{ d.id }}">
+        <button class="linkish" type="submit">redeliver</button></form>{% endif %}</td>
+    </tr>{% endfor %}
+  </table></details>{% endif %}
+</div>
+{% endfor %}
+
+{% if hooks | length < max_hooks %}
+<h2>Add a webhook</h2>
+{% if form_error %}<div class="notice error">{{ form_error }}</div>{% endif %}
+<div class="panel"><form class="stack" method="post" action="/repos/{{ r.name }}/webhooks">{% include "admin/_csrf.html" %}
+  <label>URL <input type="text" inputmode="url" name="url" required value="{{ form.url if form else '' }}" placeholder="https://discord.com/api/webhooks/…" spellcheck="false" style="width:100%"></label>
+  <p class="muted small" style="margin:0">Discord: channel settings → Integrations → Webhooks → New Webhook → Copy Webhook URL.
+  Slack: an incoming webhook URL. Anything else gets Alloy's JSON body.</p>
+  <label>Name (optional) <input type="text" name="label" value="{{ form.label if form else '' }}" placeholder="#releases" maxlength="64"></label>
+  <label>Kind <select name="kind"><option value="">pick from the URL</option>
+    {% for k in kinds %}<option {% if form and form.kind == k %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
+  <div>Events:
+    {% for e in events %}<label><input type="checkbox" name="events" value="{{ e }}"
+      {% if (form and e in form.events) or (not form and e in default_events) %}checked{% endif %}> {{ e }}</label>{% endfor %}</div>
+  <p class="muted small" style="margin:0">publish = a new version · promote = a channel, dist-tag or apt distribution moved to a version ·
+  delete = a version removed · yank = a Python release yanked or an npm version deprecated</p>
+  <label>Packages <input type="text" name="packages" value="{{ form.packages if form else '' }}" placeholder="all packages, or a glob like misery-*" spellcheck="false" style="width:100%"></label>
+  <label>Secret (optional, JSON only) <input type="text" name="secret" placeholder="generated for JSON webhooks when left empty" spellcheck="false" autocomplete="off" style="width:100%"></label>
+  <div><button class="btn" type="submit">Add webhook</button></div>
+</form></div>
+{% endif %}
+<p class="muted small">Webhooks can also be managed with <code>alloy webhook</code> on the server, or the
+<code>/v1/repositories/{{ r.name }}/webhooks</code> API with a personal token chosen for this repository.</p>
+{% endblock %}

@@ -23,7 +23,7 @@ from markdown_it import MarkdownIt
 from .. import __version__, metadata as md
 from ..openpgp import armored_keyring, keyring
 from ..config import Config
-from . import admin, auth, browse, highlight, orgs, personal, site, sshkeys, uploads as uploads_mod
+from . import admin, auth, browse, highlight, hooks_web, orgs, personal, site, sshkeys, uploads as uploads_mod, webhooks
 from .accounts import Accounts, LoginFailed, SESSION_COOKIE, STATE_COOKIE, can_read, check_package_readable, \
     readable_repo_ids, safe_next, User
 from .apt import UpstreamError
@@ -37,8 +37,9 @@ _md.add_render_rule("code_block", highlight.markdown_indented)
 
 
 def create_app(cfg: Config, repo: Repository | None = None, resign_interval: float = 3600,
-               upstream_transport=None, oidc_transport=None) -> FastAPI:
+               upstream_transport=None, oidc_transport=None, webhook_transport=None) -> FastAPI:
     repo = repo or Repository(cfg)
+    dispatcher = webhooks.Dispatcher(repo, webhook_transport)
     accounts = Accounts(cfg, repo.db, oidc_transport)
     from .apt import AptProxy
 
@@ -94,9 +95,14 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                         log.exception("proxy cache prune failed")
                     await asyncio.sleep(resign_interval)
             task = asyncio.create_task(loop())
+        if cfg.webhooks.enabled:
+            repo.on_event = dispatcher.wake
+            dispatcher.start()
         yield
         if task:
             task.cancel()
+        repo.on_event = None
+        await asyncio.to_thread(dispatcher.stop)
         await proxy.close()
         await hf_proxy.close()
         await pypi_proxy.close()
@@ -108,6 +114,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     app.state.repo = repo
     app.state.proxy = proxy
     app.state.accounts = accounts
+    app.state.webhooks = dispatcher
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 
     def viewer(request: Request):
@@ -1089,6 +1096,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     browse.register(app, templates, repo, viewer)
     admin.register(app, templates, repo, viewer, client_ip)
+    hooks_web.register(app, templates, repo, viewer, client_ip, principal, dispatcher)
 
     # --- sign-in (TG11-Accounts, OpenID Connect) -------------------------------------------------
     def set_cookie(resp: Response, name: str, value: str, max_age: int) -> None:

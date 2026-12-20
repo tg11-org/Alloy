@@ -42,6 +42,12 @@ directly. Hugging Face therefore sees your IP address for those downloads, and i
 If you use a Hugging Face token for gated models, it is sent on to the Hub with your requests and is not stored by
 {{ site_name }}.</p>
 
+<h2>Webhooks</h2>
+<p>A repository's owners and admins can add webhooks, for example to post to a Discord or Slack channel when
+something is published. {{ site_name }} then sends that service the repository and package name, the version, file
+names, sizes and hashes, and the username or token name of whoever published it. Nothing else about visitors or
+downloads is sent. The service is chosen by the repository's admins, and its own terms and privacy policy apply.</p>
+
 <h2>GitHub</h2>
 <p>The source code is published on GitHub. {{ site_name }} does not send GitHub any data about you; links to the code
 simply go there.</p>

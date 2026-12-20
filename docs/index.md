@@ -33,6 +33,7 @@ snap
 github
 huggingface
 accounts
+webhooks
 ```
 
 ```{toctree}

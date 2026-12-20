@@ -350,7 +350,18 @@ class AptService:
                                     {"sha256": digest, "size": size, "filename": pool}, ip)
                     results.append({"package": info.package, "version": info.version,
                                     "architecture": info.architecture, "filename": pool, "sha256": digest,
-                                    "status": "added"})
+                                    "status": "added", "size": size})
+                added: dict[tuple[str, str], list[dict]] = {}
+                for x in results:
+                    if x["status"] == "added":
+                        added.setdefault((x["package"], x["version"]), []).append(x)
+                for (pkg, ver), xs in added.items():
+                    self.repo.emit(conn, r, "publish", pkg, ver, who.actor, dist=dist, component=component,
+                                   architectures=sorted({x["architecture"] for x in xs}),
+                                   files=[{"name": x["filename"].rsplit("/", 1)[-1], "sha256": x["sha256"],
+                                           "size": x.pop("size")} for x in xs])
+                for x in results:
+                    x.pop("size", None)
                 self._generate(conn, r, dist)
             return results
         finally:
@@ -380,6 +391,9 @@ class AptService:
                 self.repo.audit(conn, who.actor, "apt.remove",
                                 f"{repo_name}/{dist}/{row['component']}: {package}={row['version']} [{row['architecture']}]",
                                 {}, ip)
+            for ver in sorted({row["version"] for row in rows}):
+                self.repo.emit(conn, r, "delete", package, ver, who.actor, dist=dist,
+                               architectures=sorted({x["architecture"] for x in rows if x["version"] == ver}))
             self._generate(conn, r, dist)
         self.repo._gc_blobs([row["sha256"] for row in rows])
         return len(rows)
@@ -412,6 +426,8 @@ class AptService:
                 n += 1
             self.repo.audit(conn, who.actor, "apt.copy", f"{repo_name}: {package}={version} {src} -> {dest}",
                             {"copied": n}, ip)
+            if n:
+                self.repo.emit(conn, r, "promote", package, version, who.actor, dist=src, to=dest, channel=dest)
             self._generate(conn, r, dest)
         return n
 

@@ -74,6 +74,18 @@ class Repository:
         self._apt = None
         self._pypi = None
         self._npm = None
+        self.on_event = None   # set by the server: wakes the webhook thread
+
+    def emit(self, conn, repo_row, event: str, package: str, version: str | None, actor: str, **extra) -> None:
+        """Queue webhook deliveries for this change (alloy.server.webhooks). Call inside its transaction."""
+        from . import webhooks
+
+        if webhooks.emit(conn, self.cfg, repo_row, event, package, version, actor, **extra) and self.on_event:
+            self.on_event()
+
+    def _repo_of(self, conn, pkg_id: int):
+        return conn.execute("SELECT r.* FROM packages p JOIN repositories r ON r.id=p.repository_id WHERE p.id=?",
+                            (pkg_id,)).fetchone()
 
     @property
     def apt(self):
@@ -450,6 +462,9 @@ class Repository:
             if channel:
                 self._set_channel(conn, pkg_id, channel, vid)
                 self.audit(conn, who.actor, "channel.set", f"{package}:{channel}", {"version": version}, ip)
+            self.emit(conn, self._repo_of(conn, pkg_id), "publish", package, version, who.actor,
+                      files=[{"name": n, "sha256": d, "size": s} for n, d, s in stored],
+                      channel=channel, changelog=changelog or None)
             self._sign_package(conn, pkg_id)
             self._sign_timestamp(conn)
         self.refresh_export()
@@ -490,6 +505,9 @@ class Repository:
             self._set_channel(conn, pkg_id, channel, vid)
             self.audit(conn, who.actor, "channel.set", f"{package}:{channel}",
                        {"version": version, "previous": old["version"] if old else None}, ip)
+            if not old or old["version"] != version:
+                self.emit(conn, self._repo_of(conn, pkg_id), "promote", package, version, who.actor,
+                          channel=channel, previous=old["version"] if old else None)
             self._sign_package(conn, pkg_id)
             self._sign_timestamp(conn)
         self.refresh_export()
@@ -505,6 +523,7 @@ class Repository:
                 raise Conflict(f"{package}@{version} is on channel(s) {', '.join(ch)}; move them first")
             digests = self._delete_version_rows(conn, vid)
             self.audit(conn, who.actor, "version.delete", f"{package}@{version}", {}, ip)
+            self.emit(conn, self._repo_of(conn, pkg_id), "delete", package, version, who.actor)
             self._sign_package(conn, pkg_id)
             self._sign_timestamp(conn)
         self._gc_blobs(digests)

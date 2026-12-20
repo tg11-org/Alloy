@@ -78,6 +78,13 @@ writes_per_minute = 60            # POST/PUT/PATCH/DELETE per IP or token (a chu
 signin_per_minute = 10            # sign-in, alloyctl login and the support form, per IP
 # exempt_ips = ["203.0.113.7", "10.0.0.0/8"]
 
+[webhooks]
+# Repository webhooks (Discord, Slack or your own URL), managed by repository admins at /repos/<name>/webhooks.
+enabled = true                    # false: the server sends nothing (deliveries stay queued)
+allow_private = false             # true allows http:// and private/loopback targets: for testing only
+coalesce_seconds = 10             # a wheel and its sdist, or one .deb per architecture, become one message
+# avatar_url = "https://alloy.example.org/static/logo.png"   # PNG/JPEG shown as the Discord sender
+
 [export]
 # Read-only folder tree of public releases, for rsync/SFTP over a restricted SSH service (off until dir is set).
 # Only public, hosted raw repositories listed here are exported. Files are hard links to the blobs, so keep it on

@@ -7,7 +7,8 @@
 <h2>Your repositories</h2>
 <div class="panel">{% if owned %}<table>
   {% for r in owned %}<tr><td><a href="/browse/{{ r.name }}/">{{ r.name }}</a></td>
-    <td class="muted">{{ r.type }} {{ r.format }}</td><td class="muted">{{ r.visibility }}</td></tr>{% endfor %}
+    <td class="muted">{{ r.type }} {{ r.format }}</td><td class="muted">{{ r.visibility }}</td>
+    <td>{% if r.type == 'hosted' %}<a class="muted" href="/repos/{{ r.name }}/webhooks">webhooks</a>{% endif %}</td></tr>{% endfor %}
 </table>{% else %}<p class="muted">You don't own any repositories yet. Personal hosted and proxy repositories are coming; for now an
 Alloy admin can assign one to you.</p>{% endif %}</div>
 {% if orgs %}<h2>Organizations</h2>
