@@ -291,6 +291,41 @@ CREATE TABLE IF NOT EXISTS npm_tags (
   version TEXT NOT NULL,
   PRIMARY KEY (repository_id, package, tag)
 );
+-- Webhooks: POST to a URL (Discord, Slack or your own) when something happens in a repository.
+CREATE TABLE IF NOT EXISTS webhooks (
+  id INTEGER PRIMARY KEY,
+  repository_id INTEGER NOT NULL REFERENCES repositories(id) ON DELETE CASCADE,
+  name TEXT NOT NULL DEFAULT '',
+  url TEXT NOT NULL,           -- Discord/Slack URLs hold their own secret: never shown in full after creation
+  kind TEXT NOT NULL CHECK (kind IN ('discord', 'slack', 'json')),
+  secret TEXT NOT NULL DEFAULT '',  -- HMAC key for X-Alloy-Signature-256 ('' = unsigned)
+  events TEXT NOT NULL,        -- JSON list: publish, promote, delete, yank
+  packages TEXT NOT NULL DEFAULT '',  -- package glob, '' = every package
+  active INTEGER NOT NULL DEFAULT 1,
+  disabled_reason TEXT,
+  failures INTEGER NOT NULL DEFAULT 0,  -- failed attempts since the last success
+  last_delivery TEXT,
+  last_status INTEGER,
+  created TEXT NOT NULL,
+  created_by TEXT NOT NULL
+);
+-- Outbox: written in the same transaction as the change, sent by the server's webhook thread.
+CREATE TABLE IF NOT EXISTS webhook_deliveries (
+  id INTEGER PRIMARY KEY,
+  webhook_id INTEGER NOT NULL REFERENCES webhooks(id) ON DELETE CASCADE,
+  event TEXT NOT NULL,
+  coalesce_key TEXT,           -- publish:<package>@<version>; later uploads of it merge into a pending row
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('pending', 'delivered', 'failed')),
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt TEXT NOT NULL,
+  created TEXT NOT NULL,
+  delivered TEXT,
+  response_status INTEGER,
+  error TEXT
+);
+CREATE INDEX IF NOT EXISTS webhook_deliveries_due ON webhook_deliveries (status, next_attempt);
+CREATE INDEX IF NOT EXISTS webhook_deliveries_hook ON webhook_deliveries (webhook_id, id);
 """
 
 # Columns added to existing tables, by schema version.
@@ -312,7 +347,8 @@ MIGRATIONS = {
     ],
 }
 
-SCHEMA_VERSION = 10  # 8: pypi_files, 9: ssh_keys, 10: npm_versions + npm_tags (new tables, no column changes)
+SCHEMA_VERSION = 11  # 8: pypi_files, 9: ssh_keys, 10: npm_versions + npm_tags, 11: webhooks + webhook_deliveries
+# (new tables, no column changes)
 
 
 class Database:

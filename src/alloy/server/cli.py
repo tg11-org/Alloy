@@ -434,6 +434,47 @@ def cmd_repo_member(args):
     print(f"{args.name}: {args.username} -> {args.role}")
 
 
+def cmd_webhook(args):
+    from . import webhooks
+    from .service import AlloyError
+
+    rp = _repo(args)
+    try:
+        with rp.db.connect() as conn:
+            r = _repo_row(conn, args.repository)
+            if args.sub == "list":
+                hooks = webhooks.list_hooks(conn, r["id"])
+                if not hooks:
+                    print(f"{r['name']}: no webhooks")
+                for h in hooks:
+                    state = "active" if h["active"] else f"disabled ({h['disabled_reason'] or 'by hand'})"
+                    print(f"{h['id']:>4}  {h['kind']:<7} {state:<8} events={','.join(h['events'])}"
+                          f" packages={h['packages'] or '*'} last={h['last_status'] or '-'}  {h['url_masked']}")
+            elif args.sub == "add":
+                made = webhooks.create(conn, rp.cfg, r, args.url, args.event or None, args.packages or "",
+                                       args.kind, args.secret, args.name or "", "cli")
+                print(f"webhook {made['id']} added to {r['name']} ({made['kind']}, events {','.join(made['events'])})")
+                if made["secret"]:
+                    print(f"signing secret (shown once): {made['secret']}")
+                print("the running server sends it within a few seconds; try `alloy webhook test`")
+            elif args.sub == "remove":
+                webhooks.delete(conn, r, args.id, "cli")
+                print(f"webhook {args.id} removed")
+            elif args.sub in ("enable", "disable"):
+                webhooks.update(conn, r, args.id, active=args.sub == "enable", actor="cli")
+                print(f"webhook {args.id} {args.sub}d")
+            elif args.sub == "test":
+                did = webhooks.ping(conn, rp.cfg, r, args.id, "cli")
+                print(f"test delivery {did} queued; the running server sends it within a few seconds")
+            elif args.sub == "deliveries":
+                webhooks.get_hook(conn, r["id"], args.id)
+                for d in webhooks.deliveries(conn, args.id, args.limit):
+                    print(f"{d['id']:>6}  {d['created']}  {d['status']:<9} tries={d['attempts']}"
+                          f" answer={d['response_status'] or '-'}  {d['summary']}  {d['error'] or ''}")
+    except AlloyError as e:
+        sys.exit(str(e))
+
+
 def cmd_repo_group(args):
     from .service import AlloyError
 
@@ -1000,6 +1041,28 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("name")
     p.add_argument("members", nargs="+")
     p.set_defaults(fn=cmd_repo_group)
+
+    wh = sub.add_parser("webhook", help="post to Discord, Slack or a URL when something is published").add_subparsers(
+        dest="sub", required=True)
+    p = wh.add_parser("list")
+    p.add_argument("repository")
+    p = wh.add_parser("add", help="e.g. `webhook add huefox https://discord.com/api/webhooks/...`")
+    p.add_argument("repository")
+    p.add_argument("url")
+    p.add_argument("--event", action="append", choices=("publish", "promote", "delete", "yank"),
+                   help="repeat for several (default: publish and promote)")
+    p.add_argument("--packages", help="package glob, e.g. misery-* (default: every package)")
+    p.add_argument("--kind", choices=("discord", "slack", "json"), help="default: picked from the URL")
+    p.add_argument("--secret", help="HMAC secret for X-Alloy-Signature-256 (json: generated if left out)")
+    p.add_argument("--name", help="a label, e.g. #releases")
+    for name in ("remove", "enable", "disable", "test", "deliveries"):
+        p = wh.add_parser(name)
+        p.add_argument("repository")
+        p.add_argument("id", type=int)
+        if name == "deliveries":
+            p.add_argument("--limit", type=int, default=20)
+    for p in wh.choices.values():
+        p.set_defaults(fn=cmd_webhook)
 
     org = sub.add_parser("org", help="organizations: people who own repositories together").add_subparsers(dest="sub", required=True)
     p = org.add_parser("create")

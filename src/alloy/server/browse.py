@@ -20,6 +20,7 @@ from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from .accounts import can_read, readable_repo_ids
+from .orgs import repo_role
 from .service import NotFound
 
 
@@ -220,4 +221,5 @@ def register(app, templates, repo, viewer):
             "top": False, "r": dict(r), "entries": entries, "crumbs": crumbs,
             "parent": crumbs[-2]["href"] if len(crumbs) > 1 else "/browse/",
             "total": sum(e.size for e in entries),
+            "can_manage": r["type"] == "hosted" and repo_role(conn, viewer(request), r) in ("owner", "admin"),
         })

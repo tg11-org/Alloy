@@ -34,6 +34,9 @@
 | DELETE | `/v1/apt/<repo>/dists/<dist>/packages/<pkg>[?version=&arch=]` | `delete:` |
 | POST | `/pypi/<repo>/` (legacy upload API: `twine upload`, `uv publish`; HTTP Basic `__token__` / token) | `publish:` |
 | DELETE | `/v1/pypi/<repo>/projects/<project>/versions/<version>[?filename=]` | `delete:` |
+| GET, POST | `/v1/repositories/<repo>/webhooks` (see [Webhooks](webhooks.md)) | repository admin |
+| PATCH, DELETE | `/v1/repositories/<repo>/webhooks/<id>` | repository admin |
+| POST | `/v1/repositories/<repo>/webhooks/<id>/test`, `.../deliveries/<delivery>/redeliver`; GET `.../deliveries` | repository admin |
 
 "public" means: anyone, for public repositories. Private repositories answer 404 unless the browser is signed in
 as the owner, a member or an admin, or the request carries a token that may publish, promote or delete the package.

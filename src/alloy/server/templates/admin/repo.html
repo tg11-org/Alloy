@@ -4,7 +4,7 @@
 <p class="muted">Created {{ r.created[:10] }}{% if r.config.upstream %} · upstream <code>{{ r.config.upstream }}</code>{% endif %}
 {% if groups %} · in group{{ 's' if groups | length > 1 }} {% for g in groups %}<a href="/admin/repos/{{ g }}">{{ g }}</a>{% if not loop.last %}, {% endif %}{% endfor %}{% endif %}
 · <a href="{{ '/' ~ r.format ~ '/' ~ r.name ~ '/' if r.format in ('apt', 'hf', 'pypi', 'snap', 'github', 'npm') else '/browse/' ~ r.name ~ '/' }}">public page</a>
-· <a href="/browse/{{ r.name }}/">browse</a></p>
+· <a href="/browse/{{ r.name }}/">browse</a>{% if r.type == 'hosted' %} · <a href="/repos/{{ r.name }}/webhooks">webhooks</a>{% endif %}</p>
 
 <div class="grid2">
 <div class="panel"><h3>Owner</h3>

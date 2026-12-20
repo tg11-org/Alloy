@@ -180,6 +180,8 @@ class NpmService:
                     self._set_tag(conn, r, package, t, version)
                 self.repo.audit(conn, who.actor, "npm.publish", f"{repo_name}/{package}@{version}",
                                 {"sha256": digest, "size": size, "tags": sorted(tags)}, ip)
+                self.repo.emit(conn, r, "publish", package, version, who.actor, tags=sorted(tags),
+                               files=[{"name": filename, "sha256": digest, "size": size}])
         finally:
             self.repo._gc_blobs([digest])
         return {"ok": True, "id": package, "version": version}
@@ -203,6 +205,11 @@ class NpmService:
                     changed.append(v)
             if changed:
                 self.repo.audit(conn, who.actor, "npm.deprecate", f"{r['name']}/{package}", {"versions": changed}, ip)
+                for v in changed:
+                    dep = conn.execute("SELECT deprecated FROM npm_versions WHERE repository_id=? AND package=?"
+                                       " AND version=?", (r["id"], package, v)).fetchone()["deprecated"]
+                    if dep:
+                        self.repo.emit(conn, r, "yank", package, v, who.actor, reason=dep)
         return {"ok": True, "id": package, "changed": changed}
 
     def _set_tag(self, conn, r, package: str, tag: str, version: str) -> None:
@@ -228,6 +235,8 @@ class NpmService:
                     raise NotFound(f"no {package}@{version} in {repo_name}")
                 self._set_tag(conn, r, package, tag, version)
             self.repo.audit(conn, who.actor, "npm.dist-tag", f"{repo_name}/{package}", {"tag": tag, "version": version}, ip)
+            if version is not None:
+                self.repo.emit(conn, r, "promote", package, version, who.actor, channel=tag, tag=tag)
         return {"ok": True}
 
     def remove(self, who: Principal, repo_name: str, package: str, version: str, ip: str | None = None) -> None:
@@ -248,6 +257,7 @@ class NpmService:
                                          (r["id"], package)).fetchone():
                 self._set_tag(conn, r, package, "latest", left["version"])
             self.repo.audit(conn, who.actor, "npm.remove", f"{repo_name}/{package}@{version}", {}, ip)
+            self.repo.emit(conn, r, "delete", package, version, who.actor)
         self.repo._gc_blobs([row["sha256"]])
 
     # --- reading ------------------------------------------------------------------------------

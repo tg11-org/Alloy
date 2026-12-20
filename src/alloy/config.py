@@ -71,6 +71,15 @@ class RateLimitConfig:
 
 
 @dataclass
+class WebhooksConfig:
+    """[webhooks]: repository webhooks (alloy.server.webhooks). On by default; repository admins add them."""
+    enabled: bool = True                  # false: nothing is sent (queued deliveries wait)
+    allow_private: bool = False           # allow http:// and private/loopback targets (testing only)
+    coalesce_seconds: int = 10            # merge uploads of one version that arrive this close together
+    avatar_url: str = ""                  # PNG/JPEG shown as the Discord sender's picture
+
+
+@dataclass
 class Config:
     data_dir: Path = Path("/var/lib/alloy")
     public_url: str = "http://127.0.0.1:8000"
@@ -122,6 +131,7 @@ class Config:
     accounts: AccountsConfig = field(default_factory=AccountsConfig)
     ratelimit: RateLimitConfig = field(default_factory=RateLimitConfig)
     storage: StorageConfig = field(default_factory=StorageConfig)
+    webhooks: WebhooksConfig = field(default_factory=WebhooksConfig)
 
     @property
     def db_path(self) -> Path:
@@ -214,6 +224,14 @@ def from_dict(raw: dict) -> Config:
             v = rl[k]
             setattr(cfg.ratelimit, k, bool(v) if k == "enabled" else [str(x) for x in v] if k == "exempt_ips"
                     else int(v) if k == "burst" else float(v))
+    wh = raw.get("webhooks", {})
+    for k in ("enabled", "allow_private"):
+        if k in wh:
+            setattr(cfg.webhooks, k, bool(wh[k]))
+    if "coalesce_seconds" in wh:
+        cfg.webhooks.coalesce_seconds = int(wh["coalesce_seconds"])
+    if "avatar_url" in wh:
+        cfg.webhooks.avatar_url = str(wh["avatar_url"])
     accounts = raw.get("accounts", {})
     for k in AccountsConfig.__dataclass_fields__:
         if k in accounts:

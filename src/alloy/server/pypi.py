@@ -274,6 +274,8 @@ class PypiService:
                      now, who.actor))
                 self.repo.audit(conn, who.actor, "pypi.upload", f"{repo_name}/{project}=={version}",
                                 {"filename": filename, "sha256": digest, "size": size}, ip)
+                self.repo.emit(conn, r, "publish", project, version, who.actor,
+                               files=[{"name": filename, "sha256": digest, "size": size}])
             return {"repository": repo_name, "project": project, "version": version, "filename": filename,
                     "sha256": digest, "status": "added"}
         finally:
@@ -298,6 +300,8 @@ class PypiService:
             conn.execute(f"DELETE FROM pypi_files WHERE {q}", args)
             self.repo.audit(conn, who.actor, "pypi.remove", f"{repo_name}/{project}=={version}",
                             {"files": [x["filename"] for x in rows]}, ip)
+            self.repo.emit(conn, r, "delete", project, version, who.actor,
+                           files=[{"name": x["filename"], "sha256": x["sha256"]} for x in rows] if filename else None)
         self.repo._gc_blobs([x["sha256"] for x in rows])
         return len(rows)
 
@@ -312,6 +316,8 @@ class PypiService:
                 raise NotFound(f"no {project} {version} in {repo_name}")
             self.repo.audit(conn, actor, "pypi.unyank" if reason is None else "pypi.yank",
                             f"{repo_name}/{project}=={version}", {"reason": reason})
+            if reason is not None:
+                self.repo.emit(conn, r, "yank", project, version, actor, reason=reason or None)
         return n
 
     # reading
