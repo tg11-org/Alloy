@@ -1,7 +1,9 @@
 import gzip
 import hashlib
+import html
 import io
 import json
+import re
 import struct
 import tarfile
 
@@ -311,6 +313,8 @@ def test_proxy_index_and_crates(proxied):
     assert tc.get("/cargo/crates-io/ot/he/other").status_code == 502
     page = tc.get("/cargo/crates-io/").text
     assert "replace-with" in page and "<code>serde</code>" in page
+    text = html.unescape(re.sub(r"<[^>]+>", "", page))
+    assert 'replace-with = "alloy-crates-io"' in text and text.count("[source.crates-io]") == 1  # a valid config
     listing = tc.get("/browse/crates-io/crates/serde/").text
     assert "/cargo/crates-io/crates/serde/1.0.0/download" in listing
 

@@ -2,6 +2,9 @@
 {% block title %}Cargo / {{ r.name }} · {{ site_name }}{% endblock %}
 {% block body %}
 {% set registry = "sparse+" ~ public_url ~ "/cargo/" ~ r.name ~ "/" %}
+{# What cargo calls it: a TOML key, so no dots, and never "crates-io", which cargo uses for crates.io itself. #}
+{% set local = r.name | replace(".", "-") %}
+{% if r.type != "hosted" or local == "crates-io" %}{% set local = "alloy-" ~ local %}{% endif %}
 <h1>{{ r.name }} <span class="muted" style="font-weight:400">cargo {{ r.type }}</span></h1>
 {% if r.type == "group" %}
 <p class="muted">Group repository: one registry URL in front of the repositories below. For each crate Alloy asks them in
@@ -25,19 +28,19 @@ index. cargo checks that hash again, wherever the file comes from.</p>
 {% if r.type == "hosted" %}
 <h2>Use crates from it</h2>
 <p class="muted">Name the registry once, in <code>~/.cargo/config.toml</code> or the project's <code>.cargo/config.toml</code>:</p>
-{% filter code("toml") %}[registries.{{ r.name }}]
+{% filter code("toml") %}[registries.{{ local }}]
 index = "{{ registry }}"{% endfilter %}
-<p class="muted">Then in <code>Cargo.toml</code>, or with <code>cargo add my-crate --registry {{ r.name }}</code>:</p>
+<p class="muted">Then in <code>Cargo.toml</code>, or with <code>cargo add my-crate --registry {{ local }}</code>:</p>
 {% filter code("toml") %}[dependencies]
-my-crate = { version = "1", registry = "{{ r.name }}" }{% endfilter %}
+my-crate = { version = "1", registry = "{{ local }}" }{% endfilter %}
 {% else %}
 <h2>Build through it</h2>
 <p class="muted">In <code>~/.cargo/config.toml</code> or the project's <code>.cargo/config.toml</code>. Nothing else changes:
 <code>Cargo.toml</code> and <code>Cargo.lock</code> keep naming crates.io.</p>
 {% filter code("toml") %}[source.crates-io]
-replace-with = "{{ r.name }}"
+replace-with = "{{ local }}"
 
-[source.{{ r.name }}]
+[source.{{ local }}]
 registry = "{{ registry }}"{% endfilter %}
 {% endif %}
 {% if needs_token %}
@@ -45,17 +48,17 @@ registry = "{{ registry }}"{% endfilter %}
 {% filter code("toml") %}[registry]
 global-credential-providers = ["cargo:token"]
 {% if r.type != "hosted" %}
-[registries.{{ r.name }}]
+[registries.{{ local }}]
 index = "{{ registry }}"
 {% endif %}{% endfilter %}
-{% filter code("sh") %}cargo login --registry {{ r.name }}     # paste the token{% endfilter %}
+{% filter code("sh") %}cargo login --registry {{ local }}     # paste the token{% endfilter %}
 {% endif %}
 
 {% if r.type == "hosted" %}
 <h2>Publish to it</h2>
 <p class="muted">With an Alloy token that may publish the crate (<a href="/account">Account page</a>, or <code>alloy token create</code>):</p>
-{% filter code("sh") %}cargo login --registry {{ r.name }}       # paste the token; in CI set CARGO_REGISTRIES_{{ r.name | upper | replace("-", "_") }}_TOKEN instead
-cargo publish --registry {{ r.name }}{% endfilter %}
+{% filter code("sh") %}cargo login --registry {{ local }}       # paste the token; in CI set CARGO_REGISTRIES_{{ local | upper | replace("-", "_") }}_TOKEN instead
+cargo publish --registry {{ local }}{% endfilter %}
 <p class="muted small">A version can be published once. <code>cargo yank</code> and <code>cargo yank --undo</code> work;
 deleting a version is done on the server with <code>alloy cargo remove</code>.</p>
 <h2>Crates</h2>
