@@ -1,3 +1,11 @@
+## 0.20.0 — 2026-12-26
+
+**Proxies stay off internal addresses.** An upstream could send a proxy to an address inside your network, with a
+redirect or with the download URL in a Cargo registry's `config.json`. Proxies of every format now refuse to connect
+to private, loopback, link-local and other non-public addresses, whether written out or behind a host name.
+**If you proxy a registry on your own network**, list it before upgrading: `allow_private = ["nexus.lan",
+"10.0.0.0/8"]` under `[proxy]` in `alloy.toml`. Upstreams on the internet need no change.
+
 ## 0.19.0 — 2026-12-26
 
 **Rust crates.** A Cargo registry at `/cargo/<repo>/`. A proxy caches crates.io: point `[source.crates-io]

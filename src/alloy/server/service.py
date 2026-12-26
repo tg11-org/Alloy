@@ -15,6 +15,7 @@ from ..config import Config
 from ..keys import HybridKey
 from .auth import Principal
 from .db import Database
+from .netguard import AllowList, refused_url
 from .storage import make_storage
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -336,6 +337,11 @@ class Repository:
             if not re.match(r"^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$", up):
                 raise AlloyError("a proxy repository needs --upstream http(s)://host/path")
             config["upstream"] = up
+            allow = AllowList(self.cfg.proxy_allow_private)
+            for k in ("upstream", "files_upstream", "api_upstream"):
+                why = refused_url(str(config.get(k) or ""), allow)
+                if why:
+                    raise AlloyError(why)
         with self.db.connect() as conn:
             if conn.execute("SELECT 1 FROM repositories WHERE name=?", (name,)).fetchone():
                 raise Conflict(f"repository {name} exists")

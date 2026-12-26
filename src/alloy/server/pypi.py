@@ -444,9 +444,10 @@ class PypiProxy:
             import httpx
 
             from .. import __version__
+            from .netguard import upstream_client
 
-            self._client = httpx.AsyncClient(
-                transport=self._transport, follow_redirects=True,
+            self._client = upstream_client(
+                self.cfg, self._transport, follow_redirects=True,
                 timeout=httpx.Timeout(30.0, read=120.0),
                 headers={"User-Agent": f"Alloy/{__version__} (python proxy)", "Accept-Encoding": "identity"},
             )

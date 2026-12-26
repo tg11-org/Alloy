@@ -38,6 +38,25 @@ lists them all with comments:
 :language: toml
 ```
 
+## Proxies and internal addresses
+
+A proxy goes where its upstream sends it: redirects, and for Cargo the download URL in the upstream's `config.json`.
+So that a hostile upstream can't use Alloy to reach your network, proxies of every format refuse to connect to
+private, loopback, link-local (cloud metadata) and other non-public addresses. Host names are checked too, on every
+new connection. A refused request counts as an unreachable upstream: clients get the last good copy if there is one,
+else a `502`, and the server log says which host was refused.
+
+To proxy a registry on your own network, list it in `alloy.toml` and restart:
+
+```toml
+[proxy]
+allow_private = ["10.0.0.5", "192.168.1.0/24", "nexus.lan"]   # addresses, CIDR ranges or host names
+```
+
+This applies to all proxies, so list as little as you can. A listed host name is trusted wherever it points. If the
+server reaches the internet through `HTTP_PROXY`/`HTTPS_PROXY`, that proxy makes the connections and has to do this
+filtering itself.
+
 ## Day-to-day administration
 
 | Task | Command |
