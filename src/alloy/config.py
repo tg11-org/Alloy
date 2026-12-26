@@ -106,6 +106,8 @@ class Config:
     proxy_metadata_ttl: int = 300           # how long a cached Release/index is served before revalidating
     proxy_max_cache_bytes: int = 40 * 1024**3
     proxy_unused_days: int = 90             # drop cached files nobody asked for in this long
+    # Internal upstreams the proxies may connect to: addresses, CIDR ranges or host names (alloy.server.netguard).
+    proxy_allow_private: list[str] = field(default_factory=list)
     # Hugging Face proxy: files up to this size are cached on the server; bigger ones (weights) are
     # handed to the client as a redirect to the Hub's CDN, so they never fill the server's disk.
     hf_max_file_bytes: int = 512 * 1024**2
@@ -193,6 +195,11 @@ def from_dict(raw: dict) -> Config:
     for k in ("metadata_ttl", "max_cache_bytes", "unused_days"):
         if k in proxy:
             setattr(cfg, "proxy_" + k, int(proxy[k]))
+    if "allow_private" in proxy:
+        from .server.netguard import AllowList
+
+        AllowList(proxy["allow_private"])   # a typo should stop the server, not show up as a failing proxy
+        cfg.proxy_allow_private = [str(x) for x in proxy["allow_private"]]
     hf = raw.get("huggingface", {})
     if "max_file_bytes" in hf:
         cfg.hf_max_file_bytes = int(hf["max_file_bytes"])

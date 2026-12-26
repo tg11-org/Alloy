@@ -37,6 +37,7 @@ import urllib.parse
 
 from .. import __version__
 from .. import metadata as md
+from .netguard import is_internal
 from .service import AlloyError, Conflict, NotFound
 
 log = logging.getLogger("alloy.webhooks")
@@ -70,12 +71,6 @@ def guess_kind(url: str) -> str:
     return "json"
 
 
-def _bad_address(ip: ipaddress._BaseAddress) -> bool:
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-        ip = ip.ipv4_mapped
-    return not ip.is_global or ip.is_multicast
-
-
 def check_url(url: str, allow_private: bool = False, resolve: bool = True) -> str:
     """Raise WebhookError unless `url` is an http(s) URL we may post to. Returns it stripped."""
     url = (url or "").strip()
@@ -104,7 +99,7 @@ def check_url(url: str, allow_private: bool = False, resolve: bool = True) -> st
             raise WebhookError(f"cannot resolve {host}") from None
         addrs = [ipaddress.ip_address(i[4][0].split("%")[0]) for i in infos]
     for a in addrs:
-        if _bad_address(a):
+        if is_internal(a):
             raise WebhookError(f"{host} points at a private or local address ({a}); webhooks only go to public hosts")
     return url
 

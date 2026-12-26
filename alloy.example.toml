@@ -52,6 +52,9 @@ release_lifetime = 604800         # 7 days
 metadata_ttl = 300
 max_cache_bytes = 42949672960     # 40 GiB, least recently used files go first
 unused_days = 90
+# Proxies refuse to connect to private, loopback and link-local addresses. List the internal upstreams you do want,
+# as addresses, CIDR ranges or host names, e.g. ["10.0.0.5", "192.168.1.0/24", "nexus.lan"].
+allow_private = []
 
 [huggingface]
 # Files up to this size (configs, tokenizers, small models) are cached by the Hugging Face proxy.
