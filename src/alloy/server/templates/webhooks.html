@@ -62,7 +62,7 @@ Check <code>X-Alloy-Signature-256</code> against it (HMAC-SHA256 of the body, li
     {% for e in events %}<label><input type="checkbox" name="events" value="{{ e }}"
       {% if (form and e in form.events) or (not form and e in default_events) %}checked{% endif %}> {{ e }}</label>{% endfor %}</div>
   <p class="muted small" style="margin:0">publish = a new version · promote = a channel, dist-tag or apt distribution moved to a version ·
-  delete = a version removed · yank = a Python release yanked or an npm version deprecated</p>
+  delete = a version removed · yank = a Python release or a Rust crate yanked, or an npm version deprecated</p>
   <label>Packages <input type="text" name="packages" value="{{ form.packages if form else '' }}" placeholder="all packages, or a glob like misery-*" spellcheck="false" style="width:100%"></label>
   <label>Secret (optional, JSON only) <input type="text" name="secret" placeholder="generated for JSON webhooks when left empty" spellcheck="false" autocomplete="off" style="width:100%"></label>
   <div><button class="btn" type="submit">Add webhook</button></div>

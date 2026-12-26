@@ -1,3 +1,14 @@
+## 0.19.0 — 2026-12-26
+
+**Rust crates.** A Cargo registry at `/cargo/<repo>/`. A proxy caches crates.io: point `[source.crates-io]
+replace-with` at it and every dependency comes through Alloy, while `Cargo.toml` and `Cargo.lock` stay as they are.
+Index files are kept for a few minutes, crates for good once they match the index's SHA-256. Hosted repositories take
+`cargo publish`, `cargo yank` and `cargo search`, with immutable versions, webhooks and private repositories (`cargo
+login` with an Alloy token). A group serves both from one URL, each crate from the first member that has it, and
+never skips a member it can't read or reach. `alloy cargo list|yank|remove`. With rate limits on, reads under `/cargo/`
+have a separate count with four times the usual limits, because cargo fetches every dependency at once. Schema 12 (a
+new table).
+
 ## 0.18.0 — 2026-12-20
 
 **Webhooks.** A repository's owners and admins can have Alloy post to Discord, Slack or their own URL when

@@ -32,6 +32,7 @@ from ..config import RateLimitConfig
 log = logging.getLogger("alloy.ratelimit")
 
 SIGNIN_PATHS = {("GET", "/auth/login"), ("GET", "/auth/callback"), ("POST", "/support"), ("POST", "/v1/cli/login")}
+CARGO_FACTOR = 4  # reads under /cargo/ get this many times the read limit and burst
 EXEMPT_PREFIXES = ("/static/", "/healthz")
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -67,10 +68,13 @@ class Buckets:
 
 
 def token_in(headers: dict[str, str]) -> str | None:
-    """An Alloy token from `Authorization: Bearer alloy_...` or Basic `__token__:alloy_...` (pip, npm)."""
+    """An Alloy token from `Authorization: Bearer alloy_...` or Basic `__token__:alloy_...` (pip, npm),
+    or the bare token (cargo)."""
     value = headers.get("authorization", "")
     kind, _, rest = value.partition(" ")
     rest = rest.strip()
+    if not rest and kind.startswith("alloy_"):
+        return kind
     if kind.lower() == "bearer" and rest.startswith("alloy_"):
         return rest
     if kind.lower() == "basic":
@@ -135,6 +139,10 @@ class RateLimiter:
                 who, rate, burst = f"token:{tid}", c.token_requests_per_minute, max(c.burst, c.token_requests_per_minute / 2)
         if method in WRITE_METHODS:
             return self.buckets.take("w" + who, c.writes_per_minute, max(1, c.writes_per_minute))
+        if path.startswith("/cargo/"):
+            # A cargo build fetches one small index file and one small .crate per dependency, all at once, and gives
+            # up after three 429s; a big project has over a thousand. So these reads have their own, larger bucket.
+            return self.buckets.take("c" + who, rate * CARGO_FACTOR, burst * CARGO_FACTOR)
         return self.buckets.take("r" + who, rate, burst)
 
 

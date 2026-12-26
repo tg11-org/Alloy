@@ -47,6 +47,7 @@ lists them all with comments:
 | Users | `alloy user list`, `alloy user set` |
 | apt | `alloy apt upload`, `alloy apt copy`, `alloy apt remove`, `alloy apt list`, `alloy keys generate-apt` |
 | npm | `alloy npm list REPO`, `alloy npm remove REPO PACKAGE VERSION` |
+| Rust crates | `alloy cargo list REPO`, `alloy cargo yank REPO CRATE VERSION [--undo]`, `alloy cargo remove REPO CRATE VERSION` |
 | Proxy cache | `alloy cache stats`, `alloy cache prune` |
 | Tokens | `alloy token create`, `alloy token list`, `alloy token revoke` |
 | Packages | `alloy package delete NAME --yes`, `alloy prune --keep N` |
@@ -97,13 +98,14 @@ local disk, is listed in `blobs/pending-upload`, and is uploaded on the next hou
 A queued file is never dropped from local disk before it is in the bucket. `alloy storage status` shows how many
 are waiting. With `s3_fallback = false`, a publish fails with 503 while the bucket is unreachable.
 
-The proxy caches (apt, Hugging Face, PyPI, GitHub, npm) stay on local disk.
+The proxy caches (apt, Hugging Face, PyPI, GitHub, npm, Cargo) stay on local disk.
 
 ## Rate limits
 
 `[ratelimit] enabled = true` turns on per-client limits, kept in memory by the one server process. Reads are limited
 per client IP (1,200 a minute, bursts of 600), or per API token for requests that carry a valid one (3,000 a minute);
-writes to 60 a minute per IP or token; sign-in, `alloyctl login` and the support form to 10 a minute per IP. Admin
+reads under `/cargo/` have a separate count with four times those limits, because cargo fetches every dependency at
+once; writes to 60 a minute per IP or token; sign-in, `alloyctl login` and the support form to 10 a minute per IP. Admin
 tokens, `exempt_ips`, `/static/` and `/healthz` are never limited. Over the limit, Alloy answers
 `429 Too Many Requests` with a `Retry-After` header; pip, npm, apt and `alloyctl` all retry.
 

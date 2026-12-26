@@ -24,10 +24,12 @@ CHANNEL_RE = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 RESERVED = {"metadata", "packages", "files", "static", "admin", "api", "v1", "root", "timestamp", "keys"}
 REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt"), ("proxy", "hf"), ("group", "apt"), ("group", "hf"),
               ("hosted", "pypi"), ("proxy", "pypi"), ("group", "pypi"), ("proxy", "snap"),
-              ("proxy", "github"), ("hosted", "npm"), ("proxy", "npm"), ("group", "npm")}
+              ("proxy", "github"), ("hosted", "npm"), ("proxy", "npm"), ("group", "npm"),
+              ("hosted", "cargo"), ("proxy", "cargo"), ("group", "cargo")}
 # Where a new proxy repository points when no --upstream is given.
 DEFAULT_UPSTREAMS = {"hf": "https://huggingface.co", "pypi": "https://pypi.org/simple", "snap": "https://api.snapcraft.io",
-                     "github": "https://github.com", "npm": "https://registry.npmjs.org"}
+                     "github": "https://github.com", "npm": "https://registry.npmjs.org",
+                     "cargo": "https://index.crates.io"}
 
 
 class AlloyError(Exception):
@@ -74,6 +76,7 @@ class Repository:
         self._apt = None
         self._pypi = None
         self._npm = None
+        self._cargo = None
         self.on_event = None   # set by the server: wakes the webhook thread
 
     def emit(self, conn, repo_row, event: str, package: str, version: str | None, actor: str, **extra) -> None:
@@ -113,6 +116,15 @@ class Repository:
 
             self._npm = NpmService(self)
         return self._npm
+
+    @property
+    def cargo(self):
+        """Cargo hosted repositories (alloy.server.cargo.CargoService)."""
+        if self._cargo is None:
+            from .cargo import CargoService
+
+            self._cargo = CargoService(self)
+        return self._cargo
 
     # --- keys ----------------------------------------------------------------------------
 
@@ -563,7 +575,8 @@ class Repository:
             if not conn.execute("SELECT 1 FROM assets WHERE sha256=?", (d,)).fetchone() and \
                     not conn.execute("SELECT 1 FROM apt_packages WHERE sha256=?", (d,)).fetchone() and \
                     not conn.execute("SELECT 1 FROM pypi_files WHERE sha256=?", (d,)).fetchone() and \
-                    not conn.execute("SELECT 1 FROM npm_versions WHERE sha256=?", (d,)).fetchone():
+                    not conn.execute("SELECT 1 FROM npm_versions WHERE sha256=?", (d,)).fetchone() and \
+                    not conn.execute("SELECT 1 FROM cargo_versions WHERE sha256=?", (d,)).fetchone():
                 self.storage.delete(d)
 
     def prune(self, keep: int | None = None, actor: str = "cli") -> list[str]:

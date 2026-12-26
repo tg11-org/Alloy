@@ -356,6 +356,9 @@ def cmd_repo_create(args):
         print(f"  npm config set registry {cfg.public_url}/npm/{args.name}/")
         if args.type == "hosted":
             print(f"  npm login --registry {cfg.public_url}/npm/{args.name}/   (any user name, an Alloy token as password)")
+    if args.format == "cargo":
+        cfg = config_mod.load(args.config)
+        print(f"  how to point cargo at it: {cfg.public_url}/cargo/{args.name}/")
     if args.format == "github":
         cfg = config_mod.load(args.config)
         print(f"  {cfg.public_url}/github/{args.name}/<owner>/<project>/releases/download/<tag>/<asset>")
@@ -901,6 +904,26 @@ def cmd_npm(args):
         print(f"removed {args.package}@{args.version} from {args.repo}")
 
 
+def cmd_cargo(args):
+    from .auth import Principal
+
+    repo = _repo(args)
+    r = _repo_row(repo.db.connect(), args.repo)
+    if r["format"] != "cargo" or r["type"] != "hosted":
+        sys.exit(f"{args.repo} is not a hosted Cargo repository")
+    who = Principal(0, "cli", ["admin"])
+    if args.sub == "list":
+        for c in repo.cargo.summary(r["id"]):
+            print(f"{c['name']:40} latest {c['latest']:14} {c['versions']:4} versions  {c['updated'][:10]}"
+                  + ("  yanked" if c["yanked"] else ""))
+    elif args.sub == "yank":
+        repo.cargo.yank(who, args.repo, args.crate, args.version, not args.undo)
+        print(f"{'unyanked' if args.undo else 'yanked'} {args.crate} {args.version} in {args.repo}")
+    elif args.sub == "remove":
+        repo.cargo.remove(who, args.repo, args.crate, args.version)
+        print(f"removed {args.crate} {args.version} from {args.repo}")
+
+
 def cmd_storage(args):
     repo = _repo(args)
     st = repo.storage
@@ -1011,15 +1034,15 @@ def build_parser() -> argparse.ArgumentParser:
     p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
     p.add_argument("--type", default="hosted", choices=("hosted", "proxy", "group"))
-    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm"),
+    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm", "cargo"),
                    help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index); snap = Snap Store proxy;"
-                        " github = GitHub Releases proxy; npm = npm registry")
+                        " github = GitHub Releases proxy; npm = npm registry; cargo = Rust crates")
     p.add_argument("--upstream", help="proxy: upstream base URL, or ppa:OWNER/NAME for a Launchpad PPA (apt)")
     p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
     p.add_argument("--origin")
     p.add_argument("--label")
     p.add_argument("--description")
-    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm proxy: cache files up to this size (default 512); bigger ones redirect upstream")
+    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm/cargo proxy: cache files up to this size (default 512); bigger ones redirect upstream")
     p.add_argument("--files-upstream", help="pypi proxy: where the index's files live (default https://files.pythonhosted.org)")
     p.add_argument("--allow", action="append",
                    help="github proxy: only mirror these projects (OWNER/NAME, shell-style globs allowed); repeat")
@@ -1215,6 +1238,22 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("package")
     p.add_argument("version")
     p.set_defaults(fn=cmd_npm)
+    cargo = sub.add_parser("cargo", help="hosted Cargo (Rust crate) repositories").add_subparsers(
+        dest="sub", required=True)
+    p = cargo.add_parser("list")
+    p.add_argument("repo")
+    p.set_defaults(fn=cmd_cargo)
+    p = cargo.add_parser("yank", help="stop new builds from picking a version (same as cargo yank)")
+    p.add_argument("repo")
+    p.add_argument("crate")
+    p.add_argument("version")
+    p.add_argument("--undo", action="store_true")
+    p.set_defaults(fn=cmd_cargo)
+    p = cargo.add_parser("remove", help="delete one published version for good; builds locked to it break")
+    p.add_argument("repo")
+    p.add_argument("crate")
+    p.add_argument("version")
+    p.set_defaults(fn=cmd_cargo)
     storage = sub.add_parser("storage", help="blob storage (local disk or an S3/R2 bucket)").add_subparsers(
         dest="sub", required=True)
     storage.add_parser("status", help="backend, bucket and local cache size").set_defaults(fn=cmd_storage)

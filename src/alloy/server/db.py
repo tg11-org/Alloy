@@ -291,6 +291,23 @@ CREATE TABLE IF NOT EXISTS npm_tags (
   version TEXT NOT NULL,
   PRIMARY KEY (repository_id, package, tag)
 );
+-- Cargo hosted repositories: one row per published version, its .crate file in the blob store.
+CREATE TABLE IF NOT EXISTS cargo_versions (
+  id INTEGER PRIMARY KEY,
+  repository_id INTEGER NOT NULL REFERENCES repositories(id),
+  name TEXT NOT NULL,
+  norm TEXT NOT NULL,          -- lower case, '-' as '_': names equal here are the same crate
+  version TEXT NOT NULL,
+  entry TEXT NOT NULL,         -- the version's index line (JSON); yanked is filled in on serve
+  description TEXT NOT NULL DEFAULT '',
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  yanked INTEGER NOT NULL DEFAULT 0,
+  published TEXT NOT NULL,
+  published_by TEXT NOT NULL,
+  UNIQUE (repository_id, norm, version)
+);
+CREATE INDEX IF NOT EXISTS cargo_versions_sha ON cargo_versions (sha256);
 -- Webhooks: POST to a URL (Discord, Slack or your own) when something happens in a repository.
 CREATE TABLE IF NOT EXISTS webhooks (
   id INTEGER PRIMARY KEY,
@@ -347,8 +364,8 @@ MIGRATIONS = {
     ],
 }
 
-SCHEMA_VERSION = 11  # 8: pypi_files, 9: ssh_keys, 10: npm_versions + npm_tags, 11: webhooks + webhook_deliveries
-# (new tables, no column changes)
+SCHEMA_VERSION = 12  # 8: pypi_files, 9: ssh_keys, 10: npm_versions + npm_tags, 11: webhooks + webhook_deliveries
+# 12: cargo_versions (new tables, no column changes)
 
 
 class Database:

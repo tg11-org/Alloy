@@ -20,7 +20,7 @@
 {% else %}
 <p class="muted">{{ r.type }} {{ r.format }} repository{% if r.visibility != "public" %} · private{% endif %}.
 {% if r.type == "proxy" %}Only files someone has already pulled through Alloy are listed.{% endif %}
-{% if r.format == "apt" %}<a href="/apt/{{ r.name }}/">How to use it with apt</a>{% elif r.format == "pypi" %}<a href="/pypi/{{ r.name }}/">How to use it with pip</a>{% endif %}
+{% if r.format == "apt" %}<a href="/apt/{{ r.name }}/">How to use it with apt</a>{% elif r.format == "pypi" %}<a href="/pypi/{{ r.name }}/">How to use it with pip</a>{% elif r.format == "cargo" %}<a href="/cargo/{{ r.name }}/">How to use it with cargo</a>{% endif %}
 {% if can_manage %}· <a href="/repos/{{ r.name | urlencode }}/webhooks">Webhooks</a>{% endif %}</p>
 <div class="panel listing"><table>
   <tr><th>Name</th><th>Size</th><th>Last modified</th></tr>

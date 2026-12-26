@@ -23,6 +23,9 @@
 | PUT | `/npm/<repo>/<name>` (npm publish, npm deprecate), `/npm/<repo>/-/package/<name>/dist-tags/<tag>`, `/npm/<repo>/-/user/org.couchdb.user:<name>` (npm login) | token |
 | DELETE | `/npm/<repo>/-/package/<name>/dist-tags/<tag>`, `/v1/npm/<repo>/packages/<name>/versions/<version>` | token |
 | POST | `/npm/<repo>/-/npm/v1/security/...` (npm audit, forwarded upstream) | public |
+| GET | `/cargo/<repo>/config.json`, `/cargo/<repo>/se/rd/serde` (sparse index), `/cargo/<repo>/crates/<name>/<version>/download`, `/cargo/<repo>/api/v1/crates?q=` | public (private repositories: token) |
+| PUT, DELETE | `/cargo/<repo>/api/v1/crates/new` (cargo publish), `.../crates/<name>/<version>/yank` (DELETE), `.../unyank` (PUT); the token is the bare `Authorization` value | `publish:` |
+| DELETE | `/v1/cargo/<repo>/crates/<name>/versions/<version>` | `delete:` |
 | GET, HEAD | `/hf/<repo>/api/models/...`, `/hf/<repo>/<org>/<model>/resolve/<rev>/<file>` (Hub API subset) | public |
 | GET | `/pypi/<repo>/simple/`, `/pypi/<repo>/simple/<project>/` (PEP 503 / 691), `/pypi/<repo>/packages/...`, `/pypi/<repo>/files/...` | public |
 | GET | `/browse/`, `/browse/<repo>/<dir>/` (`?format=json` for JSON) | public |

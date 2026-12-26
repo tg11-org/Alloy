@@ -66,6 +66,10 @@ max_file_bytes = 536870912        # 512 MiB
 # npm proxies: tarballs up to this size are cached, bigger ones redirect upstream. See docs/npm.md.
 max_file_bytes = 536870912        # 512 MiB
 
+[cargo]
+# Cargo proxies: .crate files up to this size are cached, bigger ones redirect upstream. See docs/cargo.md.
+max_file_bytes = 536870912        # 512 MiB
+
 [ratelimit]
 # Token buckets per client IP and per API token, in memory. Off until enabled. Check first that the client IP is
 # right (trusted_proxies above, CF-Connecting-IP behind Cloudflare): requests that arrive from a trusted proxy

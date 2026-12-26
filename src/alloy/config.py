@@ -115,6 +115,8 @@ class Config:
     github_max_file_bytes: int = 512 * 1024**2
     # npm proxy: tarballs up to this size are cached; bigger ones redirect to the upstream registry.
     npm_max_file_bytes: int = 512 * 1024**2
+    # Cargo proxy: .crate files up to this size are cached; bigger ones redirect to the upstream registry.
+    cargo_max_file_bytes: int = 512 * 1024**2
     # Read-only export tree of public releases for rsync/SFTP (off while export_dir is unset).
     export_dir: Path | None = None
     export_repositories: list[str] = field(default_factory=list)
@@ -203,6 +205,9 @@ def from_dict(raw: dict) -> Config:
     npm = raw.get("npm", {})
     if "max_file_bytes" in npm:
         cfg.npm_max_file_bytes = int(npm["max_file_bytes"])
+    cargo = raw.get("cargo", {})
+    if "max_file_bytes" in cargo:
+        cfg.cargo_max_file_bytes = int(cargo["max_file_bytes"])
     export = raw.get("export", {})
     if export.get("dir"):
         cfg.export_dir = Path(export["dir"])

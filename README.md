@@ -42,6 +42,10 @@ first member that has it (so a private name can't be taken over from PyPI). `tg1
 take `npm publish` (log in with an Alloy token), a proxy caches registry.npmjs.org, and a group serves both from one
 URL, each package from the first member that has it.
 
+**Rust crates** ([docs/cargo.md](docs/cargo.md)): a Cargo registry at `/cargo/<repo>/`. A proxy caches crates.io without
+changing `Cargo.toml` or `Cargo.lock`, hosted repositories take `cargo publish` and `cargo yank`, and a group serves both
+from one URL.
+
 **GitHub Releases** ([docs/github.md](docs/github.md)): swap `https://github.com` for
 `https://alloy.tg11.org/github/<repo>` in a release download URL. Assets are cached after the first download, once they
 match the SHA-256 digest GitHub publishes; `releases/latest/download/...`, tag source archives and the release JSON
