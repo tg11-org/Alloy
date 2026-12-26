@@ -261,7 +261,7 @@ def actor_label(actor: str) -> str:
 def repo_url(cfg, repo_row) -> str:
     fmt = repo_row["format"]
     name = urllib.parse.quote(repo_row["name"])
-    if fmt in ("apt", "pypi", "npm", "hf", "snap", "github"):
+    if fmt in ("apt", "pypi", "npm", "hf", "snap", "github", "cargo"):
         return f"{cfg.public_url}/{fmt}/{name}/"
     return f"{cfg.public_url}/browse/{name}/"
 

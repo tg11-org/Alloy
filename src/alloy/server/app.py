@@ -59,6 +59,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     from .npm import NpmProxy
 
     npm_proxy = NpmProxy(repo, upstream_transport)
+    from .cargo import CargoProxy
+
+    cargo_proxy = CargoProxy(repo, upstream_transport)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -109,6 +112,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         await snap_proxy.close()
         await github_proxy.close()
         await npm_proxy.close()
+        await cargo_proxy.close()
 
     app = FastAPI(title="Alloy", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.repo = repo
@@ -189,15 +193,21 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         except FileNotFoundError:
             raise NotFound("file missing from storage") from None
 
+    def error_body(request: Request, message: str) -> dict:
+        body: dict = {"error": message}
+        if request.url.path.startswith("/cargo/"):
+            body["errors"] = [{"detail": message}]  # what cargo shows
+        return body
+
     @app.exception_handler(StorageUnavailable)
     async def storage_error(request: Request, exc: StorageUnavailable):
         log.error("%s", exc)
-        return JSONResponse({"error": "object storage is unavailable; try again shortly"}, status_code=503,
+        return JSONResponse(error_body(request, "object storage is unavailable; try again shortly"), status_code=503,
                             headers={"Retry-After": "30"})
 
     @app.exception_handler(AlloyError)
     async def alloy_error(request: Request, exc: AlloyError):
-        return JSONResponse({"error": str(exc)}, status_code=exc.status)
+        return JSONResponse(error_body(request, str(exc)), status_code=exc.status)
 
     def meta_response(body: bytes | None, max_age: int = 60) -> Response:
         if body is None:
@@ -593,7 +603,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     # --- Python (PyPI simple index) -------------------------------------------------
     def token_from(authorization: str | None) -> auth.Principal | None:
-        """pip, twine and uv send HTTP Basic (user `__token__`, password the Alloy token); also take Bearer."""
+        """pip, twine and uv send HTTP Basic (user `__token__`, password the Alloy token); also take Bearer, and
+        the bare token cargo sends."""
         if not authorization:
             return None
         scheme, _, value = authorization.partition(" ")
@@ -602,6 +613,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                 value = base64.b64decode(value.strip(), validate=True).decode().partition(":")[2]
             except (binascii.Error, UnicodeDecodeError):
                 return None
+        elif not value and scheme.startswith("alloy_"):
+            value = scheme
         elif scheme.lower() != "bearer":
             return None
         with repo.db.connect() as conn:
@@ -1023,6 +1036,10 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         repo.npm.remove(who, repository, name, version, client_ip(request))
         return {"removed": f"{name}@{version}"}
 
+    from . import cargo_web
+
+    cargo_web.register(app, templates, repo, cfg, cargo_proxy, pypi_readable, token_from, serve_blob, client_ip)
+
     @app.get("/healthz")
     def healthz():
         repo.db.connect().execute("SELECT 1")
@@ -1050,7 +1067,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         ).fetchall()
         rows = [r for r in rows if r["repo_id"] in readable]
         apt_repos = [dict(r) for r in conn.execute(
-            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github', 'npm')"
+            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github', 'npm', 'cargo')"
             " ORDER BY format, type, name")
             if r["id"] in readable]
         for a in apt_repos:

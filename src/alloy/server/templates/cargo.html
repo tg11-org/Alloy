@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Cargo / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+{% set registry = "sparse+" ~ public_url ~ "/cargo/" ~ r.name ~ "/" %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">cargo {{ r.type }}</span></h1>
+{% if r.type == "group" %}
+<p class="muted">Group repository: one registry URL in front of the repositories below. For each crate Alloy asks them in
+this order, and the first one that has the crate answers for all of its versions. Crates are never merged across
+members, so a private crate name can't be taken over by a public crate of the same name.</p>
+<div class="panel"><table>
+  <tr><th>#</th><th>Member</th><th>Kind</th><th>Holds</th></tr>
+  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td><a href="/cargo/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
+    <td><span class="pill {{ 'test' if m.type == 'proxy' else '' }}">{{ m.type }}</span></td>
+    <td class="muted">{{ m.upstream if m.type == 'proxy' else 'crates published to Alloy' }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">No members you can see.</td></tr>{% endfor %}
+</table></div>
+{% elif r.type == "proxy" %}
+<p class="muted">Caching proxy for the Rust crate registry at <code>{{ upstream }}</code>. The index is refreshed every few
+minutes (and served from the cache if the upstream is down); crates are kept here once they match the SHA-256 in the
+index. cargo checks that hash again, wherever the file comes from.</p>
+{% else %}
+<p class="muted">Hosted Cargo repository: Rust crates published to Alloy with <code>cargo publish</code>.</p>
+{% endif %}
+
+{% if r.type == "hosted" %}
+<h2>Use crates from it</h2>
+<p class="muted">Name the registry once, in <code>~/.cargo/config.toml</code> or the project's <code>.cargo/config.toml</code>:</p>
+{% filter code("toml") %}[registries.{{ r.name }}]
+index = "{{ registry }}"{% endfilter %}
+<p class="muted">Then in <code>Cargo.toml</code>, or with <code>cargo add my-crate --registry {{ r.name }}</code>:</p>
+{% filter code("toml") %}[dependencies]
+my-crate = { version = "1", registry = "{{ r.name }}" }{% endfilter %}
+{% else %}
+<h2>Build through it</h2>
+<p class="muted">In <code>~/.cargo/config.toml</code> or the project's <code>.cargo/config.toml</code>. Nothing else changes:
+<code>Cargo.toml</code> and <code>Cargo.lock</code> keep naming crates.io.</p>
+{% filter code("toml") %}[source.crates-io]
+replace-with = "{{ r.name }}"
+
+[source.{{ r.name }}]
+registry = "{{ registry }}"{% endfilter %}
+{% endif %}
+{% if needs_token %}
+<p class="muted">This {{ 'group has private members' if r.visibility == 'public' else 'repository is private' }}, so cargo needs an Alloy token for it (<a href="/account">Account page</a>):</p>
+{% filter code("toml") %}[registry]
+global-credential-providers = ["cargo:token"]
+{% if r.type != "hosted" %}
+[registries.{{ r.name }}]
+index = "{{ registry }}"
+{% endif %}{% endfilter %}
+{% filter code("sh") %}cargo login --registry {{ r.name }}     # paste the token{% endfilter %}
+{% endif %}
+
+{% if r.type == "hosted" %}
+<h2>Publish to it</h2>
+<p class="muted">With an Alloy token that may publish the crate (<a href="/account">Account page</a>, or <code>alloy token create</code>):</p>
+{% filter code("sh") %}cargo login --registry {{ r.name }}       # paste the token; in CI set CARGO_REGISTRIES_{{ r.name | upper | replace("-", "_") }}_TOKEN instead
+cargo publish --registry {{ r.name }}{% endfilter %}
+<p class="muted small">A version can be published once. <code>cargo yank</code> and <code>cargo yank --undo</code> work;
+deleting a version is done on the server with <code>alloy cargo remove</code>.</p>
+<h2>Crates</h2>
+<div class="panel"><table>
+  <tr><th>Crate</th><th>Latest</th><th>Versions</th><th>Updated</th></tr>
+  {% for c in crates %}<tr><td><a href="/browse/{{ r.name | urlencode }}/{{ c.name }}/"><strong>{{ c.name }}</strong></a>
+    {% if c.description %}<br><span class="muted">{{ c.description }}</span>{% endif %}</td>
+    <td><span class="pill">{{ c.latest }}</span>{% if c.yanked %} <span class="muted">yanked</span>{% endif %}</td><td class="muted">{{ c.versions }}</td>
+    <td class="muted">{{ (c.updated or '')[:10] }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">Nothing published yet.</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+{% if cached %}<h2>Cached so far</h2>
+<p class="muted">{% for n in cached[:200] %}<code>{{ n }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if cached | length > 200 %} and {{ cached | length - 200 }} more{% endif %}</p>{% endif %}
+{% if r.type != "group" %}<p class="muted"><a href="/browse/{{ r.name | urlencode }}/">{{ 'All cached files' if r.type == 'proxy' else 'Browse files' }}</a></p>{% endif %}
+{% endblock %}

@@ -8,7 +8,7 @@
 
 <h2>Repositories</h2>
 <div class="panel">{% if repos %}<table>
-  {% for r in repos %}<tr><td><a href="{{ '/' ~ r.format ~ '/' ~ r.name ~ '/' if r.format in ('apt', 'hf', 'pypi', 'snap', 'github', 'npm') else '/browse/' ~ r.name ~ '/' }}"><strong>{{ r.name }}</strong></a></td>
+  {% for r in repos %}<tr><td><a href="{{ '/' ~ r.format ~ '/' ~ r.name ~ '/' if r.format in ('apt', 'hf', 'pypi', 'snap', 'github', 'npm', 'cargo') else '/browse/' ~ r.name ~ '/' }}"><strong>{{ r.name }}</strong></a></td>
     <td><span class="pill {{ 'test' if r.type != 'hosted' }}">{{ r.type }} {{ r.format }}</span></td>
     <td>{% if manage %}<form class="inline-form" method="post" action="/orgs/{{ o.name }}/repos/{{ r.name }}/visibility" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}">

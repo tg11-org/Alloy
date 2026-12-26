@@ -81,6 +81,13 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
             "SELECT package || '/' || filename path, size, published, package, filename FROM npm_versions"
             " WHERE repository_id=? AND (package || '/' || filename) LIKE ? ESCAPE '\\'", (r["id"], like)):
             out.append((a["path"], a["size"], a["published"], base + a["package"] + "/-/" + quote(a["filename"])))
+    elif r["format"] == "cargo" and r["type"] == "hosted":
+        base = f"/cargo/{quote(r['name'])}/crates/"
+        for a in conn.execute(
+            "SELECT name || '/' || name || '-' || version || '.crate' path, size, published, name, version"
+            " FROM cargo_versions WHERE repository_id=?"
+            " AND (name || '/' || name || '-' || version || '.crate') LIKE ? ESCAPE '\\'", (r["id"], like)):
+            out.append((a["path"], a["size"], a["published"], f"{base}{quote(a['name'])}/{quote(a['version'])}/download"))
     elif r["format"] == "apt" and r["type"] == "hosted":
         base = f"/apt/{quote(r['name'])}/"
         for a in conn.execute(
@@ -110,6 +117,10 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
                 from .npm import browse_href as npm_href
 
                 href = npm_href(r, c["path"])
+            if r["format"] == "cargo":
+                from .cargo import browse_href as cargo_href
+
+                href = cargo_href(r, c["path"])
             out.append((c["path"], c["size"], c["fetched"], href))
     return out
 
