@@ -62,6 +62,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     from .cargo import CargoProxy
 
     cargo_proxy = CargoProxy(repo, upstream_transport)
+    from .nuget import NugetProxy
+
+    nuget_proxy = NugetProxy(repo, upstream_transport)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -113,6 +116,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         await github_proxy.close()
         await npm_proxy.close()
         await cargo_proxy.close()
+        await nuget_proxy.close()
 
     app = FastAPI(title="Alloy", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.repo = repo
@@ -626,8 +630,10 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         if not hasattr(request.state, "pypi_readable"):
             conn = repo.db.connect()
             ids = readable_repo_ids(conn, viewer(request))
-            p = token_from(request.headers.get("authorization"))
-            if p is not None:
+            for h in ("authorization", "x-nuget-apikey"):  # nuget and choco push send the token in the second
+                p = token_from(request.headers.get(h))
+                if p is None:
+                    continue
                 if p.repo_roles is not None:
                     ids |= set(p.repo_roles)
                 elif "admin" in p.scopes:
@@ -1039,6 +1045,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     from . import cargo_web
 
     cargo_web.register(app, templates, repo, cfg, cargo_proxy, pypi_readable, token_from, serve_blob, client_ip)
+    from . import nuget_web
+
+    nuget_web.register(app, templates, repo, cfg, nuget_proxy, pypi_readable, token_from, serve_blob, client_ip)
 
     @app.get("/healthz")
     def healthz():
@@ -1067,7 +1076,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         ).fetchall()
         rows = [r for r in rows if r["repo_id"] in readable]
         apt_repos = [dict(r) for r in conn.execute(
-            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github', 'npm', 'cargo')"
+            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github', 'npm', 'cargo', 'nuget')"
             " ORDER BY format, type, name")
             if r["id"] in readable]
         for a in apt_repos:
