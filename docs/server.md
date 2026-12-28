@@ -134,6 +134,18 @@ the address Apache connects from, so the `CF-Connecting-IP` header is believed. 
 proxy without that header is not limited (otherwise every visitor would share one bucket), and Alloy logs a warning
 the first time it happens.
 
+## Behind Cloudflare or another cache
+
+A cache in front of Alloy answers without asking Alloy, so it must only keep what everyone may read. Alloy says which
+answers those are in `Cache-Control`: public repositories' files are `public`; everything from a private repository, or
+from a group with a private member, is `private`, pages are `private`, and errors are `no-store`. Don't add a rule that
+overrides this ("Cache Everything" with an edge TTL, for example). In Cloudflare, set Browser Cache TTL to "Respect
+Existing Headers", or it can raise the short lifetimes Alloy gives to indexes such as apt's `Packages.gz`.
+
+Alloy can't take back what a cache already holds. Purge it for Alloy's host name after you make a public repository
+private, and after deleting a file that people must no longer get. Versions before 0.21.1 marked private files as
+cacheable, so purge once after upgrading from them if you have private repositories.
+
 ## Export tree for rsync and SFTP
 
 With `[export] dir` set, Alloy keeps a read-only copy of the public releases of the listed repositories at

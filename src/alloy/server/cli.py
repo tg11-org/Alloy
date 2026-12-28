@@ -424,6 +424,7 @@ def cmd_repo_set(args):
     print(f"{args.name}: " + ", ".join(f"{k}={v}" for k, v in detail.items()))
     if args.visibility == "private":
         print("note: package names in a private raw repository still appear in the signed timestamp.json")
+        print("note: a cache in front of this server (Cloudflare) may still hold files from when it was public; purge it")
     _repo(args).refresh_export(strict=True)
 
 
