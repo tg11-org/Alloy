@@ -110,7 +110,8 @@ max_unpacked_bytes = 134217728    # 128 MiB: skip files whose contents are bigge
 
 [packing]
 # Keep files of old raw-package versions as patches instead of whole files, to save disk space. Downloads rebuild them,
-# byte for byte. `alloy storage pack` does the work: run it from deploy/alloy-pack.timer. Local storage only.
+# byte for byte. `alloy storage pack` does the work: run it from deploy/alloy-pack.timer. With a
+# bucket, only the local copies are packed, and local_cache_bytes must be 0 (full mirror).
 # See docs/server.md before turning it on.
 enabled = false
 after_days = 7                    # versions younger than this stay whole, like the newest and those on a channel

@@ -175,7 +175,12 @@ packages' patches need the same access as the files.
 Every version of a package is kept as whole files, though a new release usually differs little from the last. With
 packing on, Alloy keeps the files of old raw-package versions as patches from a newer version and rebuilds them when
 somebody downloads one. Clients notice nothing but a wait before such a download starts: names, sizes, hashes and
-signatures stay the same, and any client works. Off by default, and only for `[storage] backend = "local"`.
+signatures stay the same, and any client works. Off by default.
+
+**With a bucket** ([S3 or R2](#object-storage-s3-cloudflare-r2)), this is only for servers that keep a full mirror on
+local disk (`local_cache_bytes = 0`), and it shrinks that mirror. The bucket keeps every file whole. Downloads of packed
+files come from the bucket, and the server rebuilds them itself only while the bucket is unreachable. A file is packed
+only once the bucket has it.
 
 ```toml
 [packing]
@@ -200,7 +205,7 @@ kept for `keep_rebuilt_hours` (24) after its last use. While several are waiting
 503 and the client can try again. `OOMPolicy=continue` in `alloy.service` keeps the server running in that case, so
 install the new unit file before turning packing on.
 
-**Safety.** These patches are the only copy of the file, so a whole file is removed only after its patch, read back
+**Safety.** Without a bucket, these patches are the only copy of the file, so a whole file is removed only after its patch, read back
 from disk, has rebuilt it with the right SHA-256. Every later rebuild is checked too, so a damaged file is an error,
 never a wrong download. But several versions now depend on one whole file: keep backups (`alloy backup` includes
 patches), and run `alloy storage check` now and then, which reads every whole file and rebuilds every packed one.
@@ -210,7 +215,7 @@ of Debian and Ubuntu does; Pythons built with zlib-ng don't. After changing Pyth
 `alloy storage check`. If it reports a different zlib, nothing is lost: go back to a Python with the ordinary zlib.
 
 **Going back.** Turning the option off only stops new packing. `alloy storage unpack` makes every file whole again. Do
-that before installing an Alloy older than 0.24, or before moving to S3.
+that before installing an Alloy older than 0.24.
 
 ## Rate limits
 

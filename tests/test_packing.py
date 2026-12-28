@@ -10,9 +10,10 @@ from alloy import delta
 from alloy.config import from_dict
 from alloy.server import cli, packing
 from alloy.server.packing import Packer
-from alloy.server.storage import StorageUnavailable
+from alloy.server.storage import S3Storage, StorageUnavailable
 from conftest import upload
 from test_delta import program, sha, zipped
+from test_s3 import FakeS3
 
 PKG = "misery-pack"
 BODY = {f"1.{i}": zipped({"app.exe": program(1, 20 * i), "v.txt": f"{i}".encode()}) for i in range(5)}
@@ -405,3 +406,73 @@ def test_config():
     assert (p.enabled, p.after_days, p.max_ratio, p.level) == (True, 3, 0.4, 19)
     with pytest.raises(ValueError):
         from_dict({"packing": {"enabled": True}, "storage": {"backend": "s3"}})
+    assert from_dict({"packing": {"enabled": True}, "storage": {"backend": "s3", "local_cache_bytes": 0}}).packing.enabled
+
+
+# --- with a bucket: everything is in it, and a full mirror on local disk ---------------------------------
+
+@pytest.fixture(params=[False, True], ids=["send", "redirect"])
+def mirror(on, request):
+    on.s3 = FakeS3()
+    on.repo.storage = S3Storage(on.cfg.blob_dir, on.s3, "alloy", redirect=request.param, local_cache_bytes=0)
+    on.packed = on.repo.storage.packed
+    return on
+
+
+def key(v):
+    return ("alloy", f"sha256/{sha(BODY[v])[:2]}/{sha(BODY[v])[2:4]}/{sha(BODY[v])}")
+
+
+def test_mirror_packs_only_local_copies(mirror):
+    publish_all(mirror, 3)
+    objects = dict(mirror.s3.objects)
+    assert pack(mirror)["packed"] == 2
+    assert whole(mirror) == h("1.2") and mirror.s3.objects == objects and len(objects) == 3
+    r = get(mirror, "1.0", follow_redirects=False)
+    if mirror.repo.storage.redirect:
+        assert r.status_code == 302 and sha(BODY["1.0"]) in r.headers["location"]
+    else:
+        assert r.content == BODY["1.0"]
+    # The bucket is down: the server still has everything.
+    mirror.s3.down = True
+    mirror.packed.expire(0)
+    everything_downloads(mirror, ["1.0", "1.1", "1.2"])
+    # The bucket lost a file: still there, and a push puts it back.
+    mirror.s3.down = False
+    mirror.packed.expire(0)
+    del mirror.s3.objects[key("1.0")]
+    everything_downloads(mirror, ["1.0"])
+    assert mirror.repo.storage.push() == (1, 3) and mirror.s3.objects == objects
+    assert whole(mirror) == h("1.2")
+    assert Packer(mirror.repo).unpack_all() == (2, 0)
+    assert whole(mirror) == h("1.0", "1.1", "1.2")
+
+
+def test_mirror_waits_for_queued_uploads(mirror):
+    mirror.s3.down = True
+    publish(mirror, "1.0", BODY["1.0"])
+    mirror.s3.down = False
+    publish(mirror, "1.1", BODY["1.1"])
+    assert pack(mirror)["packed"] == 0
+    assert mirror.repo.storage.flush_pending() == (1, 0) and mirror.s3.objects[key("1.0")] == BODY["1.0"]
+    assert pack(mirror)["packed"] == 1
+
+
+def test_mirror_bucket_down_while_packing(mirror):
+    publish_all(mirror, 2)
+    mirror.s3.down = True
+    assert Packer(mirror.repo).pack()["failed"] == 1
+    assert whole(mirror) == h("1.0", "1.1")
+
+
+def test_mirror_deleting_a_base(mirror):
+    publish_all(mirror, 3)
+    pack(mirror)
+    publish(mirror, "1.3", BODY["1.3"])
+    delete(mirror, "1.2")
+    assert key("1.2") not in mirror.s3.objects
+    mirror.s3.down = True
+    everything_downloads(mirror, ["1.0", "1.1", "1.3"])
+    mirror.s3.down = False
+    pack(mirror)
+    assert whole(mirror) == h("1.3") and set(mirror.s3.objects) == {key(v) for v in ("1.0", "1.1", "1.3")}

@@ -985,8 +985,6 @@ def cmd_storage(args):
     if st.kind != "s3":
         sys.exit("only for [storage] backend = \"s3\"")
     if args.sub == "push":
-        if st.packed.files():
-            sys.exit("some old versions are packed, and the bucket needs whole files: run `alloy storage unpack` first")
         up, checked = st.push()
         st.flush_pending()  # push uploaded everything, queued files included
         print(f"{checked} local blobs checked, {up} uploaded to {st.bucket}")

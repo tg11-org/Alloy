@@ -1,6 +1,6 @@
 """Old versions kept as patches ("packed") instead of whole files.
 
-Off unless ``[packing] enabled = true``; local storage only. ``alloy storage pack``, run from a timer
+Off unless ``[packing] enabled = true``. ``alloy storage pack``, run from a timer
 (deploy/alloy-pack.timer), replaces files of old raw-package versions by a patch (alloy.delta) from a file that stays
 whole, usually the same file in the newest version at the time. A download rebuilds the file and keeps the result for a
 while. Clients notice nothing: the bytes, sizes, hashes and signatures are the same.
@@ -12,7 +12,9 @@ On disk, under the blob store::
     packed/ab/<sha256>.deleted                a base no version has any more, waiting for its patches to move
     rebuilt/<sha256>                          copies made for downloads, dropped after `keep_rebuilt_hours`
 
-Unlike download patches these are the only copy, so:
+With a bucket (S3Storage) that has a full mirror on local disk, only the local copies are packed, and only of files the
+bucket holds: it keeps every file whole, downloads of packed files come from there, and the patches are for when it is
+unreachable. With local storage, unlike download patches, these are the only copy, so:
 
 * A base is always a whole file, never another patch: one step rebuilds anything, and a damaged patch costs one file.
 * A whole file is only removed once its patch is on disk and has rebuilt it, read back from there by the same code that
@@ -149,13 +151,13 @@ class PackedFiles:
         copy = self.cache / sha256
         if not self.find(sha256):
             return None
-        if self._fresh(copy):
+        if self.fresh(copy):
             return copy
         if not self._places.acquire(blocking=False):
             raise StorageUnavailable(f"too many old files are being rebuilt already; not rebuilding {sha256}")
         try:
             with self._one:
-                if self._fresh(copy):
+                if self.fresh(copy):
                     return copy
                 error = None
                 for _ in range(2):  # again if a pack run changed the base in between
@@ -175,7 +177,7 @@ class PackedFiles:
             self._places.release()
 
     @staticmethod
-    def _fresh(copy: Path) -> bool:
+    def fresh(copy: Path) -> bool:
         try:
             os.utime(copy)  # used now: keep it a while longer
             return True
@@ -227,8 +229,8 @@ class PackedFiles:
         if not self.find(sha256):
             return False
         if not (whole.is_file() and _sha256(whole) == sha256):
-            copy = self.rebuild(sha256)
-            if copy is None:
+            copy = self.rebuild(sha256) if whole.is_file() else self.storage.ensure_local(sha256)
+            if copy is None or not copy.is_file():
                 return False
             whole.parent.mkdir(parents=True, exist_ok=True)
             os.replace(copy, whole)
@@ -358,6 +360,8 @@ class Packer:
                         done["out_of_time"] = True
                         return
                     try:
+                        if not self.repo.storage.may_pack(sha):
+                            continue
                         size = self._pack_one(sha, b["sha256"])
                     except Exception:  # disk full, damaged file: the whole file is still there
                         log.exception("packing %s %s %s failed", a["package"], a["version"], a["name"])

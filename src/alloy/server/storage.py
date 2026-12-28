@@ -95,6 +95,9 @@ class LocalStorage:
     def exists(self, sha256: str) -> bool:
         return self.path(sha256).is_file() or bool(self.packed.find(sha256))
 
+    def may_pack(self, sha256: str) -> bool:
+        return True
+
     def delete(self, sha256: str) -> list[str]:
         """Returns files this one was packed against: the caller deletes those nothing else uses."""
         return self.packed.delete(_check(sha256))
@@ -229,7 +232,11 @@ class S3Storage(LocalStorage):
         return done, len(self.pending())
 
     def exists(self, sha256: str) -> bool:
-        return self.path(sha256).is_file() or self.remote_exists(sha256)
+        return super().exists(sha256) or self.remote_exists(sha256)
+
+    def may_pack(self, sha256: str) -> bool:
+        """Only what the bucket has: uploads, queued ones too, are made from the whole file."""
+        return sha256 not in self.pending() and self.remote_exists(sha256)
 
     def delete(self, sha256: str) -> list[str]:
         bases = super().delete(sha256)
@@ -243,9 +250,24 @@ class S3Storage(LocalStorage):
         return bases
 
     def ensure_local(self, sha256: str) -> Path:
+        """A packed file comes from the bucket too, which is quicker than rebuilding it, and is rebuilt if that fails."""
         p = self.path(sha256)
         if p.is_file():
             return p
+        if not self.packed.find(sha256):
+            return self._fetch(sha256, p)
+        copy = self.packed.cache / sha256
+        if self.packed.fresh(copy):
+            return copy
+        try:
+            if self._fetch(sha256, copy).is_file():
+                return copy
+        except StorageUnavailable as e:
+            log.warning("%s; rebuilding %s from its patch", e, sha256)
+        return self.packed.rebuild(sha256) or p
+
+    def _fetch(self, sha256: str, p: Path) -> Path:
+        """Download from the bucket to `p`, which doesn't exist afterwards if the bucket hasn't got the file."""
         p.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self.root / "tmp")
         os.close(fd)
@@ -284,9 +306,7 @@ class S3Storage(LocalStorage):
 
         p = self.path(sha256)
         if not p.is_file():
-            if self.redirect:
-                if not self.remote_exists(sha256):
-                    raise FileNotFoundError(sha256)
+            if self.redirect and self._can_redirect(sha256):
                 h = {k: v for k, v in (headers or {}).items() if k.lower() == "x-alloy-sha256"}
                 h["Location"] = self.url(sha256, filename)
                 h["Cache-Control"] = "private, max-age=60"
@@ -296,6 +316,18 @@ class S3Storage(LocalStorage):
                 raise FileNotFoundError(sha256)
         self._touch(p)
         return FileResponse(p, media_type=media_type, headers=headers, filename=filename)
+
+    def _can_redirect(self, sha256: str) -> bool:
+        packed = bool(self.packed.find(sha256))
+        try:
+            if self.remote_exists(sha256):
+                return True
+        except StorageUnavailable:
+            if not packed:
+                raise
+        if not packed:
+            raise FileNotFoundError(sha256)
+        return False
 
     @staticmethod
     def _touch(p: Path) -> None:
@@ -312,6 +344,11 @@ class S3Storage(LocalStorage):
             checked += 1
             if not self.remote_exists(p.name):
                 self.upload(p.name, p)
+                up += 1
+        for sha256, _, _ in self.packed.files():
+            checked += 1
+            if not self.remote_exists(sha256):
+                self.upload(sha256, self.ensure_local(sha256))
                 up += 1
         return up, checked
 

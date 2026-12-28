@@ -95,7 +95,7 @@ class DeltasConfig:
 @dataclass
 class PackingConfig:
     """[packing]: keep files of old raw-package versions as patches instead of whole (alloy.server.packing). Off by
-    default; `alloy storage pack` does it. Local storage only."""
+    default; `alloy storage pack` does it. With a bucket, only for the local copies of a full mirror."""
     enabled: bool = False
     after_days: int = 7                   # versions younger than this stay whole
     keep_rebuilt_hours: int = 24          # how long a file rebuilt for a download is kept after it was last used
@@ -277,8 +277,9 @@ def from_dict(raw: dict) -> Config:
                 setattr(part, k, bool(d[k]) if k == "enabled" else float(d[k]) if k == "max_ratio" else int(d[k]))
         if not 1 <= part.level <= 22:
             raise ValueError(f"[{name}] level must be between 1 and 22")
-    if cfg.packing.enabled and cfg.storage.backend != "local":
-        raise ValueError("[packing] works only with [storage] backend = \"local\"")
+    if cfg.packing.enabled and cfg.storage.backend != "local" and cfg.storage.local_cache_bytes > 0:
+        raise ValueError("[packing] with a bucket needs [storage] local_cache_bytes = 0 (every file on local disk too); "
+                         "otherwise old files already leave the local disk by themselves")
     wh = raw.get("webhooks", {})
     for k in ("enabled", "allow_private"):
         if k in wh:

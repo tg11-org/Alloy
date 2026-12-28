@@ -5,8 +5,9 @@ kept as patches from a newer version and rebuilt, byte for byte, when somebody d
 on a channel and those of the last week stay whole. In our tests 38 archives of two real programs went from 368 MB to
 65 MB. The new `alloy storage pack` does the work from a timer (`deploy/alloy-pack.timer`);
 `alloy storage unpack` undoes it and `alloy storage check` verifies every stored file. A whole file is only removed
-after its patch has rebuilt it with the right hash. Off by default, for local storage only. Read "Less
-disk space for old versions" in the server guide first: `alloy.service` changed too. No schema change; `alloyctl` is
+after its patch has rebuilt it with the right hash. Off by default. On a server that
+mirrors a bucket, only the local copies are packed and the bucket keeps whole files. Read "Less disk space for old
+versions" in the server guide first: `alloy.service` changed too. No schema change; `alloyctl` is
 unaffected.
 
 ## 0.23.0 — 2026-12-28
