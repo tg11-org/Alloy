@@ -113,6 +113,7 @@ class PulledFile:
     path: Path
     size: int
     sha256: str
+    downloaded: int = -1  # bytes fetched for it: less than `size` when it was patched from an older copy
 
 
 class _Multipart:
@@ -267,7 +268,12 @@ class Client:
 
     # --- pull ------------------------------------------------------------------------------
     def pull(self, package: str, ref: str = "stable", dest: Path | str = ".",
-             only: Iterable[str] | None = None) -> list[PulledFile]:
+             only: Iterable[str] | None = None, bases: Iterable[Path | str] = (), delta: bool = True) -> list[PulledFile]:
+        """Download a release's files into `dest`, each checked against the signed manifest. If the server offers
+        patches and an older version's file is in `dest` or in `bases` (files or folders), only the difference is
+        downloaded; `delta=False` always downloads whole files."""
+        from .deltas import DeltaSource
+
         m = self.manifest(package)
         version = self.resolve(m, ref)
         assets = m["versions"][version]["assets"]
@@ -276,16 +282,21 @@ class Client:
             assets = [a for a in assets if a["name"] in wanted]
         dest = Path(dest)
         dest.mkdir(parents=True, exist_ok=True)
+        source = DeltaSource(self, package, version, [dest, *bases]) if delta else None
         out = []
         for a in assets:
             name = Path(a["name"]).name  # no path components from the server
             target = dest / name
             fd, tmp = tempfile.mkstemp(dir=dest, prefix=".alloy-")
             try:
-                with os.fdopen(fd, "wb") as f:
-                    status = self.download_file(f"/files/{package}/{urllib.parse.quote(version)}/{urllib.parse.quote(a['name'])}", f)
-                if status != 200:
-                    raise HTTPError(status, f"download of {a['name']} failed")
+                os.close(fd)
+                got = source.fetch(a, Path(tmp)) if source else None
+                if got is None:
+                    with open(tmp, "wb") as f:
+                        status = self.download_file(f"/files/{package}/{urllib.parse.quote(version)}/{urllib.parse.quote(a['name'])}", f)
+                    if status != 200:
+                        raise HTTPError(status, f"download of {a['name']} failed")
+                    got = a["size"]
                 h = hashlib.sha256()
                 size = 0
                 with open(tmp, "rb") as f:
@@ -298,7 +309,7 @@ class Client:
             finally:
                 if os.path.exists(tmp):
                     os.unlink(tmp)
-            out.append(PulledFile(name, target, a["size"], a["sha256"]))
+            out.append(PulledFile(name, target, a["size"], a["sha256"], got))
         return out
 
     def latest(self, package: str, channel: str = "stable") -> str:

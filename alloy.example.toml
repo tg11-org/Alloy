@@ -92,6 +92,18 @@ allow_private = false             # true allows http:// and private/loopback tar
 coalesce_seconds = 10             # a wheel and its sdist, or one .deb per architecture, become one message
 # avatar_url = "https://alloy.example.org/static/logo.png"   # PNG/JPEG shown as the Discord sender
 
+[deltas]
+# Patches between versions of raw packages, so `alloyctl pull` and `sync` download only what changed when an older
+# version is already on the machine. `alloy delta build` makes them: run it from deploy/alloy-deltas.timer. See
+# docs/server.md.
+enabled = false
+from_versions = 3                 # patches from this many versions before each current one
+max_unpacked_bytes = 134217728    # 128 MiB: skip files whose contents are bigger; building takes ~6x this in memory
+# max_file_bytes = 134217728
+# min_file_bytes = 65536
+# max_ratio = 0.7                 # keep a patch only if it is at most this fraction of the whole file
+# level = 19                      # zstd level: lower is faster and makes bigger patches
+
 [export]
 # Read-only folder tree of public releases, for rsync/SFTP over a restricted SSH service (off until dir is set).
 # Only public, hosted raw repositories listed here are exported. Files are hard links to the blobs, so keep it on

@@ -80,6 +80,19 @@ class WebhooksConfig:
 
 
 @dataclass
+class DeltasConfig:
+    """[deltas]: patches between versions, so alloyctl downloads only what changed (alloy.server.deltas). Off by
+    default; `alloy delta build` makes them."""
+    enabled: bool = False
+    from_versions: int = 3                # each current version gets patches from this many versions before it
+    min_file_bytes: int = 64 * 1024
+    max_file_bytes: int = 128 * 1024**2
+    max_unpacked_bytes: int = 128 * 1024**2  # building takes about 6 times this in memory
+    max_ratio: float = 0.7                # keep a patch only if it is at most this fraction of the whole file
+    level: int = 19                       # zstd level, 1-22
+
+
+@dataclass
 class Config:
     data_dir: Path = Path("/var/lib/alloy")
     public_url: str = "http://127.0.0.1:8000"
@@ -136,6 +149,7 @@ class Config:
     ratelimit: RateLimitConfig = field(default_factory=RateLimitConfig)
     storage: StorageConfig = field(default_factory=StorageConfig)
     webhooks: WebhooksConfig = field(default_factory=WebhooksConfig)
+    deltas: DeltasConfig = field(default_factory=DeltasConfig)
 
     @property
     def db_path(self) -> Path:
@@ -236,6 +250,12 @@ def from_dict(raw: dict) -> Config:
             v = rl[k]
             setattr(cfg.ratelimit, k, bool(v) if k == "enabled" else [str(x) for x in v] if k == "exempt_ips"
                     else int(v) if k == "burst" else float(v))
+    dl = raw.get("deltas", {})
+    for k in DeltasConfig.__dataclass_fields__:
+        if k in dl:
+            setattr(cfg.deltas, k, bool(dl[k]) if k == "enabled" else float(dl[k]) if k == "max_ratio" else int(dl[k]))
+    if not 1 <= cfg.deltas.level <= 22:
+        raise ValueError("[deltas] level must be between 1 and 22")
     wh = raw.get("webhooks", {})
     for k in ("enabled", "allow_private"):
         if k in wh:

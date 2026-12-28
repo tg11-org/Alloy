@@ -19,6 +19,14 @@ def _split(spec: str) -> tuple[str, str]:
     return spec, "stable"
 
 
+def _delta_options(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--base", action="append", type=Path, default=[], metavar="PATH",
+                   help="an older version's file, or a folder with it, to patch from (repeatable; the output folder is "
+                        "always checked)")
+    p.add_argument("--no-delta", dest="delta", action="store_false",
+                   help="download whole files even if the server offers patches")
+
+
 def build_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="alloyctl", description="Alloy client: verified downloads and publishing")
     ap.add_argument("--server", default=None, help=f"default {DEFAULT_SERVER} (or ALLOY_SERVER)")
@@ -36,6 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("spec")
     p.add_argument("-o", "--out", default=".")
     p.add_argument("--file", action="append", help="only this asset (repeatable)")
+    _delta_options(p)
 
     p = sub.add_parser("sync", help="make a folder match one verified release: alloyctl sync pkg@stable ./dir")
     p.add_argument("spec", help="package@channel or package@version (an exact version is best for deployments)")
@@ -44,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--delete", action="store_true",
                    help="also remove files an earlier sync wrote that this release no longer has")
     p.add_argument("--verify", action="store_true", help="hash every local file instead of trusting the sync record")
+    _delta_options(p)
     p.add_argument("-v", "--verbose", action="store_true", help="also list unchanged files")
     p.add_argument("-q", "--quiet", action="store_true", help="only print the summary")
     p.add_argument("--json", action="store_true", help="print the plan or result as JSON")
@@ -161,8 +171,9 @@ def main(argv=None):
             print(f"trusting {c.server}: root v{r['root']['version']}, expires {r['root']['expires']}")
         elif args.cmd == "pull":
             name, ref = _split(args.spec)
-            for f in c.pull(name, ref, args.out, args.file):
-                print(f"verified  {f.path}  {f.sha256}")
+            for f in c.pull(name, ref, args.out, args.file, bases=args.base, delta=args.delta):
+                print(f"verified  {f.path}  {f.sha256}"
+                      + (f"  (patched: {_size(f.downloaded)} of {_size(f.size)} downloaded)" if f.downloaded < f.size else ""))
         elif args.cmd == "sync":
             _sync(c, args)
         elif args.cmd == "info":
@@ -314,7 +325,7 @@ def _sync(c: Client, args) -> None:
         if kind == "bytes" and tty:
             got["n"] += n
             print(f"\r  {a.name}: {_size(got['n'])} / {_size(a.size)}", end="", file=sys.stderr, flush=True)
-        elif kind == "start":
+        elif kind in ("start", "restart"):
             got["n"] = 0
         elif kind == "done" and tty and a.kind in ("add", "update"):
             print("\r\033[K", end="", file=sys.stderr, flush=True)
@@ -328,12 +339,12 @@ def _sync(c: Client, args) -> None:
             size = f"  {_size(a.size)}" if a.kind in ("add", "update") else ""
             print(f"  {would if a.kind in ('add', 'update', 'delete') else ''}{labels[a.kind]:7} {a.name}{size}{note}")
     if not args.dry_run:
-        sync.apply(c, p, on_event)
+        sync.apply(c, p, on_event, bases=args.base, delta=args.delta)
     if args.json:
         print(json.dumps({"package": name, "ref": ref, "version": p.version, "dest": str(p.dest),
                           "dry_run": args.dry_run,
                           "actions": [{"action": a.kind, "name": a.name, "size": a.size, "sha256": a.sha256,
-                                       "reason": a.reason} for a in p.actions]}, indent=2))
+                                       "downloaded": a.downloaded, "reason": a.reason} for a in p.actions]}, indent=2))
         return
     counts = {k: len(p.of(k)) for k in labels}
     parts = [f"{counts['add']} added", f"{counts['update']} updated", f"{counts['keep']} unchanged"]
@@ -343,8 +354,10 @@ def _sync(c: Client, args) -> None:
         parts.append(f"{counts['stale']} stale (kept; --delete removes them)")
     if counts["extra"]:
         parts.append(f"{counts['extra']} other file(s) left alone")
-    print(("dry run: " if args.dry_run else "") + ", ".join(parts) + f"; {_size(p.download_bytes)} "
-          + ("to download" if args.dry_run else "downloaded and verified"))
+    print(("dry run: " if args.dry_run else "") + ", ".join(parts) + "; "
+          + (f"{_size(p.download_bytes)} to download" if args.dry_run else f"{_size(p.downloaded_bytes)} downloaded, "
+             f"{_size(p.download_bytes)} verified" if p.downloaded_bytes < p.download_bytes
+             else f"{_size(p.download_bytes)} downloaded and verified"))
 
 
 def _ssh(c: Client, args) -> None:

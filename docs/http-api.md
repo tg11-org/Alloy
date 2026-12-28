@@ -7,6 +7,8 @@
 | GET | `/v1/metadata/packages/<pkg>.json`, `/v1/metadata/packages/<pkg>/<n>.json` | public |
 | GET | `/v1/<pkg>/<channel>/latest` | public (unsigned convenience view) |
 | GET | `/files/<pkg>/<version>/<file>` | public |
+| GET | `/v1/packages/<pkg>/versions/<version>/deltas`: patches to this version's files (`name`, `sha256`, `from`, `from_size`, `size`) | public |
+| GET | `/v1/packages/<pkg>/versions/<version>/deltas/<file>/<old sha256>` | public |
 | POST | `/v1/packages/<pkg>/versions/<version>` (multipart `files`, `channel`, `readme`, `changelog`, `description`, `repository`) | `publish:` |
 | POST | `/v1/uploads` (start a chunked upload; answers `id`, `chunk_bytes`) | `publish:` |
 | GET | `/v1/uploads/<id>` (bytes received so far) | the token that started it |

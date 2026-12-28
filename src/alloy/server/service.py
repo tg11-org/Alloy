@@ -78,6 +78,7 @@ class Repository:
         self._pypi = None
         self._npm = None
         self._cargo = None
+        self._deltas = None
         self.on_event = None   # set by the server: wakes the webhook thread
 
     def emit(self, conn, repo_row, event: str, package: str, version: str | None, actor: str, **extra) -> None:
@@ -126,6 +127,15 @@ class Repository:
 
             self._cargo = CargoService(self)
         return self._cargo
+
+    @property
+    def deltas(self):
+        """Patches between versions of raw packages (alloy.server.deltas.DeltaStore)."""
+        if self._deltas is None:
+            from .deltas import DeltaStore
+
+            self._deltas = DeltaStore(self)
+        return self._deltas
 
     # --- keys ----------------------------------------------------------------------------
 
@@ -584,6 +594,7 @@ class Repository:
                     not conn.execute("SELECT 1 FROM npm_versions WHERE sha256=?", (d,)).fetchone() and \
                     not conn.execute("SELECT 1 FROM cargo_versions WHERE sha256=?", (d,)).fetchone():
                 self.storage.delete(d)
+                self.deltas.forget(d)
 
     def prune(self, keep: int | None = None, actor: str = "cli") -> list[str]:
         """Keep the newest `keep` versions per package plus every version a channel points at."""
