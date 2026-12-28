@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "tg11-alloy"
-version = "0.21.2"
+version = "0.22.1"
 description = "Alloy: one repository, every ecosystem. Hybrid-signed artifact repository for TG11."
 readme = "README.md"
 requires-python = ">=3.10"
@@ -21,6 +21,7 @@ dependencies = [
   "cryptography>=46",
   "slh-dsa>=0.2.5,<0.3",
   "tomli>=2; python_version < \"3.11\"",
+  "zstandard>=0.22",   # patch downloads (alloy.delta); alloyctl downloads whole files without it
 ]
 
 [project.urls]

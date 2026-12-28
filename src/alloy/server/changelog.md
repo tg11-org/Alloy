@@ -1,10 +1,21 @@
-## 0.21.2 — 2026-12-28
+## 0.22.1 — 2026-12-28
 
 **Cancelled downloads no longer hold on to memory.** When a client dropped a proxied download partway, or a file was too
 big to cache, Alloy closed the upstream connection but could keep several megabytes of it in memory until much later.
 Many of those in a row could take a server with a small memory limit to that limit. They are now freed at once, for
 every proxy format. The server guide explains how to read the memory figure `systemctl status` shows, which includes
 the system's file cache.
+
+## 0.22.0 — 2026-12-28
+
+**Smaller update downloads.** When an older version of a file is already on the machine, `alloyctl pull` and `alloyctl
+sync` can download just the difference and rebuild the new file from it. The result is checked against the signed
+manifest like any other download, and if anything doesn't fit, the whole file is downloaded instead. A 47 MB zip of a
+recompiled program became a 5.7 MB download in our tests; formats with their own compression inside (AppImage, Flatpak,
+snap, .deb) gain nothing. `--base PATH` names an older copy kept somewhere else, `--no-delta` turns it off. Servers
+offer this only when switched on: `[deltas] enabled = true` and a timer for the new `alloy delta build` (also `alloy
+delta status|clear`; see `deploy/alloy-deltas.timer`). It covers raw packages; published files, signatures and
+storage are not changed. `alloyctl` now needs the `zstandard` package. No schema change.
 
 ## 0.21.1 — 2026-12-28
 

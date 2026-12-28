@@ -77,6 +77,7 @@ filtering itself.
 | Audit log | `alloy audit` |
 | Backups | `alloy backup DIR [--include-keys]`, `alloy restore DIR` |
 | Object storage | `alloy storage status`, `alloy storage push`, `alloy storage prune-local` |
+| Patches between versions | `alloy delta build`, `alloy delta status`, `alloy delta clear` |
 | Support messages | `alloy support list`, `alloy support close ID` |
 
 Every option is in the {doc}`command-line reference <cli>`.
@@ -133,6 +134,40 @@ A queued file is never dropped from local disk before it is in the bucket. `allo
 are waiting. With `s3_fallback = false`, a publish fails with 503 while the bucket is unreachable.
 
 The proxy caches (apt, Hugging Face, PyPI, GitHub, npm, Cargo, NuGet) stay on local disk.
+
+## Smaller updates (patches between versions)
+
+With patches on, `alloyctl` 0.22 and later download only the difference when an older version of a file is already on
+the machine. Off by default. To turn it on, set this in `alloy.toml`, restart, and install the timer that builds them:
+
+```toml
+[deltas]
+enabled = true
+```
+
+    sudo cp /opt/alloy/deploy/alloy-deltas.{service,timer} /etc/systemd/system/
+    sudo systemctl daemon-reload && sudo systemctl enable --now alloy-deltas.timer
+
+Every ten minutes the timer runs `alloy delta build`, which looks for new versions of raw packages and builds what is
+missing: for the newest version and every version a channel points at, a patch from each of the `from_versions` (3)
+versions before it and from older versions a channel still points at. Files are paired by name, ignoring version
+numbers in it (`app-1.2.zip`, `app-1.3.zip`).
+
+**What gains, and what doesn't.** Zip and gzip files are unpacked before they are compared, so a rebuilt program
+inside one shrinks well; uncompressed files work too. AppImage, Flatpak, snap, .deb, .xz and .zst files compress
+their contents in ways that can't be reproduced exactly, so they usually gain nothing, and neither do zip and gzip files
+made by a compressor other than zlib (GNU `gzip` is one). Such pairs are noticed quickly and not tried again. A patch
+is only kept if it is at most 70% of the whole file (`max_ratio`).
+
+**Cost.** Patches live in `/var/lib/alloy/deltas/`, on top of the published files: this saves download traffic, not
+storage. Building one takes about a minute for 100 MB of contents, and about six times the contents' size in memory,
+which is why it runs in its own unit with its own limit and files over 128 MiB unpacked are skipped
+(`max_unpacked_bytes`; raise `MemoryMax` in the unit along with it).
+
+**Safety.** Patches are a cache. Published files, the bucket, the export tree and signed metadata are only read, so
+`alloy delta clear` or turning the option off is always safe. Each patch is tried out before it is offered, and the
+client checks the rebuilt file against the signed manifest. Deleting a version deletes its patches, and private
+packages' patches need the same access as the files.
 
 ## Rate limits
 

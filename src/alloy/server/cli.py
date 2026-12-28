@@ -972,6 +972,37 @@ def cmd_storage(args):
         print(f"dropped {n} local copies ({freed} bytes); the bucket keeps them")
 
 
+def cmd_delta(args):
+    from .. import delta
+
+    repo = _repo(args)
+    store = repo.deltas
+    if args.sub == "status":
+        for k, v in store.status().items():
+            print(f"{k:18} {v}")
+        return
+    if args.sub == "clear":
+        print(f"removed {store.clear()} files from {store.dir}")
+        return
+    if not store.cfg.enabled:
+        sys.exit("deltas are off: set enabled = true under [deltas] in alloy.toml")
+    if not delta.available():
+        sys.exit("deltas need the zstandard package: pip install zstandard")
+
+    def show(pair, size):
+        what = f"{size} of {pair['size']} bytes ({100 * size / pair['size']:.0f}%)" if size else "not worth it"
+        print(f"{pair['package']} {pair['from_version']} -> {pair['version']}  {pair['name']}: {what}", flush=True)
+
+    r = store.build(show)
+    if r.get("busy"):
+        print("another build is running")
+        return
+    if any(r.values()):
+        print(f"{r['built']} built, {r['skipped']} not worth it, {r['failed']} failed, {r['removed']} old ones removed")
+    if r["failed"]:
+        sys.exit(1)
+
+
 def cmd_serve(args):
     import uvicorn
 
@@ -1311,6 +1342,11 @@ def build_parser() -> argparse.ArgumentParser:
     storage.add_parser("push", help="S3: upload every local blob the bucket lacks (after switching to S3)"
                        ).set_defaults(fn=cmd_storage)
     storage.add_parser("prune-local", help="S3: trim local copies to local_cache_bytes now").set_defaults(fn=cmd_storage)
+    dl = sub.add_parser("delta", help="patches between versions, so alloyctl downloads only what changed"
+                        ).add_subparsers(dest="sub", required=True)
+    dl.add_parser("build", help="build missing patches and drop old ones (run it from a timer)").set_defaults(fn=cmd_delta)
+    dl.add_parser("status", help="how many there are and what they take").set_defaults(fn=cmd_delta)
+    dl.add_parser("clear", help="delete them all; published files are not touched").set_defaults(fn=cmd_delta)
     p = sub.add_parser("backup")
     p.add_argument("dest")
     p.add_argument("--include-keys", action="store_true")

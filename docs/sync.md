@@ -1,7 +1,7 @@
 # Syncing a release to a folder
 
 `alloyctl sync` keeps a local folder identical to one release of a package. It is meant for machines you deploy
-to again and again: the first run downloads everything, later runs download only the files that changed, and
+to again and again: the first run downloads everything, later runs download only the files that changed (or just the changed parts), and
 every file is checked against the signed manifest before it lands.
 
 ```console
@@ -53,6 +53,29 @@ The command exits non-zero, and changes nothing more, when a check fails: a file
 manifest that does not verify, a name that is not a plain file name, or a folder that an earlier sync filled
 from a different package.
 
+## Downloading only what changed
+
+If the server offers patches and the folder still has the previous version of a file (under its old name is fine:
+`app-1.2.zip` next to the new `app-1.3.zip`), only the difference is downloaded:
+
+```console
+$ alloyctl sync example-pkg@stable ./example-pkg/
+...
+1 added, 0 updated, 0 unchanged, 1 stale (kept; --delete removes them); 5.4 MiB downloaded, 44.9 MiB verified
+```
+
+`alloyctl pull` does the same with older files in its output folder. Nothing needs setting up. The rebuilt file must
+match the signed size and SHA-256 exactly; if it doesn't, or there is no patch for the version you have, the
+whole file is downloaded. Rebuilding needs memory for the unpacked contents of both versions.
+
+| Option (both commands) | Meaning |
+| --- | --- |
+| `--base PATH` | An older version's file, or the folder it is in, when it is somewhere else. Repeatable. |
+| `--no-delta` | Always download whole files. |
+
+Patches need Python's zlib to compress exactly like the server's. Some builds use zlib-ng instead, which doesn't
+(the python.org installer for Windows from Python 3.14 on, for example); there, whole files are downloaded as before.
+
 ## Safety rules
 
 * Names come only from the signed manifest and must be plain file names (no folders, `..`, leading dots or
@@ -82,6 +105,6 @@ $ alloyctl install example-pkg-1.2.3.alloy -o /opt/example-pkg/
 
 ## What it is not
 
-`alloyctl sync` downloads a changed file whole. It is not rsync's rolling-checksum delta transfer, and it is
-not an rsync or SFTP endpoint: Alloy has no SSH access for clients today. An optional read-only rsync/SFTP
+`alloyctl sync` is not an rsync or SFTP endpoint, and its patches are made in advance on the server, not worked out
+against whatever is in your folder as rsync does. An optional read-only rsync/SFTP
 export is being designed separately; see {doc}`design/sync-transports`.

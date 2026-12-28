@@ -19,8 +19,8 @@ How it works:
 4. With ``--delete``, files the previous sync wrote that the new release no longer has are removed, but only
    if they still have the content Alloy wrote. Files Alloy never wrote are listed and left alone.
 
-This is per-file hashing over HTTPS, not rsync's rolling-checksum delta transfer: a changed file is downloaded
-whole.
+If the server offers patches (alloy.server.deltas) and the folder still holds the previous version of a file, under
+any name, only the difference is downloaded and the file is rebuilt from it. The checks in step 3 are the same.
 """
 
 from __future__ import annotations
@@ -35,10 +35,11 @@ import tempfile
 import urllib.parse
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 from .. import metadata as md
 from .api import Client, HTTPError
+from .deltas import DeltaSource
 from .trust import TrustError
 
 STATE_NAME = ".alloy-sync.json"
@@ -63,6 +64,7 @@ class Action:
     size: int = 0
     sha256: str = ""
     reason: str = ""
+    downloaded: int = 0  # filled in by apply(): less than `size` for a file patched from an older one
 
 
 @dataclass
@@ -81,6 +83,11 @@ class Plan:
     @property
     def download_bytes(self) -> int:
         return sum(a.size for a in self.of("add", "update"))
+
+    @property
+    def downloaded_bytes(self) -> int:
+        """What apply() really fetched."""
+        return sum(a.downloaded for a in self.of("add", "update"))
 
     @property
     def changes(self) -> bool:
@@ -214,8 +221,10 @@ def _file_mode() -> int:
     return 0o666 & ~umask
 
 
-def apply(client: Client, p: Plan, on_event: Callable[[str, Action, int], None] | None = None) -> Plan:
-    """Carry out a plan. `on_event(kind, action, n)` gets "start", "bytes" (n new bytes) and "done"."""
+def apply(client: Client, p: Plan, on_event: Callable[[str, Action, int], None] | None = None, *,
+          bases: Iterable[Path | str] = (), delta: bool = True) -> Plan:
+    """Carry out a plan. Older copies to patch from are looked for in the folder and in `bases`. `on_event(kind, action, n)` gets "start", "bytes" (n new bytes),
+    "restart" (the whole file is being downloaded: count from zero) and "done"."""
     def emit(kind, a, n=0):
         if on_event:
             on_event(kind, a, n)
@@ -231,16 +240,24 @@ def apply(client: Client, p: Plan, on_event: Callable[[str, Action, int], None] 
                 pass
     mode = _file_mode()
     files: dict[str, dict] = {}
+    source = DeltaSource(client, p.package, p.version, [dest, *bases]) if delta else None
     for a in p.of("add", "update"):
         emit("start", a)
         fd, tmp = tempfile.mkstemp(dir=dest, prefix=TEMP_PREFIX, suffix=TEMP_SUFFIX)
         try:
-            with os.fdopen(fd, "wb") as f:
-                status = client.download_file(
-                    f"/files/{urllib.parse.quote(p.package)}/{urllib.parse.quote(p.version)}/{urllib.parse.quote(a.name)}",
-                    _Counting(f, lambda n, a=a: emit("bytes", a, n)))
-            if status != 200:
-                raise HTTPError(status, f"download of {a.name} failed")
+            os.close(fd)
+            got = source.fetch({"name": a.name, "size": a.size, "sha256": a.sha256}, Path(tmp),
+                               lambda n, a=a: emit("bytes", a, n)) if source else None
+            if got is None:
+                emit("restart", a)
+                with open(tmp, "wb") as f:
+                    status = client.download_file(
+                        f"/files/{urllib.parse.quote(p.package)}/{urllib.parse.quote(p.version)}/{urllib.parse.quote(a.name)}",
+                        _Counting(f, lambda n, a=a: emit("bytes", a, n)))
+                if status != 200:
+                    raise HTTPError(status, f"download of {a.name} failed")
+                got = a.size
+            a.downloaded = got
             if os.path.getsize(tmp) != a.size or sha256_file(Path(tmp)) != a.sha256:
                 raise TrustError(f"{a.name}: size or SHA-256 does not match the signed manifest")
             os.chmod(tmp, mode)
@@ -273,6 +290,6 @@ def apply(client: Client, p: Plan, on_event: Callable[[str, Action, int], None] 
 
 
 def sync(client: Client, package: str, ref: str, dest: Path | str, *, delete: bool = False, verify: bool = False,
-         dry_run: bool = False, on_event=None) -> Plan:
+         dry_run: bool = False, on_event=None, bases: Iterable[Path | str] = (), delta: bool = True) -> Plan:
     p = plan(client, package, ref, dest, delete=delete, verify=verify)
-    return p if dry_run else apply(client, p, on_event)
+    return p if dry_run else apply(client, p, on_event, bases=bases, delta=delta)
