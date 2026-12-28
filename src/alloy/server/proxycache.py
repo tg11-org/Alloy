@@ -1,7 +1,7 @@
 """Shared plumbing for pull-through caches: the proxy_cache table, files under cache/<format>/<repo>/,
 an httpx client, and a streamed download that fills the cache as it goes.
 
-Used by the GitHub Releases and npm proxies. Cached files are pruned with the apt/hf/pypi ones
+Used by the GitHub Releases, npm, Cargo and NuGet proxies. Cached files are pruned with the apt/hf/pypi ones
 (`[proxy] max_cache_bytes`, `unused_days`, `alloy cache prune`), since apt.cached_path() finds them at
 cache/<format>/<repo>/<key>.
 """
@@ -116,13 +116,19 @@ class CachedProxy:
         with self.repo.db.connect() as conn:
             conn.execute("DELETE FROM proxy_cache WHERE repository_id=? AND path=?", (r["id"], key))
 
-    async def tee(self, r, key: str, resp, ctype: str, max_bytes: int, want_sha256: str | None = None):
+    async def tee(self, r, key: str, resp, ctype: str, max_bytes: int, want_sha256: str | None = None,
+                  want_digest: tuple[str, str] | None = None):
         """Stream resp to the client and into the cache. The file is kept only if the download finished,
         matched Content-Length (when sent), stayed under max_bytes and matched want_sha256 (when known).
-        Its SHA-256 is kept in the cache row's etag column as "sha256:<hex>"."""
+        Its SHA-256 is kept in the cache row's etag column as "sha256:<hex>".
+
+        want_digest, (algorithm, hex digest), is for clients that don't check the file themselves: the last piece is
+        held back until the digest matches, so a wrong file ends in a broken download instead of being used."""
         fd, tmp = tempfile.mkstemp(dir=self.tmpdir())
         size = 0
         h = hashlib.sha256()
+        strict = hashlib.new(want_digest[0]) if want_digest else None
+        held = b""
         ok = False
         out = os.fdopen(fd, "wb")
         try:
@@ -135,7 +141,14 @@ class CachedProxy:
                     else:
                         out.write(chunk)
                         h.update(chunk)
+                if strict is not None:
+                    strict.update(chunk)
+                    chunk, held = held, chunk
+                    if not chunk:
+                        continue
                 yield chunk
+            if strict is not None and strict.hexdigest() != want_digest[1]:
+                raise ValueError(f"{r['name']}/{key}: the upstream's file does not match its {want_digest[0]} hash")
             if out is not None:
                 out.close()
                 out = None
@@ -144,6 +157,8 @@ class CachedProxy:
                 ok = (length is None or int(length) == size) and (not want_sha256 or want_sha256 == digest)
                 if ok:
                     self.store_file(r, key, tmp, size, "sha256:" + digest, ctype)
+            if held:
+                yield held
         finally:
             if out is not None:
                 out.close()

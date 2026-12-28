@@ -308,6 +308,25 @@ CREATE TABLE IF NOT EXISTS cargo_versions (
   UNIQUE (repository_id, norm, version)
 );
 CREATE INDEX IF NOT EXISTS cargo_versions_sha ON cargo_versions (sha256);
+-- NuGet hosted repositories (also Chocolatey packages): one row per version, its .nupkg file in the blob store.
+CREATE TABLE IF NOT EXISTS nuget_versions (
+  id INTEGER PRIMARY KEY,
+  repository_id INTEGER NOT NULL REFERENCES repositories(id),
+  name TEXT NOT NULL,          -- the package id as published
+  lower_id TEXT NOT NULL,      -- ids are the same package whatever their case
+  version TEXT NOT NULL,       -- as published
+  norm_version TEXT NOT NULL,  -- normalized and in lower case, without build metadata: 1.0 -> 1.0.0
+  entry TEXT NOT NULL,         -- what the feeds say about it (JSON)
+  nuspec BLOB NOT NULL,        -- the .nuspec file, as it is in the package
+  size INTEGER NOT NULL,
+  sha256 TEXT NOT NULL,
+  sha512 TEXT NOT NULL,        -- base64, as the feeds give it
+  listed INTEGER NOT NULL DEFAULT 1,
+  published TEXT NOT NULL,
+  published_by TEXT NOT NULL,
+  UNIQUE (repository_id, lower_id, norm_version)
+);
+CREATE INDEX IF NOT EXISTS nuget_versions_sha ON nuget_versions (sha256);
 -- Webhooks: POST to a URL (Discord, Slack or your own) when something happens in a repository.
 CREATE TABLE IF NOT EXISTS webhooks (
   id INTEGER PRIMARY KEY,
@@ -364,8 +383,8 @@ MIGRATIONS = {
     ],
 }
 
-SCHEMA_VERSION = 12  # 8: pypi_files, 9: ssh_keys, 10: npm_versions + npm_tags, 11: webhooks + webhook_deliveries
-# 12: cargo_versions (new tables, no column changes)
+SCHEMA_VERSION = 13  # 8: pypi_files, 9: ssh_keys, 10: npm_versions + npm_tags, 11: webhooks + webhook_deliveries
+# 12: cargo_versions, 13: nuget_versions (new tables, no column changes)
 
 
 class Database:

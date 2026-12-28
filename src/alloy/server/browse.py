@@ -88,6 +88,14 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
             " FROM cargo_versions WHERE repository_id=?"
             " AND (name || '/' || name || '-' || version || '.crate') LIKE ? ESCAPE '\\'", (r["id"], like)):
             out.append((a["path"], a["size"], a["published"], f"{base}{quote(a['name'])}/{quote(a['version'])}/download"))
+    elif r["format"] == "nuget" and r["type"] == "hosted":
+        base = f"/nuget/{quote(r['name'])}/v3/flat/"
+        for a in conn.execute(
+            "SELECT name || '/' || norm_version || '/' || name || '.' || norm_version || '.nupkg' path, size, published,"
+            " lower_id, norm_version v FROM nuget_versions WHERE repository_id=?"
+            " AND (name || '/' || norm_version || '/' || name || '.' || norm_version || '.nupkg') LIKE ? ESCAPE '\\'",
+                (r["id"], like)):
+            out.append((a["path"], a["size"], a["published"], f"{base}{a['lower_id']}/{a['v']}/{a['lower_id']}.{a['v']}.nupkg"))
     elif r["format"] == "apt" and r["type"] == "hosted":
         base = f"/apt/{quote(r['name'])}/"
         for a in conn.execute(
@@ -121,6 +129,10 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
                 from .cargo import browse_href as cargo_href
 
                 href = cargo_href(r, c["path"])
+            if r["format"] == "nuget":
+                from .nuget import browse_href as nuget_href
+
+                href = nuget_href(r, c["path"])
             out.append((c["path"], c["size"], c["fetched"], href))
     return out
 
