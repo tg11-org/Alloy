@@ -26,11 +26,12 @@ RESERVED = {"metadata", "packages", "files", "static", "admin", "api", "v1", "ro
 REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt"), ("proxy", "hf"), ("group", "apt"), ("group", "hf"),
               ("hosted", "pypi"), ("proxy", "pypi"), ("group", "pypi"), ("proxy", "snap"),
               ("proxy", "github"), ("hosted", "npm"), ("proxy", "npm"), ("group", "npm"),
-              ("hosted", "cargo"), ("proxy", "cargo"), ("group", "cargo")}
+              ("hosted", "cargo"), ("proxy", "cargo"), ("group", "cargo"),
+              ("hosted", "nuget"), ("proxy", "nuget"), ("group", "nuget")}
 # Where a new proxy repository points when no --upstream is given.
 DEFAULT_UPSTREAMS = {"hf": "https://huggingface.co", "pypi": "https://pypi.org/simple", "snap": "https://api.snapcraft.io",
                      "github": "https://github.com", "npm": "https://registry.npmjs.org",
-                     "cargo": "https://index.crates.io"}
+                     "cargo": "https://index.crates.io", "nuget": "https://api.nuget.org/v3/index.json"}
 
 
 class AlloyError(Exception):
@@ -78,6 +79,7 @@ class Repository:
         self._pypi = None
         self._npm = None
         self._cargo = None
+        self._nuget = None
         self.on_event = None   # set by the server: wakes the webhook thread
 
     def emit(self, conn, repo_row, event: str, package: str, version: str | None, actor: str, **extra) -> None:
@@ -126,6 +128,15 @@ class Repository:
 
             self._cargo = CargoService(self)
         return self._cargo
+
+    @property
+    def nuget(self):
+        """NuGet and Chocolatey hosted repositories (alloy.server.nuget.NugetService)."""
+        if self._nuget is None:
+            from .nuget import NugetService
+
+            self._nuget = NugetService(self)
+        return self._nuget
 
     # --- keys ----------------------------------------------------------------------------
 
@@ -582,7 +593,8 @@ class Repository:
                     not conn.execute("SELECT 1 FROM apt_packages WHERE sha256=?", (d,)).fetchone() and \
                     not conn.execute("SELECT 1 FROM pypi_files WHERE sha256=?", (d,)).fetchone() and \
                     not conn.execute("SELECT 1 FROM npm_versions WHERE sha256=?", (d,)).fetchone() and \
-                    not conn.execute("SELECT 1 FROM cargo_versions WHERE sha256=?", (d,)).fetchone():
+                    not conn.execute("SELECT 1 FROM cargo_versions WHERE sha256=?", (d,)).fetchone() and \
+                    not conn.execute("SELECT 1 FROM nuget_versions WHERE sha256=?", (d,)).fetchone():
                 self.storage.delete(d)
 
     def prune(self, keep: int | None = None, actor: str = "cli") -> list[str]:

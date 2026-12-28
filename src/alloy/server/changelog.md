@@ -1,3 +1,14 @@
+## 0.21.0 — 2026-12-28
+
+**Windows packages: NuGet and Chocolatey.** Package feeds at `/nuget/<repo>/`. A proxy caches nuget.org or the
+Chocolatey Community Repository: version lists for a few minutes, packages for good once they match the upstream's hash.
+Hosted repositories take `dotnet nuget push`, `nuget push` and `choco push`, with immutable versions, unlisting, webhooks
+and private repositories (an Alloy token as password). A group serves them from one URL, each package from the first
+member that has it, and never skips a member it can't read or reach. Every repository speaks both NuGet protocols, V3 for
+`dotnet` and Visual Studio and V2 for Chocolatey, whichever its upstream has. nuget.org's vulnerability list comes along,
+so `dotnet restore` still warns. `alloy nuget push|list|unlist|remove`. With rate limits on, reads under `/nuget/` share
+the larger limits that `/cargo/` has. Schema 13 (a new table).
+
 ## 0.20.0 — 2026-12-26
 
 **Proxies stay off internal addresses.** An upstream could send a proxy to an address inside your network, with a
