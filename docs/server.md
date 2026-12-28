@@ -82,6 +82,20 @@ filtering itself.
 
 Every option is in the {doc}`command-line reference <cli>`.
 
+## How much memory Alloy uses
+
+The memory figure in `systemctl status alloy` (and `MemoryCurrent`) counts the system's file cache for files Alloy has
+read or written, next to Alloy's own memory. A busy proxy writes gigabytes to its cache, so that figure climbs to
+`MemoryMax` and stays near it. That is harmless: the kernel drops cached files when Alloy needs the room. To see what
+Alloy itself holds, look at the `anon` line:
+
+```sh
+grep -E '^(anon|file) ' /sys/fs/cgroup/system.slice/alloy.service/memory.stat
+```
+
+About 100 MB of `anon` is normal, more while many large package indexes are fetched at once. If `anon` itself keeps
+climbing toward the limit, please report it.
+
 ## Object storage (S3, Cloudflare R2)
 
 By default every published file lives under `/var/lib/alloy/blobs/`. With `[storage] backend = "s3"`, files go to an
