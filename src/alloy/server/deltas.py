@@ -6,7 +6,8 @@ file's unpacked size in memory. The server only hands out what is there.
 
 Deltas are a cache in ``<data_dir>/deltas``, one file per pair, named ``<old sha256>-<new sha256>.delta``. Published
 files are only read: blobs, the S3 bucket, the export tree and signed metadata don't know deltas exist, and deleting
-the folder costs nothing but rebuilding. An empty ``.skip`` file marks a pair that was tried and isn't worth it.
+the folder costs nothing but rebuilding. A ``.skip`` file marks a pair that was tried and isn't worth it; it holds the
+builder's version (delta.BUILDER), so an improved builder tries again.
 
 A pair is only listed while both files belong to versions of the package asked for, so a delta never reveals
 anything about a file the client could not download whole.
@@ -154,10 +155,12 @@ class DeltaStore:
             for leftover in self.dir.glob("*.tmp"):
                 leftover.unlink(missing_ok=True)
             want, keep = self._survey()
-            for old, new, _, path in self.files():
+            for old, new, kind, path in self.files():
                 if (old, new) not in keep:
                     path.unlink(missing_ok=True)
                     done["removed"] += 1
+                elif kind == "skip" and path.read_text() != str(delta.BUILDER):
+                    path.unlink()
             have = {(old, new) for old, new, _, _ in self.files()}
             for pair in want:
                 if (pair["old"], pair["new"]) in have:
@@ -184,7 +187,8 @@ class DeltaStore:
         stem = str(self.dir / f"{pair['old']}-{pair['new']}")
         # Until there is a result the pair counts as not worth it. If this process is killed for using too much
         # memory, the next run goes on with other files instead of dying on the same one forever.
-        Path(stem + SKIP).touch(mode=0o640)
+        Path(stem + SKIP).write_text(str(delta.BUILDER))
+        os.chmod(stem + SKIP, 0o640)
         try:
             return self._store(pair, old, new, stem)
         except BaseException:

@@ -1,3 +1,9 @@
+## 0.22.2 — 2026-12-28
+
+**Patches for more files.** `alloy delta build` looks quickly whether two files have enough in common before it spends a
+minute on them, and that look gave up on some rebuilt programs that do shrink well: a 7.8 MB zip that can be a 1.7 MB
+patch got none. It now judges them correctly. File pairs that were rejected before are tried again on the next run.
+
 ## 0.22.1 — 2026-12-28
 
 **Cancelled downloads no longer hold on to memory.** When a client dropped a proxied download partway, or a file was too
