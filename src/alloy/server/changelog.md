@@ -1,3 +1,11 @@
+## 0.21.2 — 2026-12-28
+
+**Cancelled downloads no longer hold on to memory.** When a client dropped a proxied download partway, or a file was too
+big to cache, Alloy closed the upstream connection but could keep several megabytes of it in memory until much later.
+Many of those in a row could take a server with a small memory limit to that limit. They are now freed at once, for
+every proxy format. The server guide explains how to read the memory figure `systemctl status` shows, which includes
+the system's file cache.
+
 ## 0.21.1 — 2026-12-28
 
 **Private files stay out of shared caches.** Downloads and indexes from private repositories were marked `public`, or

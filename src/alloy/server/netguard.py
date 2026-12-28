@@ -130,6 +130,30 @@ def upstream_client(cfg, transport=None, **kwargs):
     With HTTP(S)_PROXY set, that proxy makes the connections and has to do this filtering itself."""
     import httpx
 
+    class Body(httpx.AsyncByteStream):
+        """A response body that lets go of its connection once closed.
+
+        httpx's own body and response refer to each other, so after a download is cut short (the client went away, or
+        the file is too big to cache) the closed connection stays in memory until Python's full garbage collection,
+        which can be hundreds of downloads later. Each one keeps what the socket had already received: megabytes."""
+
+        def __init__(self, stream):
+            self.stream = stream
+
+        async def __aiter__(self):
+            if self.stream is not None:
+                async for chunk in self.stream:
+                    yield chunk
+
+        async def aclose(self):
+            stream, self.stream = self.stream, None
+            if stream is not None:
+                await stream.aclose()
+
+    async def release_on_close(resp):
+        resp.stream = Body(resp.stream)
+
+    kwargs["event_hooks"] = {"response": [release_on_close]}
     client = httpx.AsyncClient(transport=transport, **kwargs)
     if transport is None:
         # httpx has no option for httpcore's network backend, and passing a transport of our own would turn
