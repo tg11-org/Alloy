@@ -359,6 +359,10 @@ def cmd_repo_create(args):
     if args.format == "cargo":
         cfg = config_mod.load(args.config)
         print(f"  how to point cargo at it: {cfg.public_url}/cargo/{args.name}/")
+    if args.format == "nuget":
+        cfg = config_mod.load(args.config)
+        print(f"  dotnet nuget add source {cfg.public_url}/nuget/{args.name}/v3/index.json --name {args.name}")
+        print(f"  choco source add -n={args.name} -s={cfg.public_url}/nuget/{args.name}/v2/")
     if args.format == "github":
         cfg = config_mod.load(args.config)
         print(f"  {cfg.public_url}/github/{args.name}/<owner>/<project>/releases/download/<tag>/<asset>")
@@ -924,6 +928,31 @@ def cmd_cargo(args):
         print(f"removed {args.crate} {args.version} from {args.repo}")
 
 
+def cmd_nuget(args):
+    from .auth import Principal
+
+    repo = _repo(args)
+    r = _repo_row(repo.db.connect(), args.repo)
+    if r["format"] != "nuget" or r["type"] != "hosted":
+        sys.exit(f"{args.repo} is not a hosted NuGet repository")
+    who = Principal(0, "cli", ["admin"])
+    if args.sub == "list":
+        for p in repo.nuget.summary(r["id"]):
+            print(f"{p['name']:40} latest {p['latest']:14} {p['versions']:4} versions  {p['updated'][:10]}"
+                  + ("  unlisted" if p["unlisted"] else ""))
+    elif args.sub == "push":
+        for path in args.file:
+            with open(path, "rb") as f:
+                done = repo.nuget.publish(who, args.repo, f)
+            print(f"pushed {done['id']} {done['version']} to {args.repo}")
+    elif args.sub == "unlist":
+        repo.nuget.set_listed(who, args.repo, args.package, args.version, args.undo)
+        print(f"{'listed' if args.undo else 'unlisted'} {args.package} {args.version} in {args.repo}")
+    elif args.sub == "remove":
+        repo.nuget.remove(who, args.repo, args.package, args.version)
+        print(f"removed {args.package} {args.version} from {args.repo}")
+
+
 def cmd_storage(args):
     repo = _repo(args)
     st = repo.storage
@@ -1034,15 +1063,16 @@ def build_parser() -> argparse.ArgumentParser:
     p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
     p.add_argument("--type", default="hosted", choices=("hosted", "proxy", "group"))
-    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm", "cargo"),
+    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm", "cargo", "nuget"),
                    help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index); snap = Snap Store proxy;"
-                        " github = GitHub Releases proxy; npm = npm registry; cargo = Rust crates")
+                        " github = GitHub Releases proxy; npm = npm registry; cargo = Rust crates;"
+                        " nuget = NuGet and Chocolatey packages")
     p.add_argument("--upstream", help="proxy: upstream base URL, or ppa:OWNER/NAME for a Launchpad PPA (apt)")
     p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
     p.add_argument("--origin")
     p.add_argument("--label")
     p.add_argument("--description")
-    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm/cargo proxy: cache files up to this size (default 512); bigger ones redirect upstream")
+    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm/cargo/nuget proxy: cache files up to this size (default 512); bigger ones redirect upstream")
     p.add_argument("--files-upstream", help="pypi proxy: where the index's files live (default https://files.pythonhosted.org)")
     p.add_argument("--allow", action="append",
                    help="github proxy: only mirror these projects (OWNER/NAME, shell-style globs allowed); repeat")
@@ -1254,6 +1284,26 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("crate")
     p.add_argument("version")
     p.set_defaults(fn=cmd_cargo)
+    nuget = sub.add_parser("nuget", help="hosted NuGet and Chocolatey repositories").add_subparsers(
+        dest="sub", required=True)
+    p = nuget.add_parser("list")
+    p.add_argument("repo")
+    p.set_defaults(fn=cmd_nuget)
+    p = nuget.add_parser("push", help="publish .nupkg files on the server itself")
+    p.add_argument("repo")
+    p.add_argument("file", nargs="+")
+    p.set_defaults(fn=cmd_nuget)
+    p = nuget.add_parser("unlist", help="hide a version from searches and from `latest` (same as nuget delete)")
+    p.add_argument("repo")
+    p.add_argument("package")
+    p.add_argument("version")
+    p.add_argument("--undo", action="store_true")
+    p.set_defaults(fn=cmd_nuget)
+    p = nuget.add_parser("remove", help="delete one published version for good; projects locked to it break")
+    p.add_argument("repo")
+    p.add_argument("package")
+    p.add_argument("version")
+    p.set_defaults(fn=cmd_nuget)
     storage = sub.add_parser("storage", help="blob storage (local disk or an S3/R2 bucket)").add_subparsers(
         dest="sub", required=True)
     storage.add_parser("status", help="backend, bucket and local cache size").set_defaults(fn=cmd_storage)

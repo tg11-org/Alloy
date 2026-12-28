@@ -46,6 +46,10 @@ URL, each package from the first member that has it.
 changing `Cargo.toml` or `Cargo.lock`, hosted repositories take `cargo publish` and `cargo yank`, and a group serves both
 from one URL.
 
+**NuGet and Chocolatey** ([docs/nuget.md](docs/nuget.md)): Windows and .NET package feeds at `/nuget/<repo>/`, V3 for
+`dotnet` and Visual Studio, V2 for Chocolatey. A proxy caches nuget.org or the Chocolatey Community Repository, hosted
+repositories take `dotnet nuget push` and `choco push`, and a group serves them from one URL.
+
 **GitHub Releases** ([docs/github.md](docs/github.md)): swap `https://github.com` for
 `https://alloy.tg11.org/github/<repo>` in a release download URL. Assets are cached after the first download, once they
 match the SHA-256 digest GitHub publishes; `releases/latest/download/...`, tag source archives and the release JSON

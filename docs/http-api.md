@@ -26,6 +26,10 @@
 | GET | `/cargo/<repo>/config.json`, `/cargo/<repo>/se/rd/serde` (sparse index), `/cargo/<repo>/crates/<name>/<version>/download`, `/cargo/<repo>/api/v1/crates?q=` | public (private repositories: token) |
 | PUT, DELETE | `/cargo/<repo>/api/v1/crates/new` (cargo publish), `.../crates/<name>/<version>/yank` (DELETE), `.../unyank` (PUT); the token is the bare `Authorization` value | `publish:` |
 | DELETE | `/v1/cargo/<repo>/crates/<name>/versions/<version>` | `delete:` |
+| GET | `/nuget/<repo>/v3/index.json` (NuGet V3: `v3/flat/`, `v3/registration/`, `v3/search`, `v3/autocomplete`, `v3/vulnerabilities/`), `/nuget/<repo>/v2/` (OData: `Packages()`, `Search()`, `FindPackagesById()`, `package/<id>/<version>`) | public (private repositories: token as Basic password) |
+| PUT | `/nuget/<repo>/v2/package`, `/nuget/<repo>/v2/` (dotnet nuget push, choco push); the token goes in `X-NuGet-ApiKey` | `publish:` |
+| DELETE, POST | `/nuget/<repo>/v2/package/<id>/<version>` (unlist, list again) | `publish:` |
+| DELETE | `/v1/nuget/<repo>/packages/<id>/versions/<version>` | `delete:` |
 | GET, HEAD | `/hf/<repo>/api/models/...`, `/hf/<repo>/<org>/<model>/resolve/<rev>/<file>` (Hub API subset) | public |
 | GET | `/pypi/<repo>/simple/`, `/pypi/<repo>/simple/<project>/` (PEP 503 / 691), `/pypi/<repo>/packages/...`, `/pypi/<repo>/files/...` | public |
 | GET | `/browse/`, `/browse/<repo>/<dir>/` (`?format=json` for JSON) | public |
