@@ -91,6 +91,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                         n, freed = await asyncio.to_thread(repo.storage.prune_local)
                         if n:
                             log.info("blob cache: dropped %d local copies (%d bytes); the bucket keeps them", n, freed)
+                        await asyncio.to_thread(repo.storage.packed.expire, cfg.packing.keep_rebuilt_hours)
                     except Exception:
                         log.exception("blob cache prune failed")
                     try:
@@ -214,7 +215,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     @app.exception_handler(StorageUnavailable)
     async def storage_error(request: Request, exc: StorageUnavailable):
         log.error("%s", exc)
-        return JSONResponse(error_body(request, "object storage is unavailable; try again shortly"), status_code=503,
+        return JSONResponse(error_body(request, "this file is unavailable right now; try again shortly"), status_code=503,
                             headers={"Retry-After": "30"})
 
     @app.exception_handler(AlloyError)

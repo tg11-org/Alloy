@@ -14,6 +14,9 @@ Restart=always
 RestartSec=3
 # One worker: memory on tg11 is tight, and signing is serialised anyway.
 MemoryMax=512M
+# Rebuilding a packed old version runs in a child process that is stopped first if memory runs out ([packing]). Without
+# this, systemd would then stop the whole service.
+OOMPolicy=continue
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full

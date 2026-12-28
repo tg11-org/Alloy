@@ -1,0 +1,23 @@
+# Keeps files of old package versions as patches ([packing] in alloy.toml). Its own unit, because packing takes far more
+# memory than alloy.service may use. Started by alloy-pack.timer.
+[Unit]
+Description=Alloy: store old package versions as patches
+After=alloy.service
+
+[Service]
+Type=oneshot
+User=alloy
+Group=alloy
+WorkingDirectory=/opt/alloy
+Environment=ALLOY_CONFIG=/etc/alloy/alloy.toml
+ExecStart=/opt/alloy/.venv/bin/alloy storage pack --max-minutes 45
+Nice=19
+IOSchedulingClass=idle
+MemoryMax=1G
+TimeoutStartSec=2h
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/var/lib/alloy
+UMask=0027

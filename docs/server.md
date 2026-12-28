@@ -77,6 +77,7 @@ filtering itself.
 | Audit log | `alloy audit` |
 | Backups | `alloy backup DIR [--include-keys]`, `alloy restore DIR` |
 | Object storage | `alloy storage status`, `alloy storage push`, `alloy storage prune-local` |
+| Old versions as patches | `alloy storage pack`, `alloy storage unpack`, `alloy storage check` |
 | Patches between versions | `alloy delta build`, `alloy delta status`, `alloy delta clear` |
 | Support messages | `alloy support list`, `alloy support close ID` |
 
@@ -160,7 +161,7 @@ made by a compressor other than zlib (GNU `gzip` is one). Such pairs are noticed
 is only kept if it is at most 70% of the whole file (`max_ratio`).
 
 **Cost.** Patches live in `/var/lib/alloy/deltas/`, on top of the published files: this saves download traffic, not
-storage. Building one takes about a minute for 100 MB of contents, and about six times the contents' size in memory,
+storage (for that, see the next section). Building one takes about a minute for 100 MB of contents, and about six times the contents' size in memory,
 which is why it runs in its own unit with its own limit and files over 128 MiB unpacked are skipped
 (`max_unpacked_bytes`; raise `MemoryMax` in the unit along with it).
 
@@ -168,6 +169,48 @@ which is why it runs in its own unit with its own limit and files over 128 MiB u
 `alloy delta clear` or turning the option off is always safe. Each patch is tried out before it is offered, and the
 client checks the rebuilt file against the signed manifest. Deleting a version deletes its patches, and private
 packages' patches need the same access as the files.
+
+## Less disk space for old versions
+
+Every version of a package is kept as whole files, though a new release usually differs little from the last. With
+packing on, Alloy keeps the files of old raw-package versions as patches from a newer version and rebuilds them when
+somebody downloads one. Clients notice nothing but a wait before such a download starts: names, sizes, hashes and
+signatures stay the same, and any client works. Off by default, and only for `[storage] backend = "local"`.
+
+```toml
+[packing]
+enabled = true
+```
+
+    sudo cp /opt/alloy/deploy/alloy.service /opt/alloy/deploy/alloy-pack.{service,timer} /etc/systemd/system/
+    sudo systemctl daemon-reload && sudo systemctl restart alloy && sudo systemctl enable --now alloy-pack.timer
+
+Once a day the timer runs `alloy storage pack`. The first run may stop after 45 minutes; the next one goes on. By
+hand, run it as the `alloy` user. `alloy storage status` shows how many files are packed and what they take.
+
+**What stays whole:** the newest version of a package, every version a channel points at, versions younger than
+`after_days` (7), everything in the rsync export tree, and files that don't shrink to half (`max_ratio`): the same
+formats that gain nothing above (AppImage, Flatpak, snap, .deb, .xz). One more old version per file stays whole once
+newer ones follow, because the patches build on it. If a channel moves back to a packed version, the next run makes it
+whole again.
+
+**What a download costs.** Rebuilding takes several seconds for a 50 MB archive, and memory for the contents of both
+files: about 260 MB for one with 116 MB inside. It happens in a separate process, one at a time, and the result is
+kept for `keep_rebuilt_hours` (24) after its last use. While several are waiting, or if memory runs out, Alloy answers
+503 and the client can try again. `OOMPolicy=continue` in `alloy.service` keeps the server running in that case, so
+install the new unit file before turning packing on.
+
+**Safety.** These patches are the only copy of the file, so a whole file is removed only after its patch, read back
+from disk, has rebuilt it with the right SHA-256. Every later rebuild is checked too, so a damaged file is an error,
+never a wrong download. But several versions now depend on one whole file: keep backups (`alloy backup` includes
+patches), and run `alloy storage check` now and then, which reads every whole file and rebuilds every packed one.
+
+Rebuilding a zip or gzip needs a zlib that compresses exactly like the one that packed it. The ordinary zlib
+of Debian and Ubuntu does; Pythons built with zlib-ng don't. After changing Python or the system, run
+`alloy storage check`. If it reports a different zlib, nothing is lost: go back to a Python with the ordinary zlib.
+
+**Going back.** Turning the option off only stops new packing. `alloy storage unpack` makes every file whole again. Do
+that before installing an Alloy older than 0.24, or before moving to S3.
 
 ## Rate limits
 

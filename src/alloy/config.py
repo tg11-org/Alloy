@@ -93,6 +93,20 @@ class DeltasConfig:
 
 
 @dataclass
+class PackingConfig:
+    """[packing]: keep files of old raw-package versions as patches instead of whole (alloy.server.packing). Off by
+    default; `alloy storage pack` does it. Local storage only."""
+    enabled: bool = False
+    after_days: int = 7                   # versions younger than this stay whole
+    keep_rebuilt_hours: int = 24          # how long a file rebuilt for a download is kept after it was last used
+    min_file_bytes: int = 64 * 1024
+    max_file_bytes: int = 128 * 1024**2
+    max_unpacked_bytes: int = 128 * 1024**2  # packing takes about 6 times this in memory, rebuilding 2 times
+    max_ratio: float = 0.5                # pack only if the patch is at most this fraction of the whole file
+    level: int = 19                       # zstd level, 1-22
+
+
+@dataclass
 class Config:
     data_dir: Path = Path("/var/lib/alloy")
     public_url: str = "http://127.0.0.1:8000"
@@ -152,6 +166,7 @@ class Config:
     storage: StorageConfig = field(default_factory=StorageConfig)
     webhooks: WebhooksConfig = field(default_factory=WebhooksConfig)
     deltas: DeltasConfig = field(default_factory=DeltasConfig)
+    packing: PackingConfig = field(default_factory=PackingConfig)
 
     @property
     def db_path(self) -> Path:
@@ -255,12 +270,15 @@ def from_dict(raw: dict) -> Config:
             v = rl[k]
             setattr(cfg.ratelimit, k, bool(v) if k == "enabled" else [str(x) for x in v] if k == "exempt_ips"
                     else int(v) if k == "burst" else float(v))
-    dl = raw.get("deltas", {})
-    for k in DeltasConfig.__dataclass_fields__:
-        if k in dl:
-            setattr(cfg.deltas, k, bool(dl[k]) if k == "enabled" else float(dl[k]) if k == "max_ratio" else int(dl[k]))
-    if not 1 <= cfg.deltas.level <= 22:
-        raise ValueError("[deltas] level must be between 1 and 22")
+    for name, part in (("deltas", cfg.deltas), ("packing", cfg.packing)):
+        d = raw.get(name, {})
+        for k in part.__dataclass_fields__:
+            if k in d:
+                setattr(part, k, bool(d[k]) if k == "enabled" else float(d[k]) if k == "max_ratio" else int(d[k]))
+        if not 1 <= part.level <= 22:
+            raise ValueError(f"[{name}] level must be between 1 and 22")
+    if cfg.packing.enabled and cfg.storage.backend != "local":
+        raise ValueError("[packing] works only with [storage] backend = \"local\"")
     wh = raw.get("webhooks", {})
     for k in ("enabled", "allow_private"):
         if k in wh:

@@ -146,10 +146,8 @@ class DeltaStore:
 
     def build(self, on_result=None) -> dict:
         """Build every missing delta and drop those no longer needed. One run at a time."""
-        self.dir.mkdir(parents=True, exist_ok=True)
-        os.chmod(self.dir, 0o750)
         done = {"built": 0, "skipped": 0, "failed": 0, "removed": 0}
-        with self._lock() as mine:
+        with self.lock() as mine:
             if not mine:
                 return {**done, "busy": True}
             for leftover in self.dir.glob("*.tmp"):
@@ -228,11 +226,14 @@ class DeltaStore:
         return data
 
     @contextmanager
-    def _lock(self):
+    def lock(self, wait: bool = False):
+        """One process at a time builds patches, for downloads or for storage (alloy.server.packing)."""
+        self.dir.mkdir(parents=True, exist_ok=True)
+        os.chmod(self.dir, 0o750)
         with open(self.dir / ".lock", "w") as f:
             try:
                 import fcntl
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
             except ImportError:  # not on Windows servers; tests and dev only
                 pass
             except BlockingIOError:

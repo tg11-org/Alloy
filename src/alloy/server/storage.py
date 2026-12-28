@@ -48,6 +48,9 @@ class LocalStorage:
     def __init__(self, root: Path):
         self.root = Path(root)
         (self.root / "tmp").mkdir(parents=True, exist_ok=True)
+        from .packing import PackedFiles
+
+        self.packed = PackedFiles(self)  # old versions kept as patches
 
     def path(self, sha256: str) -> Path:
         """Where the blob is (or would be) on local disk. No network access."""
@@ -90,25 +93,25 @@ class LocalStorage:
         pass
 
     def exists(self, sha256: str) -> bool:
-        return self.path(sha256).is_file()
+        return self.path(sha256).is_file() or bool(self.packed.find(sha256))
 
-    def delete(self, sha256: str) -> None:
-        p = self.path(sha256)
-        if p.exists():
-            p.unlink()
+    def delete(self, sha256: str) -> list[str]:
+        """Returns files this one was packed against: the caller deletes those nothing else uses."""
+        return self.packed.delete(_check(sha256))
 
     def ensure_local(self, sha256: str) -> Path:
-        """The blob on local disk, fetched first if it only lives in the bucket. The path may not exist if
-        the blob is missing everywhere; callers check."""
-        return self.path(sha256)
+        """The blob on local disk, fetched first if it only lives in the bucket, rebuilt first if it is packed. The
+        path may not exist if the blob is missing everywhere; callers check."""
+        p = self.path(sha256)
+        return p if p.is_file() else self.packed.rebuild(sha256) or p
 
     def serve(self, sha256: str, media_type: str = "application/octet-stream", headers: dict | None = None,
               filename: str | None = None):
-        """A response for downloading the blob. Blocking (may fetch from the bucket): call it in a thread from
-        async code. Raises FileNotFoundError when the blob is gone."""
+        """A response for downloading the blob. Blocking (may fetch from the bucket or rebuild a packed file): call it
+        in a thread from async code. Raises FileNotFoundError when the blob is gone."""
         from fastapi.responses import FileResponse
 
-        p = self.path(sha256)
+        p = self.ensure_local(sha256)
         if not p.is_file():
             raise FileNotFoundError(sha256)
         return FileResponse(p, media_type=media_type, headers=headers, filename=filename)
@@ -131,7 +134,7 @@ class LocalStorage:
         for p in self.local_files():
             n += 1
             size += p.stat().st_size
-        return {"backend": self.kind, "local_files": n, "local_bytes": size}
+        return {"backend": self.kind, "local_files": n, "local_bytes": size, **self.packed.status()}
 
 
 class S3Storage(LocalStorage):
@@ -228,8 +231,8 @@ class S3Storage(LocalStorage):
     def exists(self, sha256: str) -> bool:
         return self.path(sha256).is_file() or self.remote_exists(sha256)
 
-    def delete(self, sha256: str) -> None:
-        super().delete(sha256)
+    def delete(self, sha256: str) -> list[str]:
+        bases = super().delete(sha256)
         if sha256 in self.pending():
             self._pending_drop(sha256)
         try:
@@ -237,6 +240,7 @@ class S3Storage(LocalStorage):
         except Exception as e:
             if not _not_found(e):
                 log.warning("could not delete %s from object storage: %s", sha256, e)
+        return bases
 
     def ensure_local(self, sha256: str) -> Path:
         p = self.path(sha256)

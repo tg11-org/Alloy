@@ -27,6 +27,8 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import mmap
+import tempfile
 import zipfile
 import zlib
 from typing import BinaryIO, Callable
@@ -171,21 +173,41 @@ def unpack(data: bytes, limit: int = MAX_UNPACKED) -> tuple[bytes, list[list[int
     return b"".join(pieces), streams
 
 
-def _unpack_as(data: bytes, streams: list[list[int]], unpacked: int) -> bytes:
-    """Unpack exactly the listed streams (applying a delta: no searching, no guessing)."""
-    view = memoryview(data)
-    pieces: list = []
+def _unpack_to(view: memoryview, streams: list[list[int]], unpacked: int, write: Callable) -> None:
+    """Unpack exactly the listed streams (applying a delta: no searching, no guessing), a little at a time."""
+    step = 1 << 16
     pos = total = 0
     for gap, packed, size, _, _ in streams:
-        contents, used = _inflate(view[pos + gap:pos + gap + packed], size)
-        if len(contents) != size or used != packed:
+        write(view[pos:pos + gap])
+        pos += gap
+        d = zlib.decompressobj(-15)
+        got = 0
+        for i in range(pos, pos + packed, step):
+            if d.eof:
+                raise DeltaError("old file does not unpack as the delta expects")
+            rest = view[i:min(i + step, pos + packed)]
+            while len(rest) and not d.eof:
+                block = d.decompress(rest, 1 << 20)
+                rest = d.unconsumed_tail
+                got += len(block)
+                if got > size:
+                    raise DeltaError("old file does not unpack as the delta expects")
+                write(block)
+        while not d.eof and (block := d.decompress(b"", 1 << 20)):  # output it still held back
+            got += len(block)
+            write(block)
+        if not d.eof or d.unused_data or got != size:
             raise DeltaError("old file does not unpack as the delta expects")
-        pieces.extend((view[pos:pos + gap], contents))
-        pos += gap + packed
+        pos += packed
         total += gap + size
-    pieces.append(view[pos:])
-    if total + len(data) - pos != unpacked:
+    write(view[pos:])
+    if total + len(view) - pos != unpacked:
         raise DeltaError("old file does not unpack as the delta expects")
+
+
+def _unpack_as(data: bytes, streams: list[list[int]], unpacked: int) -> bytes:
+    pieces: list = []
+    _unpack_to(memoryview(data), streams, unpacked, pieces.append)
     return b"".join(pieces)
 
 
@@ -301,6 +323,54 @@ def apply(delta: BinaryIO, base: bytes, out: BinaryIO, limit: int = MAX_UNPACKED
         old = _unpack_as(base, h["base"]["streams"], h["base"]["unpacked"])
         prefix = zstandard.ZstdCompressionDict(old, dict_type=zstandard.DICT_TYPE_RAWCONTENT) if old else None
         del old
+        new = zstandard.ZstdDecompressor(dict_data=prefix, max_window_size=1 << MAX_WINDOW_LOG).decompress(body)
+    except (zstandard.ZstdError, zlib.error) as e:
+        raise DeltaError(f"bad delta: {e}") from None
+    if len(new) != want:
+        raise DeltaError("bad delta body")
+    sha = hashlib.sha256()
+    size = 0
+
+    def write(b) -> None:
+        nonlocal size
+        sha.update(b)
+        size += len(b)
+        out.write(b)
+
+    _repack(new, h["target"]["streams"], write)
+    return sha.hexdigest(), size
+
+
+def apply_files(delta_path, base_path, out: BinaryIO, tmp_dir=None, limit: int = MAX_UNPACKED) -> tuple[str, int]:
+    """Like apply(), for a server with little memory: needs the unpacked size of both files and not much more.
+    The unpacked old file goes through a temporary file in `tmp_dir`."""
+    try:
+        import zstandard
+    except ImportError:
+        raise DeltaError("the zstandard package is not installed") from None
+
+    with open(delta_path, "rb") as f:
+        h = read_header(f, limit)
+        body = f.read()
+    check(h)
+    want = h["target"]["unpacked"]
+    prefix = None
+    try:
+        if zstandard.get_frame_parameters(body).content_size != want:
+            raise DeltaError("bad delta body")
+        with open(base_path, "rb") as f, tempfile.TemporaryFile(dir=tmp_dir) as t:
+            sha = hashlib.sha256()
+            for block in iter(lambda: f.read(1 << 20), b""):
+                sha.update(block)
+            if f.tell() != h["base"]["size"] or sha.hexdigest() != h["base"]["sha256"]:
+                raise DeltaError("delta is for a different old file")
+            if h["base"]["size"]:
+                with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m, memoryview(m) as view:
+                    _unpack_to(view, h["base"]["streams"], h["base"]["unpacked"], t.write)
+            t.flush()
+            if t.tell():
+                with mmap.mmap(t.fileno(), 0, access=mmap.ACCESS_READ) as m:
+                    prefix = zstandard.ZstdCompressionDict(m, dict_type=zstandard.DICT_TYPE_RAWCONTENT)
         new = zstandard.ZstdDecompressor(dict_data=prefix, max_window_size=1 << MAX_WINDOW_LOG).decompress(body)
     except (zstandard.ZstdError, zlib.error) as e:
         raise DeltaError(f"bad delta: {e}") from None

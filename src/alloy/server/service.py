@@ -62,6 +62,10 @@ def check_name(kind: str, value: str, regex: re.Pattern) -> str:
     return value
 
 
+# Every table that refers to files in the blob store. A file none of them has is deleted.
+BLOB_TABLES = ("assets", "apt_packages", "pypi_files", "npm_versions", "cargo_versions", "nuget_versions")
+
+
 @dataclass
 class Upload:
     name: str
@@ -596,16 +600,20 @@ class Repository:
         conn.execute("DELETE FROM versions WHERE id=?", (vid,))
         return digests
 
-    def _gc_blobs(self, digests: list[str]) -> None:
+    def blob_in_use(self, sha256: str) -> bool:
         conn = self.db.connect()
-        for d in set(digests):
-            if not conn.execute("SELECT 1 FROM assets WHERE sha256=?", (d,)).fetchone() and \
-                    not conn.execute("SELECT 1 FROM apt_packages WHERE sha256=?", (d,)).fetchone() and \
-                    not conn.execute("SELECT 1 FROM pypi_files WHERE sha256=?", (d,)).fetchone() and \
-                    not conn.execute("SELECT 1 FROM npm_versions WHERE sha256=?", (d,)).fetchone() and \
-                    not conn.execute("SELECT 1 FROM cargo_versions WHERE sha256=?", (d,)).fetchone() and \
-                    not conn.execute("SELECT 1 FROM nuget_versions WHERE sha256=?", (d,)).fetchone():
-                self.storage.delete(d)
+        return any(conn.execute(f"SELECT 1 FROM {t} WHERE sha256=?", (sha256,)).fetchone() for t in BLOB_TABLES)
+
+    def blobs_of_other_formats(self, conn) -> set[str]:
+        """What anything but raw packages holds."""
+        return {r["sha256"] for t in BLOB_TABLES if t != "assets" for r in conn.execute(f"SELECT sha256 FROM {t}")}
+
+    def _gc_blobs(self, digests: list[str]) -> None:
+        todo = set(digests)
+        while todo:
+            d = todo.pop()
+            if not self.blob_in_use(d):
+                todo.update(self.storage.delete(d))
                 self.deltas.forget(d)
 
     def prune(self, keep: int | None = None, actor: str = "cli") -> list[str]:
