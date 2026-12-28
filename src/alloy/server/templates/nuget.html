@@ -1,0 +1,85 @@
+{% extends "base.html" %}
+{% block title %}NuGet / {{ r.name }} · {{ site_name }}{% endblock %}
+{% macro dotnet() %}
+{% set v3 = public_url ~ "/nuget/" ~ r.name ~ "/v3/index.json" %}
+<h2>.NET: dotnet, Visual Studio, nuget.exe</h2>
+{% if r.type == "hosted" %}
+{% filter code("sh") %}dotnet nuget add source {{ v3 }} --name {{ r.name }}{% if needs_token %} --username alloy --password alloy_YOUR_TOKEN --store-password-in-clear-text{% endif %}
+
+dotnet add package My.Package --source {{ v3 }}{% endfilter %}
+<p class="muted">With more than one source, NuGet takes a package from whichever has it. Map your own ids to this source in
+<code>nuget.config</code>, so nobody can slip in a package of the same name on nuget.org:</p>
+{% filter code("xml") %}<packageSourceMapping>
+  <packageSource key="nuget.org"><package pattern="*" /></packageSource>
+  <packageSource key="{{ r.name }}"><package pattern="My.*" /></packageSource>
+</packageSourceMapping>{% endfilter %}
+{% else %}
+<p class="muted">Put this <code>nuget.config</code> next to the solution. <code>&lt;clear /&gt;</code> drops the other
+sources, so everything comes through Alloy:</p>
+{% filter code("xml") %}<?xml version="1.0" encoding="utf-8"?>
+<configuration>
+  <packageSources>
+    <clear />
+    <add key="{{ r.name }}" value="{{ v3 }}" />
+  </packageSources>
+</configuration>{% endfilter %}
+{% if needs_token %}{% filter code("sh") %}dotnet nuget update source {{ r.name }} --username alloy --password alloy_YOUR_TOKEN --store-password-in-clear-text{% endfilter %}{% endif %}
+{% endif %}
+{% endmacro %}
+{% macro chocolatey() %}
+{% set v2 = public_url ~ "/nuget/" ~ r.name ~ "/v2/" %}
+<h2>Chocolatey</h2>
+<p class="muted">In an administrator shell:</p>
+{% filter code("powershell") %}choco source add -n={{ r.name }} -s="{{ v2 }}" --priority=1{% if needs_token %} -u=alloy -p=alloy_YOUR_TOKEN{% endif %}
+{% if r.type != "hosted" %}choco source disable -n=chocolatey{% endif %}{% endfilter %}
+{% if r.type != "hosted" %}<p class="muted small">Many Chocolatey packages are only a script that downloads the program from its maker. Those
+downloads don't go through Alloy.</p>{% endif %}
+{% endmacro %}
+{% block body %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">nuget {{ r.type }}</span></h1>
+{% if r.type == "group" %}
+<p class="muted">Group repository: one feed URL in front of the repositories below. For each package id Alloy asks them in
+this order, and the first one that has it answers for all of its versions. Packages are never merged across members, so a
+private package id can't be taken over by a public package of the same id.</p>
+<div class="panel"><table>
+  <tr><th>#</th><th>Member</th><th>Kind</th><th>Holds</th></tr>
+  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td><a href="/nuget/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
+    <td><span class="pill {{ 'test' if m.type == 'proxy' else '' }}">{{ m.type }}</span></td>
+    <td class="muted">{{ m.upstream if m.type == 'proxy' else 'packages published to Alloy' }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">No members you can see.</td></tr>{% endfor %}
+</table></div>
+{% elif r.type == "proxy" %}
+<p class="muted">Caching proxy for the package feed at <code>{{ upstream }}</code>. Version lists are refreshed every few
+minutes (and served from the cache if the upstream is down); packages are kept here once they match the hash the upstream
+publishes.</p>
+{% else %}
+<p class="muted">Hosted NuGet repository: .NET libraries and tools, or Chocolatey packages, published to Alloy.</p>
+{% endif %}
+{% if needs_token %}<p class="muted">This {{ 'group has private members' if r.visibility == 'public' else 'repository is private' }}:
+clients need an Alloy token as password, with any user name (<a href="/account">Account page</a>).</p>{% endif %}
+
+{% if r.type == "proxy" %}{{ chocolatey() if choco else dotnet() }}
+{% elif choco %}{{ chocolatey() }}{{ dotnet() }}{% else %}{{ dotnet() }}{{ chocolatey() }}{% endif %}
+
+{% if r.type == "hosted" %}
+<h2>Publish to it</h2>
+<p class="muted">With an Alloy token that may publish the package (<a href="/account">Account page</a>, or <code>alloy token create</code>):</p>
+{% filter code("sh") %}dotnet nuget push My.Package.1.0.0.nupkg --source {{ public_url }}/nuget/{{ r.name }}/v3/index.json --api-key alloy_YOUR_TOKEN
+choco push my-package.1.0.0.nupkg --source {{ public_url }}/nuget/{{ r.name }}/v2/ --api-key alloy_YOUR_TOKEN{% endfilter %}
+<p class="muted small">A version can be published once. <code>dotnet nuget delete</code> unlists it: it no longer shows up in
+searches or as the latest, but still installs by exact version. Deleting it for good is done on the server with
+<code>alloy nuget remove</code>.</p>
+<h2>Packages</h2>
+<div class="panel"><table>
+  <tr><th>Package</th><th>Latest</th><th>Versions</th><th>Updated</th></tr>
+  {% for p in packages %}<tr><td><a href="/browse/{{ r.name | urlencode }}/{{ p.name }}/"><strong>{{ p.name }}</strong></a>
+    {% if p.description %}<br><span class="muted">{{ p.description }}</span>{% endif %}</td>
+    <td><span class="pill">{{ p.latest }}</span>{% if p.unlisted %} <span class="muted">unlisted</span>{% endif %}</td><td class="muted">{{ p.versions }}</td>
+    <td class="muted">{{ (p.updated or '')[:10] }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">Nothing published yet.</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+{% if cached %}<h2>Cached so far</h2>
+<p class="muted">{% for n in cached[:200] %}<code>{{ n }}</code>{% if not loop.last %}, {% endif %}{% endfor %}{% if cached | length > 200 %} and {{ cached | length - 200 }} more{% endif %}</p>{% endif %}
+{% if r.type != "group" %}<p class="muted"><a href="/browse/{{ r.name | urlencode }}/">{{ 'All cached files' if r.type == 'proxy' else 'Browse files' }}</a></p>{% endif %}
+{% endblock %}

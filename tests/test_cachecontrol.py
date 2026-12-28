@@ -13,6 +13,7 @@ import test_cargo
 import test_github
 import test_hf
 import test_npm
+import test_nuget
 import test_pypi
 import test_snap
 from conftest import upload
@@ -45,6 +46,7 @@ def every(env):
     make("python", "hosted", "pypi")
     make("js", "hosted", "npm")
     make("crates", "hosted", "cargo")
+    make("win", "hosted", "nuget")
     make("ubuntu", "proxy", "apt", config={"upstream": "https://archive.example/ubuntu"})
     make("huggingface", "proxy", "hf", config={"upstream": "https://hub.example"})
     make("snapcraft", "proxy", "snap", config={"upstream": "https://snap.example"})
@@ -63,6 +65,7 @@ def every(env):
     assert test_pypi.twine(env.guest, t, "python", "demo_pkg-1.0-py3-none-any.whl", test_pypi.wheel()).status_code == 200
     assert env.guest.put("/npm/js/demo-pkg", json=test_npm.publish_doc(), headers=test_npm.bearer(t)).status_code == 200
     assert env.guest.put(test_cargo.NEW, content=test_cargo.body(), headers=test_cargo.tok(t)).status_code == 200
+    assert test_nuget.push(env, token=t).status_code == 201
     return env
 
 
@@ -92,6 +95,11 @@ CONTENT = [
     ("crates", "/cargo/crates/de/mo/demo-crate", "public, no-cache"),
     ("crates", "/cargo/crates/api/v1/crates?q=demo", None),
     ("crates", "/cargo/crates/crates/demo-crate/1.0.0/download", PUBLIC_YEAR),
+    ("win", "/nuget/win/v3/index.json", "public, no-cache"),
+    ("win", "/nuget/win/v3/registration/demo.tool/index.json", "public, no-cache"),
+    ("win", "/nuget/win/v2/FindPackagesById()?id='demo.tool'", "public, no-cache"),
+    ("win", "/nuget/win/v3/flat/demo.tool/1.0.0/demo.tool.1.0.0.nupkg", PUBLIC_YEAR),
+    ("win", "/nuget/win/v2/package/Demo.Tool/1.0.0", PUBLIC_YEAR),
     ("huggingface", "/hf/huggingface/org/tiny/resolve/main/small.bin", None),
     ("huggingface", "/hf/huggingface/api/models/org/tiny", None),
     ("snapcraft", "/snap/snapcraft/info/librepcb", "public, max-age=60"),
@@ -117,7 +125,7 @@ def test_private_content_is_never_public(every, name):
         for method in ("GET", "HEAD"):
             r = every.guest.request(method, path)
             assert r.status_code in (401, 404) and r.headers["cache-control"] == "no-store", path
-    who = every.guest if name in ("raw", "python", "js", "crates") else every.admin_web
+    who = every.guest if name in ("raw", "python", "js", "crates", "win") else every.admin_web
     h = {"Authorization": f"Bearer {every.admin}"} if who is every.guest else {}
     for path, cc in paths:
         for method in ("GET", "HEAD"):
