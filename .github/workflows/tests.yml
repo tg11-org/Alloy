@@ -1,0 +1,42 @@
+# Run the test suite on every pull request and every push to main.
+name: Tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new push to a pull request replaces its running tests; every commit on main gets a full run.
+  group: tests-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    name: Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04   # has gpgv, dpkg-deb and apt-get, which the apt tests use
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.10 is the oldest supported and what alloy.tg11.org runs; 3.12 builds the PyPI release.
+        python: ["3.10", "3.12", "3.14"]
+    steps:
+      # This repository uses SHA-256 object ids, which actions/checkout only handles from v6.0.3 on.
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - run: python -m pip install -e ".[dev,s3]"
+      - run: python -m pytest -rs
+      # Skipped above because apt-get needs root.
+      - name: Test with the real apt-get
+        run: sudo "$(which python)" -m pytest -rs -p no:cacheprovider tests/test_key_rollover.py -k real_apt
