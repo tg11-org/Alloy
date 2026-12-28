@@ -389,6 +389,24 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         repo.count_download(a["pid"], a["vid"])
         return resp
 
+    # --- deltas: patches from another version of the package (alloy.server.deltas) ---------
+    @app.get("/v1/packages/{package}/versions/{version}/deltas")
+    def deltas(request: Request, package: str, version: str, authorization: str | None = Header(None)):
+        check_readable(request, package, authorization)
+        return JSONResponse({"deltas": repo.deltas.listing(package, version)}, headers={"Cache-Control": "no-cache"})
+
+    @app.get("/v1/packages/{package}/versions/{version}/deltas/{name}/{old}")
+    def delta_file(request: Request, package: str, version: str, name: str, old: str,
+                   authorization: str | None = Header(None)):
+        check_readable(request, package, authorization)
+        a, _ = repo.asset(package, version, name)
+        path = repo.deltas.path(package, version, name, old)
+        if path is None:
+            raise NotFound("no delta from that file")
+        repo.count_download(a["pid"], a["vid"])
+        return FileResponse(path, media_type="application/octet-stream",
+                            headers={"Cache-Control": "public, max-age=86400"})  # private packages: cachecontrol
+
     # --- apt -------------------------------------------------------------------------
     # Every active apt key, back to back: during a rollover the old and the new key are both here, and
     # every InRelease carries a signature from each, so a keyring holding either one keeps working.

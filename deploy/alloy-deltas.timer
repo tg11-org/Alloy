@@ -1,0 +1,9 @@
+[Unit]
+Description=Alloy: build patches between package versions
+
+[Timer]
+OnBootSec=10min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target
