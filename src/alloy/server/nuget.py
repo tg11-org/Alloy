@@ -61,6 +61,11 @@ def check_id(name, exc=NotFound) -> str:
     return name
 
 
+def _number(s) -> int:
+    s = str(s or "").strip()
+    return int(s) if s.isdecimal() and len(s) < 10 else 0
+
+
 def check_version(version, exc=NotFound) -> str:
     """The normalized version ('1.0' -> '1.0.0', no build metadata): what identifies it."""
     norm = feed.normalize(version)
@@ -574,6 +579,15 @@ class NugetProxy(CachedProxy):
             raise UpstreamError(f"unreadable feed from the upstream: {e}") from None
         except NotFound:
             return [], False, 0
+        seen = _number(params.get("$skip")) + len(entries)
+        if "$inlinecount" in params and more and (count is None or count <= seen):
+            # chocolatey.org gives the page's size as the total. Its $count is right.
+            rest = {k: v for k, v in params.items() if k not in ("$skip", "$top", "$inlinecount", "$orderby")}
+            try:
+                count = _number((await self.get(f"{self.settings(r)['upstream']}/{kind}()/$count", rest)).decode("utf-8-sig"))
+            except (UpstreamError, NotFound, UnicodeDecodeError):
+                pass
+            count = max(count or 0, seen + 1)
         return entries, bool(more), count
 
     # --- known vulnerabilities (`dotnet restore` warns about them) ------------------------------

@@ -350,6 +350,7 @@ class Upstream:
     def __init__(self):
         self.hits, self.down = [], False
         self.files = {"Serilog": SERILOG}
+        self.count = ""
         self.versions = ["2.0.0", "3.0.0"]
 
     def handler(self, request: httpx.Request) -> httpx.Response:
@@ -410,7 +411,11 @@ class Upstream:
             return httpx.Response(200, text=v2_feed())
         if path == "/api/v2/Search()":
             self.asked = q
+            if self.count:  # chocolatey.org: the page's size as the total, and a next link
+                return httpx.Response(200, text=v2_feed(git[2], more='<link rel="next" href="x" />').replace(">41<", ">1<"))
             return httpx.Response(200, text=v2_feed(git[2]))
+        if path == "/api/v2/Search()/$count":
+            return httpx.Response(200, text=self.count)
         if host == "files.example" and path == "/p/git/2.1.0":
             return self.file(SERILOG)
         return httpx.Response(404)
@@ -493,6 +498,9 @@ def test_v2_proxy(proxied):
     assert up.asked["searchTerm"] == "'it''s'" and up.asked["$orderby"] == "DownloadCount desc" and up.asked["$top"] == "30"
     assert tc.get(base + "v2/Search()/$count?searchTerm='git'").text == "41"
     assert tc.get(base + "v3/search?q=git").json()["data"][0]["version"] == "2.1.0"
+    for up.count, total in (("47", 47), ("nonsense", 2)):
+        assert tc.get(base + "v3/search?q=git&take=1").json()["totalHits"] == total
+        assert tc.get(base + "v2/Search()/$count?searchTerm='git'").text == str(total)
     assert "<h2>Chocolatey" in tc.get(base).text and "<h2>Chocolatey" not in tc.get("/nuget/nuget-org/").text
     types = [x["@type"] for x in tc.get(base + "v3/index.json").json()["resources"]]
     assert "PackagePublish/2.0.0" not in types and "VulnerabilityInfo/6.7.0" not in types
