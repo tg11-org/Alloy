@@ -35,6 +35,8 @@ MAGIC = b"ALLOY-DELTA 1\n"
 MAX_HEADER = 32 * 1024 * 1024
 MAX_UNPACKED = 1024**3          # what a client is willing to hold in memory per file
 MAX_WINDOW_LOG = 30
+BUILDER = 2                     # raise it when build() finds more: the server then retries pairs it gave up on
+QUICK_LEVEL = 12
 SETTINGS = [(level, mem) for level in (6, 9, 1, 5, 7, 8, 4, 3, 2) for mem in (8, 9)]
 
 
@@ -227,8 +229,9 @@ def build(base: bytes, target: bytes, limit: int = MAX_UNPACKED, level: int = 19
                                                                 write_content_size=True, write_checksum=False)
         return zstandard.ZstdCompressor(dict_data=prefix, compression_params=params).compress(new)
 
-    # High levels take a minute where low ones take a second, so look first whether there is anything to gain.
-    if level > 3 and len(compress(3)) > 0.95 * len(target):
+    # High levels take a minute where this one takes seconds, so look first whether there is anything to gain. Lower
+    # ones are no use for that: in a rebuilt program the matches are short and scattered, and they miss nearly all.
+    if level > QUICK_LEVEL and len(compress(QUICK_LEVEL)) > 0.95 * len(target):
         raise DeltaError("the two files have too little in common")
     body = compress(level)
     return MAGIC + len(header).to_bytes(4, "big") + header + body

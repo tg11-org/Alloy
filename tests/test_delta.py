@@ -101,6 +101,18 @@ def test_nothing_in_common_gives_up_early():
         delta.build(random.Random(1).randbytes(300_000), random.Random(2).randbytes(300_000))
 
 
+def test_scattered_matches_are_worth_it():
+    # A rebuilt program: the same code, but an address in it changes every few bytes. It has to be
+    # big: in small files even the lowest levels find such matches.
+    r = random.Random(5)
+    code = [r.randbytes(r.randint(6, 9)) for _ in range(1_200_000)]
+    old, new = (b"".join(c + r.randbytes(5) for c in code) for _ in range(2))
+    d = delta.build(old, new, level=13)
+    assert len(d) < 0.7 * len(new)
+    out = io.BytesIO()
+    assert delta.apply(io.BytesIO(d), old, out) == (sha(new), len(new))
+
+
 def test_bad_deltas_are_refused():
     d = delta.build(OLD, NEW, level=3)
     n = int.from_bytes(d[len(delta.MAGIC):][:4], "big")
@@ -350,6 +362,15 @@ def test_not_worth_it_is_remembered_and_failures_are_not(on, monkeypatch):
     assert on.repo.deltas.build()["skipped"] == 1
     assert on.repo.deltas.build()["skipped"] == 0
     assert on.repo.deltas.status()["not_worth_it"] == 1 and on.repo.deltas.listing(PKG, "1.1.0") == []
+
+
+def test_a_better_builder_tries_rejected_pairs_again(on):
+    publish(on, "1.0.0", {"a.zip": OLD})
+    publish(on, "1.1.0", {"a.zip": NEW})
+    on.repo.deltas.dir.mkdir()
+    (on.repo.deltas.dir / f"{sha(OLD)}-{sha(NEW)}.skip").touch()      # as 0.22.1 left it
+    assert on.repo.deltas.build()["built"] == 1
+    assert [k for *_, k, _ in on.repo.deltas.files()] == ["delta"]
 
 
 def test_a_build_that_is_killed_is_not_tried_forever(on, monkeypatch):
