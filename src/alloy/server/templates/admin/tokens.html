@@ -20,7 +20,8 @@ need that user's current rights in the repository. {% if show_all %}<a href="/ad
 <div class="panel"><form class="stack" method="post" action="/admin/tokens">{% include "admin/_csrf.html" %}
   <label class="field">Name <input type="text" name="name" placeholder="e.g. misery-build" required></label>
   <label class="field">Scopes (space separated) <input type="text" name="scopes" placeholder="publish:misery-* promote:misery-*" required spellcheck="false"></label>
-  <p class="muted small" style="margin:0">publish|promote|delete:&lt;package glob&gt;, or <code>admin</code> for everything. For people, prefer personal tokens.</p>
+  <p class="muted small" style="margin:0">read|publish|promote|delete:&lt;package glob&gt;, or <code>admin</code> for everything. <code>read:</code> scopes are for machines that
+  only download; a server token reads the matching packages of every repository. For people, prefer personal tokens.</p>
   <div><button class="btn" type="submit">Create token</button></div>
 </form></div>
 {% endblock %}

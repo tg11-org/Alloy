@@ -84,14 +84,14 @@ def readable_repo_ids(conn, user: User | None) -> set[int]:
 def check_package_readable(conn, user: User | None, package: str, principal=None) -> None:
     """Raise NotFound (not Forbidden, so private names don't leak) unless the package is readable.
 
-    `principal` is an API token: one that may publish, promote or delete the package may also read it.
+    `principal` is an API token: one that may read, publish, promote or delete the package may read it.
     """
     r = conn.execute("SELECT r.* FROM packages p JOIN repositories r ON r.id=p.repository_id WHERE p.name=?",
                      (package,)).fetchone()
     if r is None or can_read(conn, user, r):
         return
     if principal is not None and principal.may_use_repo(r["id"], "read") \
-            and any(principal.allows(a, package) for a in ("publish", "promote", "delete")):
+            and principal.may_read(package):
         return
     raise NotFound(f"no package {package}")
 

@@ -10,6 +10,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import sys
 import urllib.parse
 from pathlib import Path
 
@@ -26,7 +27,8 @@ from ..config import Config
 from . import admin, auth, browse, highlight, hooks_web, orgs, personal, site, sshkeys, uploads as uploads_mod, webhooks
 from .accounts import Accounts, LoginFailed, SESSION_COOKIE, STATE_COOKIE, can_read, check_package_readable, \
     readable_repo_ids, safe_next, User
-from .apt import UpstreamError
+from .access import Access
+from .apt import UpstreamError, package_in_path
 from .service import AlloyError, Forbidden, NotFound, Repository, Upload
 from .storage import StorageUnavailable
 
@@ -43,7 +45,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     accounts = Accounts(cfg, repo.db, oidc_transport)
     from .apt import AptProxy
 
-    from .hf import HfProxy
+    from .hf import HfProxy, repo_name as hf_name
 
     from .pypi import PypiProxy
 
@@ -185,15 +187,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             raise Forbidden("invalid or revoked token")
         return p
 
-    def optional_principal(authorization: str | None) -> auth.Principal | None:
-        try:
-            return principal(authorization) if authorization else None
-        except Forbidden:
-            return None
-
     def check_readable(request: Request, package: str, authorization: str | None = None) -> None:
         conn = repo.db.connect()
-        check_package_readable(conn, viewer(request), package, optional_principal(authorization))
+        check_package_readable(conn, viewer(request), package, token_from(authorization))
         r = conn.execute("SELECT r.* FROM packages p JOIN repositories r ON r.id=p.repository_id WHERE p.name=?",
                          (package,)).fetchone()
         allow_shared(request, r is not None and is_shareable(conn, r))
@@ -458,21 +454,15 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                                     str(body.get("package", "")), str(body.get("version", "")), client_ip(request))
         return {"copied": n}
 
-    def apt_repo(name: str, request: Request | None = None):
-        conn = repo.db.connect()
-        row = conn.execute("SELECT * FROM repositories WHERE name=? AND format='apt'", (name,)).fetchone()
-        if row is None or (request is not None and not can_read(conn, viewer(request), row)):
-            raise NotFound(f"no apt repository {name}")
-        if request is not None:
-            allow_shared(request, is_shareable(conn, row))
-        return row
+    def apt_repo(name: str, request: Request, page: bool = False):
+        return find_repo(request, name, "apt", "apt", page)
 
     def members_info(request: Request, r) -> list[dict]:
         """For a group page: each readable member, with what it holds (hosted apt: its dists)."""
         if r["type"] != "group":
             return []
         out = []
-        for m in members_for(request, r):
+        for m in members_for(request, r, page=True):
             d = {"name": m["name"], "type": m["type"], "format": m["format"],
                  "upstream": json.loads(m["config"] or "{}").get("upstream")}
             if m["format"] == "apt" and m["type"] == "hosted":
@@ -483,7 +473,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     @app.get("/apt/{repository}/", response_class=HTMLResponse)
     @app.get("/apt/{repository}", response_class=HTMLResponse)
     async def apt_page(request: Request, repository: str):
-        r = apt_repo(repository, request)
+        r = apt_repo(repository, request, page=True)
         rc = json.loads(r["config"] or "{}")
         ppa = None
         if rc.get("ppa"):
@@ -508,10 +498,6 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             "fingerprints": [k.fingerprint for k in keys],
         })
 
-    def members_for(request: Request, r) -> list:
-        conn = repo.db.connect()
-        return browse.group_members(conn, r, readable_repo_ids(conn, viewer(request)))
-
     @app.get("/apt/{repository}/key.asc")
     async def apt_ppa_key(request: Request, repository: str):
         """A PPA proxy's signing key, checked against the fingerprint Launchpad gives for the PPA."""
@@ -524,21 +510,26 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     async def apt_get(request: Request, repository: str, path: str):
         r = apt_repo(repository, request)
         if r["type"] != "group":
-            return await apt_serve(r, path)
+            return await apt_serve(request, r, path)
         # Group: ask each member in order; the first that has the path answers (hosted dists and pool
         # files are local lookups, proxies ask upstream). Members the viewer can't read are skipped.
         upstream_error = None
         for m in members_for(request, r):
             try:
-                return await apt_serve(m, path)
+                return await apt_serve(request, m, path)
             except NotFound:
                 continue
             except UpstreamError as e:
                 upstream_error = e
         raise upstream_error or NotFound(f"no {path} in any member of {repository}")
 
-    async def apt_serve(r, path: str):
+    async def apt_serve(request: Request, r, path: str):
+        """The signed indexes name every package, and can't be cut down without breaking their signature, so a token
+        for some packages still gets them; it can't get the other packages' files."""
         if r["type"] == "proxy":
+            package = package_in_path(path)
+            if package is not None and not access(request).may_read(r, package):
+                raise NotFound(f"no {path}")
             return await proxy.get(r, path)
         parts = path.split("/")
         if len(parts) >= 3 and parts[0] == "dists":
@@ -551,41 +542,43 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             found = repo.apt.pool_file(r["id"], path)
             if found is None:
                 raise NotFound(f"no {path}")
+            access(request).check(r, found[0]["package"], f"no {path}")
             return await asyncio.to_thread(
                 serve_blob, found[0]["sha256"], "application/vnd.debian.binary-package",
                 {"Cache-Control": "public, max-age=31536000, immutable", "X-Alloy-SHA256": found[0]["sha256"]})
         raise NotFound(f"no {path}")
 
     # --- snap ------------------------------------------------------------------------
-    def snap_repo(name: str, request: Request):
-        conn = repo.db.connect()
-        row = conn.execute("SELECT * FROM repositories WHERE name=? AND format='snap'", (name,)).fetchone()
-        if row is None or not can_read(conn, viewer(request), row):
-            raise NotFound(f"no snap repository {name}")
-        allow_shared(request, is_shareable(conn, row))
-        return row
+    def snap_repo(name: str, request: Request, page: bool = False, snap: str | None = None):
+        r = find_repo(request, name, "snap", "snap", page)
+        if snap is not None:
+            access(request).check(r, snap)
+        return r
 
     @app.get("/snap/{repository}/", response_class=HTMLResponse)
     @app.get("/snap/{repository}", response_class=HTMLResponse)
     def snap_page(request: Request, repository: str):
-        r = snap_repo(repository, request)
+        r = snap_repo(repository, request, page=True)
         return templates.TemplateResponse(request, "snap.html", {
             "r": dict(r), "upstream": snap_proxy.upstream(r), "cached": snap_proxy.cached_names(r)})
 
     @app.get("/snap/{repository}/info/{name}")
     async def snap_info(request: Request, repository: str, name: str):
-        info, note = await snap_proxy.info(snap_repo(repository, request), name)
+        info, note = await snap_proxy.info(snap_repo(repository, request, snap=name), name)
         return JSONResponse(info, headers={"X-Alloy-Cache": note, "Cache-Control": "public, max-age=60"})
 
     @app.get("/snap/{repository}/resolve/{name}")
     async def snap_resolve(request: Request, repository: str, name: str, channel: str = "stable",
                            arch: str = "amd64"):
-        r = snap_repo(repository, request)
+        r = snap_repo(repository, request, snap=name)
         return await snap_proxy.resolve(r, name, channel, arch, cfg.public_url.rstrip("/"))
 
     @app.get("/snap/{repository}/download/{filename}")
     async def snap_download(request: Request, repository: str, filename: str):
-        return await snap_proxy.download(snap_repo(repository, request), filename)
+        r = snap_repo(repository, request)
+        if r["id"] not in access(request).full:
+            access(request).check(r, await asyncio.to_thread(snap_proxy.name_of, r, filename) or "")
+        return await snap_proxy.download(r, filename)
 
     @app.get("/snap/{repository}/assertions/{filename}")
     async def snap_assertions(request: Request, repository: str, filename: str):
@@ -595,19 +588,16 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         return Response(body, media_type="application/x.ubuntu.assertion",
                         headers={"Cache-Control": "public, max-age=3600"})
 
-    def hf_repo(name: str, request: Request):
-        conn = repo.db.connect()
-        row = conn.execute("SELECT * FROM repositories WHERE name=? AND format='hf'", (name,)).fetchone()
-        if row is None or not can_read(conn, viewer(request), row):
-            raise NotFound(f"no Hugging Face repository {name}")
+    def hf_repo(name: str, request: Request, page: bool = False):
+        r = find_repo(request, name, "hf", "Hugging Face", page)
         # With a Hub token the answer can be a gated or private model that only this client may read.
-        allow_shared(request, is_shareable(conn, row) and "authorization" not in request.headers)
-        return row
+        allow_shared(request, "authorization" not in request.headers)
+        return r
 
     @app.get("/hf/{repository}/", response_class=HTMLResponse)
     @app.get("/hf/{repository}", response_class=HTMLResponse)
     def hf_page(request: Request, repository: str):
-        r = hf_repo(repository, request)
+        r = hf_repo(repository, request, page=True)
         rc = json.loads(r["config"] or "{}")
         return templates.TemplateResponse(request, "hf.html", {
             "r": dict(r), "members": members_info(request, r), "upstream": rc.get("upstream", "https://huggingface.co"),
@@ -621,17 +611,22 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         raw = request.scope.get("raw_path", b"").decode("latin-1")
         prefix = f"/hf/{repository}/"
         raw = raw[len(prefix):] if raw.startswith(prefix) else path
+        a, model = access(request), hf_name(raw) or ""
         if r["type"] != "group":
+            a.check(r, model)
             return await hf_proxy.handle(r, request.method, raw, request.url.query, request.headers)
         # Group: first member that knows the model or file answers; the Hub says 401/404 for unknown repos.
         last = None
         for m in members_for(request, r):
+            allowed = a.may_read(m, model)
             try:
-                last = await hf_proxy.handle(m, request.method, raw, request.url.query, request.headers)
+                answer = await hf_proxy.handle(m, request.method if allowed else "HEAD", raw, request.url.query, request.headers)
             except NotFound:
                 continue
-            if last.status_code not in (401, 404):
-                return last
+            if answer.status_code not in (401, 404):
+                a.check(m, model)
+                return answer
+            last = answer if allowed else last
         if last is None:
             raise NotFound(f"no member of {repository} has {path}")
         return last
@@ -655,40 +650,44 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         with repo.db.connect() as conn:
             return auth.lookup(conn, value.strip())
 
-    def pypi_readable(request: Request) -> set[int]:
-        """Repositories this request may read: the signed-in viewer's, plus a token's. A personal token reads
-        the repositories it was made for; an admin server token reads every repository."""
-        if not hasattr(request.state, "pypi_readable"):
+    def access(request: Request) -> Access:
+        """What this request may read: the signed-in viewer's repositories, plus a token's. A personal token reads
+        the repositories it was made for; an admin server token reads every repository; a token with read:<glob>
+        scopes reads only the packages they match (see alloy.server.access)."""
+        if not hasattr(request.state, "access"):
             conn = repo.db.connect()
-            ids = readable_repo_ids(conn, viewer(request))
+            found = Access(readable_repo_ids(conn, viewer(request)))
             for h in ("authorization", "x-nuget-apikey"):  # nuget and choco push send the token in the second
                 p = token_from(request.headers.get(h))
-                if p is None:
-                    continue
-                if p.repo_roles is not None:
-                    ids |= set(p.repo_roles)
-                elif "admin" in p.scopes:
-                    ids |= {r["id"] for r in conn.execute("SELECT id FROM repositories")}
-            request.state.pypi_readable = ids
-        return request.state.pypi_readable
+                if p is not None:
+                    found.add_token(p, {r["id"] for r in conn.execute("SELECT id FROM repositories")})
+            request.state.access = found
+        return request.state.access
 
-    def pypi_repo(name: str, request: Request):
-        row = repo.db.connect().execute("SELECT * FROM repositories WHERE name=? AND format='pypi'", (name,)).fetchone()
-        if row is None or row["id"] not in pypi_readable(request):
-            raise NotFound(f"no Python repository {name}")
-        allow_shared(request, is_shareable(repo.db.connect(), row))
+    def find_repo(request: Request, name: str, fmt: str, label: str, page: bool = False):
+        """The repository if this request sees it. Its pages list every package, so they need full access."""
+        conn = repo.db.connect()
+        row = conn.execute("SELECT * FROM repositories WHERE name=? AND format=?", (name, fmt)).fetchone()
+        a = access(request)
+        if row is None or row["id"] not in (a.full if page else a.ids):
+            raise NotFound(f"no {label} repository {name}")
+        allow_shared(request, is_shareable(conn, row))
         return row
 
-    def pypi_members(request: Request, r) -> list:
-        return browse.group_members(repo.db.connect(), r, pypi_readable(request))
+    def members_for(request: Request, r, page: bool = False) -> list:
+        a = access(request)
+        return browse.group_members(repo.db.connect(), r, a.full if page else a.ids)
+
+    def pypi_repo(name: str, request: Request, page: bool = False):
+        return find_repo(request, name, "pypi", "Python", page)
 
     @app.get("/pypi/{repository}/", response_class=HTMLResponse)
     @app.get("/pypi/{repository}", response_class=HTMLResponse)
     def pypi_page(request: Request, repository: str):
-        r = pypi_repo(repository, request)
+        r = pypi_repo(repository, request, page=True)
         rc = json.loads(r["config"] or "{}")
         members = [{"name": m["name"], "type": m["type"], "format": m["format"],
-                    "upstream": json.loads(m["config"] or "{}").get("upstream")} for m in pypi_members(request, r)] \
+                    "upstream": json.loads(m["config"] or "{}").get("upstream")} for m in members_for(request, r, page=True)] \
             if r["type"] == "group" else []
         from .pypi import DEFAULT_UPSTREAM
 
@@ -735,13 +734,16 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             found = repo.pypi.project_files(r, project)
             if found is None:
                 raise NotFound(f"no project {project} in {r['name']}")
+            access(request).check(r, project, f"no project {project} in {r['name']}")
             return (r, *found, None)
         if r["type"] == "proxy":
-            return (r, *(await pypi_proxy.project(r, project)))
+            found = await pypi_proxy.project(r, project)
+            access(request).check(r, project)
+            return (r, *found)
         # Group: the first member that has the project answers for all of it. Never merged, so a name
         # published here can't be taken over by an upload of the same name to PyPI.
         upstream_error = None
-        for m in pypi_members(request, r):
+        for m in members_for(request, r):
             try:
                 return await pypi_project(request, m, project)
             except NotFound:
@@ -752,18 +754,21 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     def pypi_names(request: Request, r) -> list[str]:
         if r["type"] == "hosted":
-            return repo.pypi.projects(r["id"])
+            return [n for n in repo.pypi.projects(r["id"]) if access(request).may_read(r, n)]
         if r["type"] == "proxy":
-            return pypi_proxy.cached_projects(r)
-        return [n for m in pypi_members(request, r) for n in pypi_names(request, m)]
+            return [n for n in pypi_proxy.cached_projects(r) if access(request).may_read(r, n)]
+        return [n for m in members_for(request, r) for n in pypi_names(request, m)]
 
     async def pypi_file(request: Request, r, kind: str, path: str):
         """kind 'packages' = hosted files (<project>/<filename>), 'files' = a proxy's upstream files."""
+        a = access(request)
         if r["type"] == "proxy" and kind == "files":
+            if r["id"] not in a.full and await pypi_proxy.project_of(r, path, lambda p: a.may_read(r, p)) is None:
+                raise NotFound(f"no {path}")
             return await pypi_proxy.file(r, path)
         if r["type"] == "group":
             upstream_error = None
-            for m in pypi_members(request, r):
+            for m in members_for(request, r):
                 try:
                     return await pypi_file(request, m, kind, path)
                 except NotFound:
@@ -778,6 +783,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         f = repo.pypi.file(r["id"], project, filename[:-len(".metadata")] if meta else filename)
         if f is None:
             raise NotFound(f"no {path}")
+        a.check(r, f["project"], f"no {path}")
         immutable = {"Cache-Control": "public, max-age=31536000, immutable"}
         if meta:
             if f["core_metadata"] is None:
@@ -816,12 +822,12 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         raise NotFound(f"no {path}; the index is at /pypi/{repository}/simple/")
 
     # --- GitHub Releases proxy ---------------------------------------------------------------
-    def github_repo(name: str, request: Request):
-        row = repo.db.connect().execute("SELECT * FROM repositories WHERE name=? AND format='github'", (name,)).fetchone()
-        if row is None or row["id"] not in pypi_readable(request):
-            raise NotFound(f"no GitHub Releases repository {name}")
-        allow_shared(request, is_shareable(repo.db.connect(), row))
-        return row
+    def github_repo(repository: str, request: Request, owner: str = "", name: str = ""):
+        """For one GitHub project, or without one for the page that lists them."""
+        r = find_repo(request, repository, "github", "GitHub Releases", page=not name)
+        if name:
+            access(request).check(r, f"{owner}/{name}")
+        return r
 
     @app.get("/github/{repository}/", response_class=HTMLResponse)
     @app.get("/github/{repository}", response_class=HTMLResponse)
@@ -837,7 +843,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                               per_page: int = 30):
         from .github import check_project
 
-        r = github_repo(repository, request)
+        r = github_repo(repository, request, owner, name)
         check_project(owner, name)
         github_proxy.allowed(r, owner, name)
         page, per_page = max(1, min(page, 100)), max(1, min(per_page, 100))
@@ -852,7 +858,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     async def github_api_one(request: Request, repository: str, owner: str, name: str, tag: str | None = None):
         from .github import check_project, check_seg
 
-        r = github_repo(repository, request)
+        r = github_repo(repository, request, owner, name)
         check_project(owner, name)
         github_proxy.allowed(r, owner, name)
         data, note = await github_proxy.api(r, owner, name, "tags/" + check_seg("tag", tag) if tag else "latest")
@@ -860,26 +866,19 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     @app.get("/github/{repository}/{owner}/{name}/releases/download/{tag}/{asset}")
     async def github_asset(request: Request, repository: str, owner: str, name: str, tag: str, asset: str):
-        return await github_proxy.asset(github_repo(repository, request), owner, name, tag, asset)
+        return await github_proxy.asset(github_repo(repository, request, owner, name), owner, name, tag, asset)
 
     @app.get("/github/{repository}/{owner}/{name}/releases/latest/download/{asset}")
     async def github_latest(request: Request, repository: str, owner: str, name: str, asset: str):
-        return await github_proxy.latest_asset(github_repo(repository, request), owner, name, asset)
+        return await github_proxy.latest_asset(github_repo(repository, request, owner, name), owner, name, asset)
 
     @app.get("/github/{repository}/{owner}/{name}/archive/refs/tags/{tag_file}")
     async def github_archive(request: Request, repository: str, owner: str, name: str, tag_file: str):
-        return await github_proxy.archive(github_repo(repository, request), owner, name, tag_file)
+        return await github_proxy.archive(github_repo(repository, request, owner, name), owner, name, tag_file)
 
     # --- npm ------------------------------------------------------------------------------------
-    def npm_repo(name: str, request: Request):
-        row = repo.db.connect().execute("SELECT * FROM repositories WHERE name=? AND format='npm'", (name,)).fetchone()
-        if row is None or row["id"] not in pypi_readable(request):
-            raise NotFound(f"no npm repository {name}")
-        allow_shared(request, is_shareable(repo.db.connect(), row))
-        return row
-
-    def npm_members(request: Request, r) -> list:
-        return browse.group_members(repo.db.connect(), r, pypi_readable(request))
+    def npm_repo(name: str, request: Request, page: bool = False):
+        return find_repo(request, name, "npm", "npm", page)
 
     def npm_token(request: Request) -> auth.Principal:
         who = token_from(request.headers.get("authorization"))
@@ -896,11 +895,14 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             doc = await asyncio.to_thread(repo.npm.packument, r, package)
             if doc is None:
                 raise NotFound(f"no package {package} in {r['name']}")
+            access(request).check(r, package, f"no package {package} in {r['name']}")
             return json.dumps(doc, separators=(",", ":")).encode(), "application/json", None
         if r["type"] == "proxy":
-            return await npm_proxy.packument(r, package, abbreviated)
+            found = await npm_proxy.packument(r, package, abbreviated)
+            access(request).check(r, package)
+            return found
         upstream_error = None
-        for m in npm_members(request, r):
+        for m in members_for(request, r):
             try:
                 return await npm_packument(request, m, package, abbreviated)
             except NotFound:
@@ -914,13 +916,17 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             row = repo.npm.tarball(r, package, filename)
             if row is None:
                 raise NotFound(f"no {package}/-/{filename}")
+            access(request).check(r, package, f"no {package}/-/{filename}")
             return await asyncio.to_thread(serve_blob, row["sha256"], "application/octet-stream",
                                            {"Cache-Control": "public, max-age=31536000, immutable",
                                             "X-Alloy-SHA256": row["sha256"]})
         if r["type"] == "proxy":
+            if not access(request).may_read(r, package):
+                await npm_proxy.packument(r, package, True)  # NotFound: a group goes on to its next member
+                access(request).check(r, package)
             return await npm_proxy.tarball(r, package, filename)
         upstream_error = None
-        for m in npm_members(request, r):
+        for m in members_for(request, r):
             try:
                 return await npm_tarball(request, m, package, filename)
             except NotFound:
@@ -933,15 +939,15 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         if r["type"] == "proxy":
             return r
         if r["type"] == "group":
-            return next((m for m in npm_members(request, r) if m["type"] == "proxy"), None)
+            return next((m for m in members_for(request, r) if m["type"] == "proxy"), None)
         return None
 
     @app.get("/npm/{repository}/", response_class=HTMLResponse)
     @app.get("/npm/{repository}", response_class=HTMLResponse)
     def npm_page(request: Request, repository: str):
-        r = npm_repo(repository, request)
+        r = npm_repo(repository, request, page=True)
         members = [{"name": m["name"], "type": m["type"],
-                    "upstream": json.loads(m["config"] or "{}").get("upstream")} for m in npm_members(request, r)] \
+                    "upstream": json.loads(m["config"] or "{}").get("upstream")} for m in members_for(request, r, page=True)] \
             if r["type"] == "group" else []
         s = npm_proxy.settings(r)
         return templates.TemplateResponse(request, "npm.html", {
@@ -968,18 +974,20 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             if rest == "v1/search":
                 text = request.query_params.get("text", "")
                 size = max(1, min(int(request.query_params.get("size", "20") or 20), 250))
-                hosted = [r] if r["type"] == "hosted" else [m for m in npm_members(request, r) if m["type"] == "hosted"]
+                hosted = [r] if r["type"] == "hosted" else [m for m in members_for(request, r) if m["type"] == "hosted"]
                 objects = [{"package": {"name": x["package"], "version": x["latest"], "description": x["description"],
                                         "date": x["updated"]}, "score": {"final": 1}, "searchScore": 1}
-                           for h in hosted for x in repo.npm.search(h["id"], text, size)][:size]
+                           for h in hosted for x in repo.npm.search(h["id"], text, sys.maxsize)
+                           if access(request).may_read(h, x["package"])][:size]
                 prox = npm_first_proxy(request, r)
                 if prox is not None and len(objects) < size:
                     try:
                         up = await npm_proxy.forward(prox, "GET", "-/v1/search", None,
                                                      params={"text": text, "size": size - len(objects)})
                         if up.status_code == 200:
-                            objects += json.loads(up.body).get("objects", [])
-                    except (UpstreamError, ValueError):
+                            objects += [o for o in json.loads(up.body).get("objects", [])
+                                        if access(request).may_read(prox, o["package"]["name"])]
+                    except (UpstreamError, ValueError, KeyError, TypeError):
                         pass
                 return {"objects": objects, "total": len(objects), "time": md.iso(md.utcnow())}
             raise NotFound(f"no {path}")
@@ -1060,7 +1068,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         if len(body) > 16 * 1024**2:
             raise AlloyError("audit request too large")
         prox = npm_first_proxy(request, r)
-        if prox is None:
+        if prox is None or prox["id"] not in access(request).full:
             return {}
         h = {"Content-Type": request.headers.get("content-type", "application/json")}
         if request.headers.get("content-encoding"):
@@ -1078,10 +1086,10 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     from . import cargo_web
 
-    cargo_web.register(app, templates, repo, cfg, cargo_proxy, pypi_readable, token_from, serve_blob, client_ip)
+    cargo_web.register(app, templates, repo, cfg, cargo_proxy, access, token_from, serve_blob, client_ip)
     from . import nuget_web
 
-    nuget_web.register(app, templates, repo, cfg, nuget_proxy, pypi_readable, token_from, serve_blob, client_ip)
+    nuget_web.register(app, templates, repo, cfg, nuget_proxy, access, token_from, serve_blob, client_ip)
 
     @app.get("/healthz")
     def healthz():
@@ -1221,7 +1229,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             "SELECT r.name, r.type, r.format, r.visibility, m.role FROM repository_members m"
             " JOIN repositories r ON r.id=m.repository_id WHERE m.user_id=? ORDER BY r.name", (u.id,))]
         return {"u": u, "owned": owned, "member": member, "orgs": orgs.user_orgs(conn, u.id), "tokens": personal.list_for(conn, u.id),
-                "writable": personal.writable_repos(conn, u), "csrf": personal.csrf_token(request.cookies.get(SESSION_COOKIE)),
+                "writable": personal.writable_repos(conn, u), "read_only": personal.read_only_repos(conn, u), "csrf": personal.csrf_token(request.cookies.get(SESSION_COOKIE)),
                 "expiry_choices": personal.EXPIRY_CHOICES, "default_expiry": personal.DEFAULT_EXPIRY,
                 "actions": personal.ACTIONS,
                 "ssh_keys": sshkeys.list_for(conn, u.id), "ssh_service": repo.ssh_host_info(),
@@ -1272,6 +1280,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     def user_of(p: auth.Principal):
         if not p.user:
             raise Forbidden("SSH keys belong to people: use a personal token (alloyctl login)")
+        if p.read_only:
+            raise Forbidden("a read-only token can't manage SSH keys")
         r = repo.db.connect().execute("SELECT * FROM users WHERE username=? AND disabled=0", (p.user,)).fetchone()
         if r is None:
             raise Forbidden("account not found or disabled")

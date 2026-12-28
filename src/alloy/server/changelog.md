@@ -1,3 +1,19 @@
+## 0.23.0 — 2026-12-28
+
+**Read-only tokens.** A token can now have `read:<package glob>`, such as `read:tg11-*`: it downloads the matching
+packages from private repositories and can't publish, promote, delete, or manage webhooks and SSH keys. That is the
+token to leave on a machine that only installs things. Make one on the Account page (tick only "read") for your own
+repositories and for private ones shared with you, with `alloyctl login`, or as an admin with `alloy token create`. The
+limit holds in every format. In a group, a package the token may not read is "not found" rather than replaced by a public
+package of the same name. Tokens without a `read:` scope work as before.
+
+**Private apt, snap and Hugging Face repositories take tokens.** They could only be used from a signed-in browser. For
+apt, put the token in `/etc/apt/auth.conf.d/`; see "Read-only tokens" in the accounts guide. An apt repository's signed
+index names all of its packages, so a token for some of them can still see the other names.
+
+**Alloy tokens stay here.** The Hugging Face proxy passed any `Authorization` header on to the Hub, an Alloy token
+included. It now passes on only tokens that aren't Alloy's. No schema change.
+
 ## 0.22.2 — 2026-12-28
 
 **Patches for more files.** `alloy delta build` looks quickly whether two files have enough in common before it spends a

@@ -31,8 +31,8 @@ Save it for alloyctl (paste the token when asked):
 {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
 <div class="panel">
 <p class="muted" style="margin-top:0">Like GitHub's personal access tokens: for <code>alloyctl publish</code>, <code>promote</code>,
-<code>apt-upload</code> and tools that wrap it. A token works only in the repositories you pick, and only while your account
-still has write access there. Quickest from a terminal: <code>alloyctl login</code>.</p>
+<code>apt-upload</code> and tools that wrap it, or, with only <code>read</code>, for a machine that installs from your private
+repositories. A token works only in the repositories you pick, and only while your account still has that access there. Quickest from a terminal: <code>alloyctl login</code>.</p>
 {% if tokens %}<table>
   <tr><th>Name</th><th>Repositories</th><th>Scopes</th><th>Expires</th><th>Last used</th><th></th></tr>
   {% for t in tokens %}<tr>
@@ -45,7 +45,7 @@ still has write access there. Quickest from a terminal: <code>alloyctl login</co
       <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Revoke</button></form>{% endif %}</td>
   </tr>{% endfor %}
 </table>{% endif %}
-{% if writable %}
+{% if writable or read_only %}
 <details {% if error or not tokens %}open{% endif %} style="margin-top:14px"><summary style="cursor:pointer">New token</summary>
 <form class="stack" method="post" action="/account/tokens" style="margin-top:12px">
   <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -53,7 +53,7 @@ still has write access there. Quickest from a terminal: <code>alloyctl login</co
   {% include "_token_fields.html" %}
   <div><button class="btn" type="submit">Create token</button></div>
 </form></details>
-{% else %}<p class="muted">To make a token you need to own, or have write access to, a repository. An Alloy admin can
+{% else %}<p class="muted">To make a token you need to own, or have write access to, a repository, or be a member of a private one. An Alloy admin can
 make you a repository's owner with <code>alloy repo set NAME --owner {{ u.username }}</code>.</p>{% endif %}
 </div>
 

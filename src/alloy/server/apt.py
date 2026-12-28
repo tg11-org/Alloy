@@ -513,7 +513,7 @@ class AptService:
 
     def pool_file(self, repo_id: int, filename: str) -> tuple[dict, Path] | None:
         row = self.repo.db.connect().execute(
-            "SELECT sha256, size FROM apt_packages WHERE repository_id=? AND filename=? LIMIT 1",
+            "SELECT package, sha256, size FROM apt_packages WHERE repository_id=? AND filename=? LIMIT 1",
             (repo_id, filename)).fetchone()
         if row is None:
             return None
@@ -543,6 +543,15 @@ def classify(path: str) -> str | None:
     if parts[0] == "pool" or "by-hash" in parts:
         return "immutable"
     return "mutable"
+
+
+def package_in_path(path: str) -> str | None:
+    """The package a repository path is a file of, None for an index. Pool files are named <package>_<version>...,
+    and so are packages that some repositories keep under dists/."""
+    name = path.rsplit("/", 1)[-1]
+    if path.startswith("dists/") and not name.endswith((".deb", ".udeb", ".ddeb", ".dsc")):
+        return None
+    return name.partition("_")[0]
 
 
 def cached_path(cfg, fmt: str, name: str, path: str) -> Path:

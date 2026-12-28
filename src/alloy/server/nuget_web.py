@@ -48,8 +48,8 @@ def number(s, default: int, most: int) -> int:
     return min(int(s), most) if str(s or "").isdecimal() and len(str(s)) < 10 else default
 
 
-def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, token_from, serve_blob, client_ip) -> None:
-    """readable(request) -> ids of the repositories it may read; the other helpers are create_app's."""
+def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, access, token_from, serve_blob, client_ip) -> None:
+    """access(request) -> what it may read (alloy.server.access.Access); the other helpers are create_app's."""
 
     def find(name: str):
         return repo.db.connect().execute("SELECT * FROM repositories WHERE name=? AND format='nuget'", (name,)).fetchone()
@@ -64,7 +64,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
 
     def feed_repo(name: str, request: Request):
         """The repository, for a NuGet client: a group only with access to every member (see private())."""
-        r, ids = find(name), readable(request)
+        r, ids = find(name), access(request).ids
         if r is not None and r["id"] in ids and (r["type"] != "group" or all(m["id"] in ids for m in members(r))):
             allow_shared(request, is_shareable(repo.db.connect(), r))
             return r
@@ -92,9 +92,18 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
 
     # --- packages, whatever the repository's type ------------------------------------------------
 
-    async def owner(r, name: str):
+    # `a` in these functions is the request's Access.
+
+    async def owner(a, r, name: str):
         """The member of a group that answers for a package id (r itself if it is no group). A member that can't be
-        reached stops the search: going on could hand out another member's package of the same id."""
+        reached stops the search: going on could hand out another member's package of the same id. NotFound if the
+        request may not read the package there."""
+        m = await holder(r, name)
+        if not a.may_read(m, name):
+            raise NotFound(f"no package {name} in {r['name']}")
+        return m
+
+    async def holder(r, name: str):
         check_id(name)
         if r["type"] != "group":
             return r
@@ -110,8 +119,8 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
                 continue
         raise NotFound(f"no package {name} in any member of {r['name']}")
 
-    async def versions(r, name: str) -> tuple[list[dict], str | None]:
-        m = await owner(r, name)
+    async def versions(a, r, name: str) -> tuple[list[dict], str | None]:
+        m = await owner(a, r, name)
         if m["type"] == "proxy":
             entries, note = await proxy.versions(m, name)
         else:
@@ -120,9 +129,9 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
             raise NotFound(f"no package {name} in {r['name']}")
         return feed.flag(entries), note
 
-    async def download(r, name: str, version: str) -> Response:
+    async def download(a, r, name: str, version: str) -> Response:
         name, version = check_id(name), check_version(version)
-        m = await owner(r, name)
+        m = await owner(a, r, name)
         cc = f"{'private' if private(r) else 'public'}, max-age=31536000, immutable"
         if m["type"] == "proxy":
             return await proxy.package(m, name, version, cc)
@@ -156,9 +165,9 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
 
     # --- V3 --------------------------------------------------------------------------------------
 
-    async def search(r, text: str, pre: bool, skip: int, take: int, ptype: str, level2: bool) -> tuple[list[dict], int]:
+    async def search(a, r, text: str, pre: bool, skip: int, take: int, ptype: str, level2: bool) -> tuple[list[dict], int]:
         if r["type"] == "group":
-            found = await merged(r, lambda m: search(m, text, pre, 0, min(skip + take, MAX_TAKE), ptype, level2))
+            found = await merged(r, lambda m: search(a, m, text, pre, 0, min(skip + take, MAX_TAKE), ptype, level2))
             total = sum(n for _, (_, n) in found)
             kept = await asyncio.to_thread(first_claims, r, [(m, h) for m, (h, _) in found])
             hits = [e for _, es in kept for e in es]
@@ -167,6 +176,8 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
             def look():
                 hits = []
                 for entries in repo.nuget.all(r["id"]):
+                    if not a.may_read(r, entries[0]["id"]):
+                        continue
                     live = [e for e in entries if e["listed"] and (pre or not feed.prerelease(e["version"]))
                             and (level2 or not feed.semver2(e["version"]))]
                     if not live:
@@ -179,14 +190,18 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
             hits = await asyncio.to_thread(look)
             return hits[skip:skip + take], len(hits)
         if proxy.settings(r)["v3"]:
-            return await proxy.search_v3(r, text, pre, skip, take, ptype, level2)
+            hits, total = await proxy.search_v3(r, text, pre, skip, take, ptype, level2)
+            shown = [e for e in hits if a.may_read(r, e["id"])]
+            return shown, total - (len(hits) - len(shown))
         params = {"searchTerm": feed.odata_str(text), "targetFramework": "''", "includePrerelease": str(pre).lower(),
                   "$filter": "IsAbsoluteLatestVersion" if pre else "IsLatestVersion", "$skip": str(skip), "$top": str(take),
                   "$inlinecount": "allpages", **({"semVerLevel": "2.0.0"} if level2 else {})}
         hits, more, n = await proxy.query_v2(r, "Search", params)
-        return hits[:take], n if n is not None else skip + len(hits) + bool(more)
+        total = n if n is not None else skip + len(hits) + bool(more)
+        shown = [e for e in hits[:take] if a.may_read(r, e["id"])]
+        return shown, total - (len(hits[:take]) - len(shown))
 
-    async def v3(request: Request, r, path: str) -> Response:
+    async def v3(request: Request, a, r, path: str) -> Response:
         base, q = base_url(r), request.query_params
         headers = {"Cache-Control": f"{'private' if private(r) else 'public'}, no-cache"}
 
@@ -198,18 +213,18 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
             return answer(feed.service_index(base, r["type"] == "hosted", any(proxy.settings(m)["v3"] for m in proxies)))
         parts = path.split("/")
         if parts[0] == "flat" and len(parts) == 3 and parts[2] == "index.json":
-            m = await owner(r, parts[1])
+            m = await owner(a, r, parts[1])
             if m["type"] == "proxy":
                 found, note = await proxy.version_list(m, parts[1])
                 return answer({"versions": found}, note)
-            entries, _ = await versions(m, parts[1])
+            entries, _ = await versions(a, m, parts[1])
             return answer({"versions": [feed.normalize(e["version"]).lower() for e in entries]})
         if parts[0] == "flat" and len(parts) == 4:
             name, version, low = check_id(parts[1]), check_version(parts[2]), parts[3].lower()
             if low == f"{name}.{parts[2]}.nupkg".lower():
-                return await download(r, name, version)
+                return await download(a, r, name, version)
             if low == f"{name}.nuspec".lower():
-                m = await owner(r, name)
+                m = await owner(a, r, name)
                 body = await proxy.nuspec(m, name, version) if m["type"] == "proxy" else \
                     repo.nuget.package(m, name, version)["nuspec"]
                 # Someone else's XML on Alloy's own origin: a browser must not run a script hidden in it.
@@ -217,7 +232,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
                     "Content-Security-Policy": "sandbox; default-src 'none'", "X-Content-Type-Options": "nosniff",
                     "Content-Disposition": f'attachment; filename="{name}.nuspec"'})
         if parts[0] == "registration" and len(parts) == 3 and parts[2].endswith(".json"):
-            entries, note = await versions(r, parts[1])
+            entries, note = await versions(a, r, parts[1])
             if parts[2] == "index.json":
                 return answer(feed.registration(base, entries), note)
             e = proxy.pick(entries, check_version(parts[2][:-len(".json")]))
@@ -227,11 +242,11 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
         if path in ("search", "autocomplete"):
             pre, level2 = q.get("prerelease", "").lower() == "true", q.get("semVerLevel", "").startswith("2")
             if path == "autocomplete" and q.get("id"):
-                entries, _ = await versions(r, q["id"])
+                entries, _ = await versions(a, r, q["id"])
                 return answer({"data": [e["version"] for e in entries if e.get("listed", True)
                                         and (pre or not feed.prerelease(e["version"]))
                                         and (level2 or not feed.semver2(e["version"]))]})
-            hits, total = await search(r, q.get("q", "")[:500], pre, number(q.get("skip"), 0, 100_000),
+            hits, total = await search(a, r, q.get("q", "")[:500], pre, number(q.get("skip"), 0, 100_000),
                                        number(q.get("take"), 20, MAX_TAKE), q.get("packageType", "")[:100], level2)
             if path == "autocomplete":
                 return answer({"totalHits": total, "data": [e["id"] for e in hits]})
@@ -252,15 +267,18 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
 
     # --- V2 --------------------------------------------------------------------------------------
 
-    async def rows(r, call: str, q: dict, tree, skip: int, take: int) -> tuple[list[dict], int | None, int | None]:
+    async def rows(a, r, call: str, q: dict, tree, skip: int, take: int) -> tuple[list[dict], int | None, int | None]:
         """(entries, the $skip that continues after them or None at the end, total or None) of a V2 query that isn't
         about known package ids. $skip counts what the upstream counts, which may be more than what the filter leaves."""
+        def mine(entries: list[dict]) -> list[dict]:
+            return [e for e in entries if a.may_read(r, e["id"])]
+
         text, pre, level2 = q["term"], q["pre"], q["level2"]
         if r["type"] == "group":
             async def member(m):
                 got, at, total = [], 0, None
                 for _ in range(MAX_MEMBER_PAGES):
-                    part, at, n = await rows(m, call, q, tree, at, skip + take - len(got))
+                    part, at, n = await rows(a, m, call, q, tree, at, skip + take - len(got))
                     got, total = got + part, n if total is None else total
                     if at is None or len(got) >= skip + take:
                         break
@@ -277,6 +295,8 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
             def look():
                 out = []
                 for entries in repo.nuget.all(r["id"]):
+                    if not a.may_read(r, entries[0]["id"]):
+                        continue
                     out += [e for e in visible(entries, level2) if e["listed"]]
                 if call == "Search":
                     out = [e for e in out if (pre or not feed.prerelease(e["version"])) and feed.matches(e, text)]
@@ -287,7 +307,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
             term = text if call == "Search" else feed.filter_term(tree) if tree else ""
             wants_pre = pre if call == "Search" else "isabsolutelatestversion" in q["filter"].lower()
             hits, total = await proxy.search_v3(r, term, wants_pre, skip, take, "", level2)
-            return select(hits, tree), skip + len(hits) if len(hits) >= take and skip + len(hits) < total else None, total
+            return select(mine(hits), tree), skip + len(hits) if len(hits) >= take and skip + len(hits) < total else None, total
         params = {"$skip": str(skip), "$top": str(take)}
         params |= {k: v for k, v in (("$filter", q["filter"]), ("$orderby", q["orderby"])) if v}
         params |= {"semVerLevel": "2.0.0"} if level2 else {}
@@ -297,7 +317,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
                        "includePrerelease": str(pre).lower()}
         out, more, n = await proxy.query_v2(r, call, params)
         out = out[:take]
-        return out, skip + len(out) if out and (more or len(out) == take) else None, n
+        return mine(out), skip + len(out) if out and (more or len(out) == take) else None, n
 
     def visible(entries: list[dict], level2: bool) -> list[dict]:
         return feed.flag([e for e in entries if level2 or not feed.semver2(e["version"])])
@@ -309,7 +329,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
         return Response(body, media_type=f"application/atom+xml;type={kind};charset=utf-8",
                         headers=headers | {"DataServiceVersion": "2.0;"})
 
-    async def v2(request: Request, r, path: str) -> Response:
+    async def v2(request: Request, a, r, path: str) -> Response:
         base = base_url(r) + "/v2"
         headers = {"Cache-Control": f"{'private' if private(r) else 'public'}, no-cache"}
         if path == "":
@@ -318,7 +338,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
             return Response(feed.metadata_document(), media_type="application/xml", headers=headers)
         parts = path.split("/")
         if parts[0] == "package" and len(parts) == 3:
-            return await download(r, parts[1], parts[2])
+            return await download(a, r, parts[1], parts[2])
         m = CALL_RE.fullmatch(path)
         if m is None:
             raise NotFound(f"no {path}")
@@ -329,7 +349,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
         if call == "Packages" and args:
             if set(args) != {"id", "version"}:
                 raise BadQuery("Packages(...) takes Id and Version")
-            e = proxy.pick((await versions(r, args["id"]))[0], check_version(args["version"]))
+            e = proxy.pick((await versions(a, r, args["id"]))[0], check_version(args["version"]))
             if e is None:
                 raise NotFound(f"no {args['id']} {args['version']}")
             return atom(feed.XML_HEAD + feed.write_entry(e, base), "entry", headers)
@@ -353,13 +373,13 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
             found = []
             for name in sorted(ids):
                 try:
-                    found += visible((await versions(r, name))[0], q["level2"])
+                    found += visible((await versions(a, r, name))[0], q["level2"])
                 except NotFound:
                     continue
             found = feed.order(select(found, tree), q["orderby"])
             page, after, total = found[skip:skip + take], skip + take if len(found) > skip + take else None, len(found)
         else:
-            page, after, total = await rows(r, call, q, tree, skip, 1 if counting else take)
+            page, after, total = await rows(a, r, call, q, tree, skip, 1 if counting else take)
         if counting:
             return Response(str(total if total is not None else len(page)), media_type="text/plain", headers=headers)
         next_url = None
@@ -376,7 +396,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
     @app.get("/nuget/{repository}/", response_class=HTMLResponse)
     @app.get("/nuget/{repository}", response_class=HTMLResponse)
     def nuget_page(request: Request, repository: str):
-        r, ids = find(repository), readable(request)
+        r, ids = find(repository), access(request).full
         if r is None or r["id"] not in ids:
             raise NotFound(f"no NuGet repository {repository}")
         s = proxy.settings(r)
@@ -394,9 +414,9 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
         if path in ("index.json", "v3", "v3/"):
             return RedirectResponse(f"{base_url(r)}/v3/index.json", status_code=307)
         if path.startswith("v3/"):
-            return await v3(request, r, path[3:])
+            return await v3(request, access(request), r, path[3:])
         if path == "v2" or path.startswith("v2/"):
-            return await v2(request, r, path[3:].strip("/"))
+            return await v2(request, access(request), r, path[3:].strip("/"))
         raise NotFound(f"no {path}; the feeds are v3/index.json and v2/")
 
     # `choco push -s <the V2 feed>` and nuget.exe with a V2 source use the feed's own URL; V3 clients PackagePublish.

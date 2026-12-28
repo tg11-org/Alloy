@@ -125,8 +125,8 @@ session, so give it a token in the URL or in its keyring/netrc:
 $ pip install --index-url https://__token__:alloy_...@alloy.tg11.org/pypi/python/simple/ my-pkg
 ```
 
-A personal token reads the repositories it was made for; a server token needs the `admin` scope to read private
-repositories.
+Best a [read-only one](accounts.md#read-only-tokens), which reads only the projects it names. Other personal tokens read
+the repositories they were made for; a server token needs a `read:` or the `admin` scope to read private repositories.
 
 ## URLs
 

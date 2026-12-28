@@ -15,7 +15,7 @@ Check that the code below is the one it shows. If you didn't just run <code>allo
     <label class="field">Token name <input type="text" name="name" value="{{ (form or {}).name or login.client_name }}"></label>
     {% include "_token_fields.html" %}
     <div style="display:flex;gap:10px">
-      {% if writable %}<button class="btn" type="submit" name="decision" value="approve">Approve</button>{% endif %}
+      {% if writable or read_only %}<button class="btn" type="submit" name="decision" value="approve">Approve</button>{% endif %}
       <button class="btn ghost" type="submit" name="decision" value="deny">Decline</button>
     </div>
   </form>
