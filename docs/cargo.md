@@ -83,7 +83,8 @@ cargo sends a token to registries that ask for one, but only once it knows where
 global-credential-providers = ["cargo:token"]
 ```
 
-Then `cargo login --registry crates` with a personal token made for that repository. For a private proxy or group used
+Then `cargo login --registry crates` with a personal token made for that repository
+([read-only](accounts.md#read-only-tokens) if it is only for building). For a private proxy or group used
 with `replace-with`, also give it a `[registries.<name>]` entry with the same index URL, and log in to that name.
 
 A group with a private member always asks for a token, and answers only to one that may read every member. Otherwise

@@ -94,7 +94,8 @@ On the server, `alloy nuget push REPO FILE...`, `alloy nuget list REPO` and `all
 
 ## Private repositories
 
-Clients ask for a user name and password: any user name, and an Alloy token that may read the repository as the password.
+Clients ask for a user name and password: any user name, and an Alloy token that may read the repository as the password,
+best a [read-only one](accounts.md#read-only-tokens).
 
     dotnet nuget update source alloy --username alloy --password alloy_... --store-password-in-clear-text
     choco source add -n=alloy -s="https://alloy.tg11.org/nuget/win/v2/" -u=alloy -p=alloy_...

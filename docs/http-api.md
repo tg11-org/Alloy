@@ -48,6 +48,7 @@
 | POST | `/v1/repositories/<repo>/webhooks/<id>/test`, `.../deliveries/<delivery>/redeliver`; GET `.../deliveries` | repository admin |
 
 "public" means: anyone, for public repositories. Private repositories answer 404 unless the browser is signed in
-as the owner, a member or an admin, or the request carries a token that may publish, promote or delete the package.
+as the owner, a member or an admin, or the request carries a token that may read, publish, promote or delete the package
+(`Authorization: Bearer`, or Basic with the token as the password).
 
 The server also serves its OpenAPI description at `/api/docs`.

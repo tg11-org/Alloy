@@ -12,6 +12,7 @@ Phase 1 (this code) is enough for the MISERY mods:
   TUF-style offline root, online release/timestamp keys, versions and expiry against rollback and freeze attacks.
   See [docs/keys.md](docs/keys.md).
 * **Scoped tokens**: e.g. the build machine gets `publish:misery-*`; `promote:` and `delete:` are separate; `admin`.
+  `read:tg11-*` only downloads those packages from private repositories ([docs](docs/accounts.md#read-only-tokens)).
   Signed-in users make their own personal tokens for their repositories (Account page or `alloyctl login`).
   Only token hashes are stored. Every publish, promote, delete and prune is in the audit log.
 * **Download pages** per package (readme, versions, channels, changelog, hashes) and the update check
@@ -162,7 +163,7 @@ verified first. A file that does not match is never moved into place.
 | DELETE | `/v1/apt/<repo>/dists/<dist>/packages/<pkg>[?version=&arch=]` | `delete:` |
 
 "public" means: anyone, for public repositories. Private repositories answer 404 unless the browser is signed in
-as the owner, a member or an admin, or the request carries a token that may publish, promote or delete the package.
+as the owner, a member or an admin, or the request carries a token that may read, publish, promote or delete the package.
 
 ## Tests
 

@@ -288,6 +288,17 @@ class SnapProxy:
             "cache": note,
         }
 
+    def name_of(self, r, filename: str) -> str | None:
+        """Which snap a download/ file name belongs to, going by the info documents seen so far (a client asks for
+        info or resolve first, which is where it learns the file name)."""
+        for name in self.cached_names(r):
+            try:
+                if json.loads(self._local(r, f"info/{name}.json").read_bytes()).get("snap-id") == filename.partition("_")[0]:
+                    return name
+            except (OSError, ValueError):
+                continue
+        return None
+
     # files
     async def download(self, r, filename: str):
         m = FILE_RE.match(filename)

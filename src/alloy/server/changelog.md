@@ -3,10 +3,27 @@
 **Old versions can take far less disk space.** With `[packing] enabled = true`, the files of old raw-package versions are
 kept as patches from a newer version and rebuilt, byte for byte, when somebody downloads one. The newest version, versions
 on a channel and those of the last week stay whole. In our tests 38 archives of two real programs went from 368 MB to
-65 MB. The new `alloy storage pack` does the work from a timer (`deploy/alloy-pack.timer`); `alloy storage unpack` undoes it and `alloy storage check` verifies every stored file. A whole
-file is only removed after its patch has rebuilt it with the right hash. Off by default, for local storage only. Read "Less
+65 MB. The new `alloy storage pack` does the work from a timer (`deploy/alloy-pack.timer`);
+`alloy storage unpack` undoes it and `alloy storage check` verifies every stored file. A whole file is only removed
+after its patch has rebuilt it with the right hash. Off by default, for local storage only. Read "Less
 disk space for old versions" in the server guide first: `alloy.service` changed too. No schema change; `alloyctl` is
 unaffected.
+
+## 0.23.0 — 2026-12-28
+
+**Read-only tokens.** A token can now have `read:<package glob>`, such as `read:tg11-*`: it downloads the matching
+packages from private repositories and can't publish, promote, delete, or manage webhooks and SSH keys. That is the
+token to leave on a machine that only installs things. Make one on the Account page (tick only "read") for your own
+repositories and for private ones shared with you, with `alloyctl login`, or as an admin with `alloy token create`. The
+limit holds in every format. In a group, a package the token may not read is "not found" rather than replaced by a public
+package of the same name. Tokens without a `read:` scope work as before.
+
+**Private apt, snap and Hugging Face repositories take tokens.** They could only be used from a signed-in browser. For
+apt, put the token in `/etc/apt/auth.conf.d/`; see "Read-only tokens" in the accounts guide. An apt repository's signed
+index names all of its packages, so a token for some of them can still see the other names.
+
+**Alloy tokens stay here.** The Hugging Face proxy passed any `Authorization` header on to the Hub, an Alloy token
+included. It now passes on only tokens that aren't Alloy's. No schema change.
 
 ## 0.22.2 — 2026-12-28
 

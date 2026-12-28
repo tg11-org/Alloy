@@ -1313,7 +1313,7 @@ def build_parser() -> argparse.ArgumentParser:
     tok = sub.add_parser("token").add_subparsers(dest="sub", required=True)
     p = tok.add_parser("create")
     p.add_argument("--name", required=True)
-    p.add_argument("--scope", action="append", required=True, help="e.g. publish:misery-* (repeatable)")
+    p.add_argument("--scope", action="append", required=True, help="read|publish|promote|delete:<package glob>, or admin; e.g. publish:misery-* (repeatable)")
     p.add_argument("--out", help="write a .altoken file instead of printing the token")
     p.set_defaults(fn=cmd_token_create)
     tok.add_parser("list").set_defaults(fn=cmd_token_list)
