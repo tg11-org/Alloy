@@ -12,6 +12,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from . import browse
+from .cachecontrol import allow_shared, is_shareable
 from .cargo import CargoProxy, check_name, check_version, index_name, is_index_path, PublishError
 from .service import AlloyError, Forbidden, NotFound
 
@@ -33,13 +34,13 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, readable, to
     def private(r) -> bool:
         """Does cargo have to send a token? A group with one private member needs it too: left to itself cargo
         would ask without one, the private member would be skipped and a public crate of the same name used."""
-        return r["visibility"] != "public" or (r["type"] == "group" and any(
-            m["visibility"] != "public" for m in members(r)))
+        return not is_shareable(repo.db.connect(), r)
 
     def registry(name: str, request: Request):
         """The repository, for cargo itself: a group only with access to every member (see private())."""
         r, ids = find(name), readable(request)
         if r is not None and r["id"] in ids and (r["type"] != "group" or all(m["id"] in ids for m in members(r))):
+            allow_shared(request, is_shareable(repo.db.connect(), r))
             return r
         # The same answer for a private repository and one that doesn't exist. 401 also for a valid token without
         # access: cargo then says the token was rejected and lets `cargo login` replace it (after a 404 it can't).

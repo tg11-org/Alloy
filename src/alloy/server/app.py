@@ -166,6 +166,10 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     app.state.limiter = RateLimiter(cfg.ratelimit, token_lookup, trusted)
     app.add_middleware(RateLimitMiddleware, limiter=app.state.limiter, client_ip=ip_from)
 
+    from .cachecontrol import CacheControlMiddleware, allow_shared, is_shareable
+
+    app.add_middleware(CacheControlMiddleware)
+
     site.register(app, templates, repo, cfg, viewer, client_ip)
 
     def principal(authorization: str | None) -> auth.Principal:
@@ -184,7 +188,11 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             return None
 
     def check_readable(request: Request, package: str, authorization: str | None = None) -> None:
-        check_package_readable(repo.db.connect(), viewer(request), package, optional_principal(authorization))
+        conn = repo.db.connect()
+        check_package_readable(conn, viewer(request), package, optional_principal(authorization))
+        r = conn.execute("SELECT r.* FROM packages p JOIN repositories r ON r.id=p.repository_id WHERE p.name=?",
+                         (package,)).fetchone()
+        allow_shared(request, r is not None and is_shareable(conn, r))
 
     def serve_blob(sha256: str, media_type: str = "application/octet-stream", headers: dict | None = None,
                    filename: str | None = None):
@@ -433,6 +441,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         row = conn.execute("SELECT * FROM repositories WHERE name=? AND format='apt'", (name,)).fetchone()
         if row is None or (request is not None and not can_read(conn, viewer(request), row)):
             raise NotFound(f"no apt repository {name}")
+        if request is not None:
+            allow_shared(request, is_shareable(conn, row))
         return row
 
     def members_info(request: Request, r) -> list[dict]:
@@ -530,6 +540,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         row = conn.execute("SELECT * FROM repositories WHERE name=? AND format='snap'", (name,)).fetchone()
         if row is None or not can_read(conn, viewer(request), row):
             raise NotFound(f"no snap repository {name}")
+        allow_shared(request, is_shareable(conn, row))
         return row
 
     @app.get("/snap/{repository}/", response_class=HTMLResponse)
@@ -567,6 +578,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         row = conn.execute("SELECT * FROM repositories WHERE name=? AND format='hf'", (name,)).fetchone()
         if row is None or not can_read(conn, viewer(request), row):
             raise NotFound(f"no Hugging Face repository {name}")
+        # With a Hub token the answer can be a gated or private model that only this client may read.
+        allow_shared(request, is_shareable(conn, row) and "authorization" not in request.headers)
         return row
 
     @app.get("/hf/{repository}/", response_class=HTMLResponse)
@@ -639,6 +652,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         row = repo.db.connect().execute("SELECT * FROM repositories WHERE name=? AND format='pypi'", (name,)).fetchone()
         if row is None or row["id"] not in pypi_readable(request):
             raise NotFound(f"no Python repository {name}")
+        allow_shared(request, is_shareable(repo.db.connect(), row))
         return row
 
     def pypi_members(request: Request, r) -> list:
@@ -782,6 +796,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         row = repo.db.connect().execute("SELECT * FROM repositories WHERE name=? AND format='github'", (name,)).fetchone()
         if row is None or row["id"] not in pypi_readable(request):
             raise NotFound(f"no GitHub Releases repository {name}")
+        allow_shared(request, is_shareable(repo.db.connect(), row))
         return row
 
     @app.get("/github/{repository}/", response_class=HTMLResponse)
@@ -836,6 +851,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         row = repo.db.connect().execute("SELECT * FROM repositories WHERE name=? AND format='npm'", (name,)).fetchone()
         if row is None or row["id"] not in pypi_readable(request):
             raise NotFound(f"no npm repository {name}")
+        allow_shared(request, is_shareable(repo.db.connect(), row))
         return row
 
     def npm_members(request: Request, r) -> list:

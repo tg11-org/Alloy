@@ -1,3 +1,13 @@
+## 0.20.1 — 2026-12-28
+
+**Private files stay out of shared caches.** Downloads and indexes from private repositories were marked `public`, or
+not marked at all, so a cache in front of Alloy such as Cloudflare could keep a file that someone with access had
+downloaded and hand it to others without asking Alloy. Everything from a private repository, from a group with a
+private member, or fetched from Hugging Face with a Hub token is now `private`, for every format, and errors are
+`no-store`. Public files are cached as before. **If your server is behind a cache and has private repositories**, purge
+that cache once after upgrading. Purge it too when you make a public repository private; see "Behind Cloudflare or
+another cache" in the server guide.
+
 ## 0.20.0 — 2026-12-26
 
 **Proxies stay off internal addresses.** An upstream could send a proxy to an address inside your network, with a
