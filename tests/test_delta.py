@@ -253,11 +253,14 @@ def test_private_packages_keep_their_deltas_private(on):
     (d,) = on.tc.get(f"/v1/packages/{PKG}/versions/1.1.0/deltas").json()["deltas"]
     url = f"/v1/packages/{PKG}/versions/1.1.0/deltas/{d['name']}/{d['from']}"
     r = on.tc.get(url)
-    assert r.status_code == 200 and len(r.content) == d["size"] and "private" in r.headers["cache-control"]
+    assert r.status_code == 200 and len(r.content) == d["size"] and r.headers["cache-control"].startswith("public")
     with on.repo.db.connect() as conn:
         conn.execute("UPDATE repositories SET visibility='private' WHERE name='raw'")
     assert on.tc.get(url).status_code == 404
     assert on.tc.get(f"/v1/packages/{PKG}/versions/1.1.0/deltas").status_code == 404
+    for u in (url, url.split("/pack-")[0]):
+        r = on.tc.get(u, headers={"Authorization": f"Bearer {on.admin}"})
+        assert r.status_code == 200 and "private" in r.headers["cache-control"] and "public" not in r.headers["cache-control"]
     on.client.token = on.admin
     on.client.pull(PKG, "1.0.0", on.tmp / "p")
     f, = on.client.pull(PKG, "stable", on.tmp / "p")

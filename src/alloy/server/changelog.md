@@ -9,6 +9,16 @@ offer this only when switched on: `[deltas] enabled = true` and a timer for the 
 delta status|clear`; see `deploy/alloy-deltas.timer`). It covers raw packages; published files, signatures and
 storage are not changed. `alloyctl` now needs the `zstandard` package. No schema change.
 
+## 0.21.1 — 2026-12-28
+
+**Private files stay out of shared caches.** Downloads and indexes from private repositories were marked `public`, or
+not marked at all, so a cache in front of Alloy such as Cloudflare could keep a file that someone with access had
+downloaded and hand it to others without asking Alloy. Everything from a private repository, from a group with a
+private member, or fetched from Hugging Face with a Hub token is now `private`, for every format, and errors are
+`no-store`. Public files are cached as before. **If your server is behind a cache and has private repositories**, purge
+that cache once after upgrading. Purge it too when you make a public repository private; see "Behind Cloudflare or
+another cache" in the server guide.
+
 ## 0.21.0 — 2026-12-28
 
 **Windows packages: NuGet and Chocolatey.** Package feeds at `/nuget/<repo>/`. A proxy caches nuget.org or the

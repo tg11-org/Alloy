@@ -17,6 +17,7 @@ from .. import metadata as md
 from . import browse
 from . import nuget_feed as feed
 from .apt import UpstreamError
+from .cachecontrol import allow_shared, is_shareable
 from .nuget import NugetProxy, PushError, check_id, check_version
 from .service import AlloyError, NotFound
 
@@ -59,12 +60,13 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, readable, to
     def private(r) -> bool:
         """A group with one private member counts: without a token that member would be skipped, and a public
         package of the same id used instead."""
-        return r["visibility"] != "public" or (r["type"] == "group" and any(m["visibility"] != "public" for m in members(r)))
+        return not is_shareable(repo.db.connect(), r)
 
     def feed_repo(name: str, request: Request):
         """The repository, for a NuGet client: a group only with access to every member (see private())."""
         r, ids = find(name), readable(request)
         if r is not None and r["id"] in ids and (r["type"] != "group" or all(m["id"] in ids for m in members(r))):
+            allow_shared(request, is_shareable(repo.db.connect(), r))
             return r
         # The same answer for a private repository and one that doesn't exist.
         raise AuthNeeded(f"no NuGet repository {name} that you may read; a private one needs an Alloy token as password")
