@@ -29,6 +29,7 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from .. import metadata as md
+from .ratelimit import token_in
 from .service import AlloyError, NotFound
 
 log = logging.getLogger("alloy.hf")
@@ -38,7 +39,7 @@ DEFAULT_MAX_FILE_BYTES = 512 * 1024**2
 MAX_API_BYTES = 64 * 1024**2
 
 _SEG = r"[A-Za-z0-9][A-Za-z0-9._-]*"
-_REPO = rf"{_SEG}(?:/{_SEG})?"
+_REPO = rf"(?P<repo>{_SEG}(?:/{_SEG})?)"
 _REV = r"[^/?#]+"
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 
@@ -73,6 +74,11 @@ def classify(path: str) -> tuple[str, bool] | None:
             rev = m.groupdict().get("rev")
             return kind, bool(rev and _SHA.match(rev))
     return None
+
+
+def repo_name(path: str) -> str | None:
+    """The model or dataset ('org/name') that an allowed Hub path is about."""
+    return next((m["repo"] for m in (p.match(path) for p, _ in _ROUTES) if m), None)
 
 
 def cache_file(root: Path, name: str, key: str) -> Path:
@@ -173,6 +179,8 @@ class HfProxy:
         url = f"{upstream}/{key}"
         fwd = {"Accept-Encoding": "identity"}
         auth = req_headers.get("authorization")
+        if auth and token_in({"authorization": auth}):
+            auth = None  # an Alloy token, for a private repository here: none of the Hub's business
         if auth:
             fwd["Authorization"] = auth
         rng = req_headers.get("range")

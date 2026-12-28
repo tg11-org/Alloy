@@ -30,7 +30,7 @@ import tempfile
 import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import quote, urljoin, urlsplit
+from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from .. import metadata as md
 from .apt import UpstreamError  # one 502 error class for every proxy
@@ -584,6 +584,23 @@ class PypiProxy:
             f.write(body)
         self._store(r, key, tmp, len(body), resp.headers.get("etag"), "application/json")
         return name, self.rewrite(r, files), versions, "miss"
+
+    async def project_of(self, r, rest: str, wanted) -> str | None:
+        """The project that files/<rest> belongs to, if wanted(project) and the project's index lists that file. A
+        file name alone doesn't say: foo-bar-1.0.tar.gz could be of foo or foo-bar."""
+        want = unquote(rest)
+        want = want[:-len(".metadata")] if want.endswith(".metadata") else want
+        filename = want.rsplit("/", 1)[-1]
+        for project in list(dict.fromkeys(normalize(filename[:i]) for i, c in enumerate(filename) if c == "-" and i))[:20]:
+            if not wanted(project):
+                continue
+            try:
+                _, files, _, _ = await self.project(r, project)
+            except NotFound:
+                continue
+            if any(unquote(f["url"].partition("/files/")[2]) == want for f in files):
+                return project
+        return None
 
     async def file(self, r, rest: str):
         """A cached file, a streamed one that fills the cache, or a redirect for files over max_file_bytes."""

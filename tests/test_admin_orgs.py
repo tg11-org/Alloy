@@ -109,9 +109,10 @@ def test_organizations_grant_repository_rights(people):
     assert people.bob.get("/browse/mods/").status_code == 200
     r = post(people.bob, "/orgs/misery-team/members", username="carol", role="member")
     assert r.status_code == 303 and "msg=" in r.headers["location"], r.headers["location"]
-    # carol, a member, can see the private repository but has nothing to make a token for...
+    # carol, a member, can see the private repository and is offered it for read tokens only...
     assert people.carol.get("/browse/mods/").status_code == 200
-    assert "mods" not in people.carol.get("/account").text.split("Personal tokens")[1]
+    page = people.carol.get("/account").text.split("Personal tokens")[1]
+    assert "Private ones you can read" in page and "mods" in page.split("Private ones you can read")[1]
     # ...and is not an org owner, so she can't manage it.
     assert post(people.carol, "/orgs/misery-team/members", username="carol", role="owner").status_code == 404
     # As maintainer she may publish there with a personal token, and only there.

@@ -1,7 +1,7 @@
 """Personal tokens: people who signed in with TG11-Accounts make their own, like GitHub's personal access
 tokens, on the Account page or with `alloyctl login`.
 
-A personal token carries scopes (publish / promote / delete on a package glob) and the list of
+A personal token carries scopes (read / publish / promote / delete on a package glob) and the list of
 repositories it may be used in. Each request also checks the user's rights at that moment (see
 `auth.lookup`), so a token never outlives its owner's access.
 
@@ -24,17 +24,18 @@ import secrets
 
 from .. import metadata as md
 from . import auth
-from .accounts import User
+from .accounts import User, can_read
+from .auth import ACTIONS
+from .browse import group_members
 from .service import AlloyError, Forbidden, NotFound
 
-ACTIONS = ("publish", "promote", "delete")
 EXPIRY_CHOICES = (30, 90, 365, 0)        # days; 0 = never
 DEFAULT_EXPIRY = 90
 LOGIN_TTL = 600                          # seconds a `alloyctl login` code stays valid
 POLL_INTERVAL = 3
 USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ"  # no vowels (no words), no look-alikes
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._@:+-]{0,63}$")
-PATTERN_RE = re.compile(r"^[a-z0-9.*?_+\-\[\]]{1,100}$")
+PATTERN_RE = re.compile(r"^[a-z0-9.*?_+@/\-\[\]]{1,100}$")  # @ and /: npm scopes, owner/name
 
 
 class LoginPending(AlloyError):
@@ -73,6 +74,26 @@ def writable_repos(conn, user: User) -> list[dict]:
     return [{**dict(r), "role": roles[r["id"]]} for r in rows if r["id"] in roles]
 
 
+def read_only_repos(conn, user: User) -> list[dict]:
+    """Private repositories the user may read but not publish to (also proxies and groups): for read tokens only.
+    Public ones are left out, since they need no token."""
+    writable = {r["id"] for r in writable_repos(conn, user)}
+    rows = conn.execute("SELECT * FROM repositories WHERE visibility='private' ORDER BY name").fetchall()
+    return [{**{k: r[k] for k in ("id", "name", "type", "format", "visibility")}, "role": "read"}
+            for r in rows if r["id"] not in writable and can_read(conn, user, r)]
+
+
+def with_members(conn, user: User, repo_ids: list[int]) -> list[int]:
+    """The chosen repositories plus the private members of chosen groups, as far as the user may read them. Without
+    them a group would answer as if its private packages didn't exist."""
+    out = set(repo_ids)
+    for r in conn.execute("SELECT * FROM repositories WHERE type='group'").fetchall():
+        if r["id"] in out:
+            out |= {m["id"] for m in group_members(conn, r)
+                    if (m["visibility"] or "public") != "public" and can_read(conn, user, m)}
+    return sorted(out)
+
+
 def _validate(conn, user: User, name: str, actions: list[str], pattern: str, repo_ids: list[int],
               days: int) -> tuple[list[str], list[int], str | None]:
     name = (name or "").strip()
@@ -80,16 +101,23 @@ def _validate(conn, user: User, name: str, actions: list[str], pattern: str, rep
         raise AlloyError("give the token a name: letters, digits, spaces and . _ @ : + - (up to 64)")
     actions = [a for a in ACTIONS if a in set(actions)]
     if not actions:
-        raise AlloyError("pick at least one of publish, promote, delete")
+        raise AlloyError("pick at least one of read, publish, promote, delete")
     pattern = (pattern or "*").strip()
     if not PATTERN_RE.match(pattern):
         raise AlloyError("package pattern: lower-case name or glob such as userpkg or misery-*")
     allowed = {r["id"] for r in writable_repos(conn, user)}
+    readable = {r["id"] for r in read_only_repos(conn, user)}
     repo_ids = sorted(set(repo_ids))
     if not repo_ids:
         raise AlloyError("pick at least one repository")
-    if not set(repo_ids) <= allowed:
-        raise Forbidden("you can only make tokens for repositories you own or may write to")
+    if actions == ["read"]:
+        if not set(repo_ids) <= allowed | readable:
+            raise Forbidden("you can only make tokens for repositories you own or may write to, and read tokens for"
+                            " private ones you may read")
+        repo_ids = with_members(conn, user, repo_ids)
+    elif not set(repo_ids) <= allowed:
+        raise Forbidden("you can only make tokens for repositories you own or may write to"
+                        + ("; for the others make a token that only has read" if set(repo_ids) <= allowed | readable else ""))
     if days not in EXPIRY_CHOICES:
         raise AlloyError(f"expiry must be one of {', '.join(str(d) for d in EXPIRY_CHOICES)} days (0 = never)")
     expires = md.iso(md.utcnow() + dt.timedelta(days=days)) if days else None

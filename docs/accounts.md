@@ -60,7 +60,8 @@ alloy repo list
 
 A private repository is hidden from the package list and `/browse/`, and its pages, files, signed package
 manifests and apt paths answer 404, unless the browser is signed in as the owner, a member or an admin. API
-tokens that may publish, promote or delete a package can also read it, so `alloyctl pull --token ...` works.
+tokens that may publish, promote or delete a package can also read it, so `alloyctl pull --token ...` works. For
+machines that only download, see [Read-only tokens](#read-only-tokens).
 
 This is groundwork for personal repositories (Forge Foundation). Not done yet:
 
@@ -68,7 +69,6 @@ This is groundwork for personal repositories (Forge Foundation). Not done yet:
   `alloy repo set --owner`. (They can make their own tokens: see below.)
 * The signed `timestamp.json` lists every package name, private ones included, so a private raw repository
   hides its files but not its package names.
-* apt clients have no way to send a session; private apt repositories are browser-only for now.
 
 ## Personal tokens and `alloyctl login`
 
@@ -76,7 +76,7 @@ Like GitHub's personal access tokens: anyone who signed in can make tokens for t
 are a `write` / `admin` member of (site admins: any hosted repository). Two ways:
 
 * **Account page** (`/account`, "Personal tokens", "New token"): name, repositories, actions
-  (`publish`, `promote`, `delete`), package glob (default `*`), expiry (30, 90 or 365 days, or never). The
+  (`read`, `publish`, `promote`, `delete`), package glob (default `*`), expiry (30, 90 or 365 days, or never). The
   token is shown once; save it with `alloyctl token save --name NAME` (paste it) or put it in `ALLOY_TOKEN`.
 * **From a terminal**, no copy and paste:
 
@@ -108,7 +108,59 @@ What a personal token may do is its scopes **and** its owner's rights right now:
 * `delete` also needs owner or `admin` membership; the `admin` scope is never available;
 * expired or revoked tokens fail; the audit log records `user:<name>/token:<token name>`.
 
-Admin-made tokens (`alloy token create`) are unchanged: their scopes are all there is. `alloy token list`
+## Read-only tokens
+
+For a server, a CI job or someone else's computer that should install from your private repositories and nothing
+else. The scope is `read:<package glob>`, and there are three ways to get such a token:
+
+* **Account page**: tick only `read`, pick the repositories and give the packages, such as `tg11-*`. Besides the
+  repositories you may publish to, it offers private ones you can only read, including proxies and groups. Picking a
+  group includes its private members that you may read.
+* **`alloyctl login`** on that machine: the page where you approve it has the same choices.
+* **On the server**: `alloy token create --name nas --scope 'read:tg11-*'`. Like every server token it isn't tied to
+  repositories: it reads the matching packages in all of them.
+
+A token with only `read:` scopes can't publish, promote, delete, or manage webhooks and SSH keys. A personal one stops
+working when you lose access to the repository. Using it:
+
+| Client | Where the token goes |
+|---|---|
+| alloyctl | `alloyctl token save --name nas`, or `ALLOY_TOKEN` |
+| curl | `curl -u token:alloy_... https://alloy.tg11.org/files/...`, or `~/.netrc` with `curl -n` |
+| apt | `/etc/apt/auth.conf.d/alloy.conf`, mode 0600: `machine https://alloy.tg11.org/apt/<repo> login token password alloy_...` |
+| pip, uv | index URL `https://__token__:alloy_...@alloy.tg11.org/pypi/<repo>/simple/` |
+| npm | `.npmrc`: `//alloy.tg11.org/npm/<repo>/:_authToken=alloy_...` |
+| cargo | `cargo login --registry <name>` |
+| NuGet, Chocolatey | the password of the source, with any user name |
+| Hugging Face | `HF_TOKEN` (Alloy doesn't pass its own tokens on to the Hub) |
+| Snaps, GitHub releases | `Authorization: Bearer alloy_...` |
+
+What a package is called in the glob:
+
+| Format | Name |
+|---|---|
+| raw, apt, snap | the package name |
+| Python | the normalized name: `My_Pkg` is `my-pkg` |
+| npm | with its scope: `@tg11/*` |
+| cargo, NuGet | the name in lower case |
+| Hugging Face, GitHub | `owner/name` in lower case |
+
+Good to know:
+
+* Lists and searches leave out what the token may not read, and a hidden package looks like one that doesn't exist. In
+  a group it stays "not found" even if a public member has a package of the same name.
+* **apt is the exception**: its index is one signed file, so the token sees the names, versions and descriptions of
+  every package in that repository. It still can't download the others. Put packages whose names are secret in a
+  repository of their own. The same goes for raw package names, which are in the public `timestamp.json`.
+* Public repositories need no token, so a read token limits nothing there.
+* The repository's web pages list everything, so they need a session or a token for `read:*`.
+* A token with `read:` and other scopes reads the packages that any of its scopes match. Tokens without a `read:` scope
+  read what they did before: personal ones the raw packages their scopes match, and in other formats all of the
+  repositories they were made for.
+
+## Server tokens and the API
+
+Admin-made tokens (`alloy token create`): their scopes are all there is. `alloy token list`
 shows both kinds. Forms that change things carry a per-session CSRF token.
 
 API: `POST /v1/cli/login` `{"client_name"}` → `device_code`, `user_code`, `verification_uri(_complete)`,

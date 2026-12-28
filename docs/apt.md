@@ -122,6 +122,18 @@ On a client:
 Without alloyctl: `sudo curl -fsSLo /etc/apt/keyrings/alloy.asc https://alloy.tg11.org/apt/keys/alloy.asc`,
 then compare `gpg --show-keys /etc/apt/keyrings/alloy.asc` with the fingerprint on `https://alloy.tg11.org/apt/tg11/`.
 
+### Private repositories
+
+Give apt an Alloy token that may read the repository, in a file only root can read:
+
+    sudo install -m 600 /dev/stdin /etc/apt/auth.conf.d/alloy.conf <<'EOF'
+    machine https://alloy.tg11.org/apt/tg11 login token password alloy_...
+    EOF
+    sudo apt update
+
+Best a [read-only one](accounts.md#read-only-tokens). `read:<glob>` limits which `.deb` files it downloads; the signed
+index still shows it the names of all packages in the repository.
+
 ## Why a separate OpenPGP key
 
 apt only verifies OpenPGP signatures (gpgv, or sqv on newer releases), so Alloy's Ed25519 + SLH-DSA

@@ -22,8 +22,8 @@ class AuthNeeded(AlloyError):
     status = 401
 
 
-def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, readable, token_from, serve_blob, client_ip) -> None:
-    """readable(request) -> ids of the repositories it may read; the other helpers are create_app's."""
+def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, access, token_from, serve_blob, client_ip) -> None:
+    """access(request) -> what it may read (alloy.server.access.Access); the other helpers are create_app's."""
 
     def find(name: str):
         return repo.db.connect().execute("SELECT * FROM repositories WHERE name=? AND format='cargo'", (name,)).fetchone()
@@ -38,7 +38,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, readable, to
 
     def registry(name: str, request: Request):
         """The repository, for cargo itself: a group only with access to every member (see private())."""
-        r, ids = find(name), readable(request)
+        r, ids = find(name), access(request).ids
         if r is not None and r["id"] in ids and (r["type"] != "group" or all(m["id"] in ids for m in members(r))):
             allow_shared(request, is_shareable(repo.db.connect(), r))
             return r
@@ -59,8 +59,14 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, readable, to
         return JSONResponse({"error": str(exc), "errors": [{"detail": str(exc)}]}, status_code=401,
                             headers={"WWW-Authenticate": f'Cargo login_url="{cfg.public_url}/account"'})
 
+    async def answering(request: Request, r, name: str):
+        """The repository that has the crate (r, or the member of a group), if the request may read the crate there."""
+        m = await owner(r, name) if r["type"] == "group" else r
+        access(request).check(m, name, f"no crate {name} in {m['name']}")
+        return m
+
     async def index(r, name: str) -> tuple[bytes, str | None]:
-        """(index file, cache note) from r, or for a group its first member that has the crate."""
+        """(index file, cache note) from r, which is no group: see answering()."""
         if r["type"] == "hosted":
             body = await asyncio.to_thread(repo.cargo.index, r, name)
             if body is None:
@@ -68,8 +74,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, readable, to
             return body, None
         if r["type"] == "proxy":
             return await proxy.index(r, name)
-        m = await owner(r, name)
-        return await index(m, name)
+        raise NotFound(f"no crate {name} in {r['name']}")
 
     async def owner(r, name: str):
         """The group member that answers for a crate. A member that can't be reached stops the search: going on
@@ -86,7 +91,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, readable, to
                 continue
         raise NotFound(f"no crate {name} in any member of {r['name']}")
 
-    async def search(r, text: str, size: int) -> dict:
+    async def search(may_read, r, text: str, size: int) -> dict:
         found, total, seen = [], 0, set()
         for m in members(r) if r["type"] == "group" else [r]:
             if m["type"] == "hosted":
@@ -95,8 +100,9 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, readable, to
                 n = len(hits)
             else:
                 hits, n = await proxy.search(m, text, size)
-            new = [h for h in hits if h["name"] not in seen]
-            seen |= {h["name"] for h in new}
+            # a crate hidden from this request still keeps later members' crates of its name out, as in the index
+            new = [h for h in hits if h["name"] not in seen and may_read(m, h["name"])]
+            seen |= {h["name"] for h in hits}
             found += new
             total += n - (len(hits) - len(new))
         return {"crates": found[:size], "meta": {"total": total}}
@@ -104,7 +110,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, readable, to
     @app.get("/cargo/{repository}/", response_class=HTMLResponse)
     @app.get("/cargo/{repository}", response_class=HTMLResponse)
     def cargo_page(request: Request, repository: str):
-        r, ids = find(repository), readable(request)
+        r, ids = find(repository), access(request).full
         if r is None or r["id"] not in ids:
             raise NotFound(f"no Cargo repository {repository}")
         s = proxy.settings(r)
@@ -128,7 +134,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, readable, to
                 conf["auth-required"] = True
             return JSONResponse(conf, headers={"Cache-Control": f"{scope}, no-cache"})
         if is_index_path(path):
-            body, note = await index(r, index_name(path))
+            body, note = await index(await answering(request, r, index_name(path)), index_name(path))
             etag = '"' + hashlib.sha256(body).hexdigest()[:32] + '"'
             h = {"ETag": etag, "Cache-Control": f"{scope}, no-cache"}  # cargo publish waits for its version here
             if note:
@@ -140,7 +146,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, readable, to
         parts = path.split("/")
         if len(parts) == 4 and parts[0] == "crates" and parts[3] == "download":
             name, version = check_name(parts[1]), check_version(parts[2])
-            m = await owner(r, name) if r["type"] == "group" else r
+            m = await answering(request, r, name)
             cc = f"{scope}, max-age=31536000, immutable"
             if m["type"] == "proxy":
                 return await proxy.crate(m, name, version, cc)
@@ -151,7 +157,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, readable, to
         if path == "api/v1/crates":
             q = request.query_params
             size = int(q["per_page"]) if q.get("per_page", "").isdecimal() else 10
-            return await search(r, q.get("q", "")[:200], max(1, min(size, 100)))
+            return await search(access(request).may_read, r, q.get("q", "")[:200], max(1, min(size, 100)))
         if path.startswith("api/v1/crates/") and path.endswith("/owners"):
             raise no_owners(r)
         raise NotFound(f"no {path}")
