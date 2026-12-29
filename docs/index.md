@@ -3,7 +3,7 @@
 **One repository. Every ecosystem.**
 
 Alloy is TG11's artifact repository, running at [alloy.tg11.org](https://alloy.tg11.org). It hosts packages with
-immutable versions and channels, serves apt, Python (pip), npm, Cargo (Rust) and NuGet/Chocolatey repositories, proxies Go modules, Maven repositories, Launchpad PPAs, the Snap Store, GitHub Releases and the Hugging Face Hub, and signs every manifest twice, with
+immutable versions and channels, serves apt, Python (pip), npm, Cargo (Rust) and NuGet/Chocolatey repositories, proxies Go modules, Maven repositories, Launchpad PPAs, the Snap Store, GitHub Releases, Docker images and the Hugging Face Hub, and signs every manifest twice, with
 Ed25519 and with the post-quantum SLH-DSA, so a client can prove it got exactly what was published.
 
 This documentation covers `alloyctl` (the verifying command-line client and Python library) and `alloy` (the server).
@@ -33,6 +33,7 @@ cargo
 nuget
 go
 maven
+docker
 snap
 github
 huggingface
@@ -97,6 +98,7 @@ Client("https://alloy.tg11.org").pull("misery-loader", "stable", "loader/")
 - **Rust crates**: a crates.io proxy, and hosted crates with `cargo publish`. See {doc}`cargo`.
 - **Windows packages**: NuGet and Chocolatey feeds, proxied or your own. See {doc}`nuget`.
 - **Go, Maven and Gradle**: caching proxies for Go modules and Maven repositories. See {doc}`go` and {doc}`maven`.
+- **Docker images**: a pull-through proxy for Docker Hub, ghcr.io and other registries. See {doc}`docker`.
 - **Hugging Face proxy**: `HF_ENDPOINT` support for `hf`, `transformers`, vLLM and friends. See {doc}`huggingface`.
 - **Offline bundles**: `.alloy` files that verify and install with no network. See {doc}`formats`.
 - **Sign-in and personal tokens** with TG11 Accounts and `alloyctl login`. See {doc}`accounts`.

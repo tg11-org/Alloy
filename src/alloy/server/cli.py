@@ -335,11 +335,16 @@ def cmd_repo_create(args):
             config["max_file_bytes"] = int(args.max_file_mb * 1024**2)
         if args.format == "pypi" and args.files_upstream:
             config["files_upstream"] = args.files_upstream
-        if args.format == "github":
+        if args.format in ("github", "docker"):
             if args.allow:
                 config["allow"] = args.allow
             if args.token_file:
                 config["token_file"] = args.token_file
+        if args.format == "docker":
+            if bool(args.username) != bool(args.token_file):
+                raise SystemExit("a registry login needs both --username and --token-file")
+            if args.username:
+                config["username"] = args.username
     _repo(args).create_repository(args.name, args.type, args.format, config=config)
     print(f"created {args.type} {args.format} repository {args.name}")
     if args.format == "apt":
@@ -369,6 +374,9 @@ def cmd_repo_create(args):
     if args.format == "maven":
         cfg = config_mod.load(args.config)
         print(f"  how to point Maven and Gradle at it: {cfg.public_url}/maven/{args.name}/")
+    if args.format == "docker":
+        host = config_mod.load(args.config).public_url.partition("://")[2]
+        print(f"  docker pull {host}/{args.name}/<image>:<tag>")
     if args.format == "github":
         cfg = config_mod.load(args.config)
         print(f"  {cfg.public_url}/github/{args.name}/<owner>/<project>/releases/download/<tag>/<asset>")
@@ -1158,22 +1166,23 @@ def build_parser() -> argparse.ArgumentParser:
     p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
     p.add_argument("--type", default="hosted", choices=("hosted", "proxy", "group"))
-    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm", "cargo", "nuget",
-                                                         "go", "maven"),
+    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm", "cargo", "nuget", "docker", "go", "maven"),
                    help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index); snap = Snap Store proxy;"
                         " github = GitHub Releases proxy; npm = npm registry; cargo = Rust crates;"
-                        " nuget = NuGet and Chocolatey packages; go = Go module proxy;"
-                        " maven = Maven repository proxy (Maven, Gradle)")
+                        " nuget = NuGet and Chocolatey packages; docker = container image proxy;"
+                        " go = Go module proxy; maven = Maven repository proxy (Maven, Gradle)")
     p.add_argument("--upstream", help="proxy: upstream base URL, or ppa:OWNER/NAME for a Launchpad PPA (apt)")
     p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
     p.add_argument("--origin")
     p.add_argument("--label")
     p.add_argument("--description")
-    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm/cargo/nuget/go/maven proxy: cache files up to this size (default 512); bigger ones redirect upstream")
+    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm/cargo/nuget/docker/go/maven proxy: cache files up to this size (default 512); bigger ones redirect upstream")
     p.add_argument("--files-upstream", help="pypi proxy: where the index's files live (default https://files.pythonhosted.org)")
     p.add_argument("--allow", action="append",
-                   help="github proxy: only mirror these projects (OWNER/NAME, shell-style globs allowed); repeat")
-    p.add_argument("--token-file", help="github proxy: file holding a GitHub token, for the API's higher rate limit")
+                   help="github/docker proxy: only mirror these projects or images (OWNER/NAME, shell-style globs allowed); repeat")
+    p.add_argument("--username", help="docker proxy: user name for the upstream registry, with --token-file")
+    p.add_argument("--token-file", help="github proxy: file holding a GitHub token, for the API's higher rate limit;"
+                                        " docker proxy: file holding the access token of --username")
     p.add_argument("--member", action="append", help="group: a member repository; repeat, in lookup order")
     p.set_defaults(fn=cmd_repo_create)
     repo.add_parser("list").set_defaults(fn=cmd_repo_list)

@@ -71,6 +71,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     go_proxy = go.GoProxy(repo, upstream_transport)
     maven_proxy = maven.MavenProxy(repo, upstream_transport)
+    from .docker import DockerProxy
+
+    docker_proxy = DockerProxy(repo, upstream_transport)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -126,6 +129,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         await nuget_proxy.close()
         await go_proxy.close()
         await maven_proxy.close()
+        await docker_proxy.close()
 
     app = FastAPI(title="Alloy", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.repo = repo
@@ -214,6 +218,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             body["errors"] = [{"detail": message}]  # what cargo shows
         return body
 
+    from . import docker_web
+
     @app.exception_handler(StorageUnavailable)
     async def storage_error(request: Request, exc: StorageUnavailable):
         log.error("%s", exc)
@@ -224,7 +230,10 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     async def alloy_error(request: Request, exc: AlloyError):
         if request.url.path.startswith("/go/"):  # go shows the user an error's text only if it is plain text
             return Response(str(exc) + "\n", status_code=exc.status, media_type="text/plain")
-        return JSONResponse(error_body(request, str(exc)), status_code=exc.status)
+        body = error_body(request, str(exc))
+        if request.url.path.startswith("/v2/"):
+            body["errors"] = docker_web.errors(exc)
+        return JSONResponse(body, status_code=exc.status)
 
     def meta_response(body: bytes | None, max_age: int = 60) -> Response:
         if body is None:
@@ -1101,6 +1110,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     nuget_web.register(app, templates, repo, cfg, nuget_proxy, access, token_from, serve_blob, client_ip)
     go.register(app, templates, repo, go_proxy, access, find_repo)
     maven.register(app, templates, repo, maven_proxy, access, find_repo)
+    docker_web.register(app, templates, repo, cfg, docker_proxy, access, find_repo, token_from)
 
     @app.get("/healthz")
     def healthz():
@@ -1129,7 +1139,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         ).fetchall()
         rows = [r for r in rows if r["repo_id"] in readable]
         apt_repos = [dict(r) for r in conn.execute(
-            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github', 'npm', 'cargo', 'nuget', 'go', 'maven')"
+            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github', 'npm', 'cargo', 'nuget', 'docker', 'go', 'maven')"
             " ORDER BY format, type, name")
             if r["id"] in readable]
         for a in apt_repos:
