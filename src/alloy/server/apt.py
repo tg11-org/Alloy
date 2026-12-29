@@ -764,7 +764,11 @@ class AptProxy:
 
     # retention
     def prune(self, max_bytes: int | None = None, unused_days: int | None = None) -> tuple[int, int]:
-        """Drop cached files unused for `unused_days`, then least recently used until under `max_bytes`."""
+        """Drop cached files unused for `unused_days`, then least recently used until under `max_bytes`.
+
+        ISO images have a limit of their own ([iso] max_cache_bytes; a smaller max_bytes given here counts for them
+        too): a few of them would otherwise push out every package."""
+        iso_bytes = self.cfg.iso.max_cache_bytes if max_bytes is None else min(max_bytes, self.cfg.iso.max_cache_bytes)
         max_bytes = self.cfg.proxy_max_cache_bytes if max_bytes is None else max_bytes
         unused_days = self.cfg.proxy_unused_days if unused_days is None else unused_days
         cutoff = md.iso(md.utcnow() - dt.timedelta(days=unused_days))
@@ -772,12 +776,16 @@ class AptProxy:
         rows = conn.execute(
             "SELECT c.repository_id, c.path, c.size, c.last_access, r.name, r.format FROM proxy_cache c "
             "JOIN repositories r ON r.id=c.repository_id ORDER BY c.last_access, c.size DESC").fetchall()
-        total = sum(x["size"] for x in rows)
+        total = {True: 0, False: 0}  # is it for an ISO proxy?
+        for x in rows:
+            total[x["format"] == "iso"] += x["size"]
+        limit = {True: iso_bytes, False: max_bytes}
         drop = []
         for x in rows:
-            if x["last_access"] < cutoff or total > max_bytes:
+            iso = x["format"] == "iso"
+            if x["last_access"] < cutoff or total[iso] > limit[iso]:
                 drop.append(x)
-                total -= x["size"]
+                total[iso] -= x["size"]
         freed = 0
         with conn:
             for x in drop:

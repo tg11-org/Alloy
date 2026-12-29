@@ -116,6 +116,12 @@ def register(app: FastAPI, templates: Jinja2Templates, repo: Repository, cfg: Co
         out = []
         for r in repo.db.connect().execute(
                 "SELECT name, format, config FROM repositories WHERE type='proxy' AND visibility='public' ORDER BY format, name"):
+            if r["format"] == "iso":
+                from .iso import upstream_hosts
+
+                hosts = ", ".join(upstream_hosts(json.loads(r["config"] or "{}")))
+                out.append({"name": r["name"], "format": "iso", "upstream": hosts, "host": hosts})
+                continue
             up = json.loads(r["config"] or "{}").get("upstream") or DEFAULT_UPSTREAMS.get(r["format"], "")
             out.append({"name": r["name"], "format": r["format"], "upstream": up,
                         "host": urllib.parse.urlsplit(up).hostname or up})

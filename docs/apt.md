@@ -52,7 +52,7 @@ Caching rules:
   still applies.
 * Only `dists/` and `pool/` paths of the configured upstream are fetched; Alloy is not an open proxy.
 * Every hour the server drops files unused for `unused_days` (90) and then the least recently used ones
-  until the cache is under `max_cache_bytes` (40 GiB). By hand: `alloy cache stats`, `alloy cache prune --max-gb 20`.
+  until the cache is under `max_cache_bytes` (40 GiB). By hand: `alloy cache stats`, `alloy cache prune --max-gb 20`. ISO images have a limit of their own ({doc}`iso`).
 
 The cache lives in `/var/lib/alloy/cache/apt/<repo>/` and is not part of `alloy backup`.
 

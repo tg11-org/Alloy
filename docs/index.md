@@ -33,6 +33,7 @@ cargo
 nuget
 snap
 github
+iso
 huggingface
 accounts
 webhooks
@@ -94,6 +95,7 @@ Client("https://alloy.tg11.org").pull("misery-loader", "stable", "loader/")
 - **Python packages**: a pip/uv index with hosted packages (`twine upload`), a PyPI proxy and groups. See {doc}`pypi`.
 - **Rust crates**: a crates.io proxy, and hosted crates with `cargo publish`. See {doc}`cargo`.
 - **Windows packages**: NuGet and Chocolatey feeds, proxied or your own. See {doc}`nuget`.
+- **Linux ISOs**: the newest image of Ubuntu, Debian, Fedora and others, checked and cached. See {doc}`iso`.
 - **Hugging Face proxy**: `HF_ENDPOINT` support for `hf`, `transformers`, vLLM and friends. See {doc}`huggingface`.
 - **Offline bundles**: `.alloy` files that verify and install with no network. See {doc}`formats`.
 - **Sign-in and personal tokens** with TG11 Accounts and `alloyctl login`. See {doc}`accounts`.

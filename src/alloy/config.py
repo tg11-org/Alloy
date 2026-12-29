@@ -93,6 +93,16 @@ class DeltasConfig:
 
 
 @dataclass
+class IsoConfig:
+    """[iso]: how much disk space the ISO proxies may use (alloy.server.iso). Shared by all of them, and separate from
+    [proxy] max_cache_bytes, so an ISO never pushes out packages."""
+    max_cache_bytes: int = 20 * 1024**3   # least recently used images go first
+    max_file_bytes: int = 8 * 1024**3     # bigger images are a redirect to the distribution
+    min_free_bytes: int = 10 * 1024**3    # never fill the disk beyond this
+    max_downloads: int = 2                # images fetched at once; clients of further ones are redirected
+
+
+@dataclass
 class PackingConfig:
     """[packing]: keep files of old raw-package versions as patches instead of whole (alloy.server.packing). Off by
     default; `alloy storage pack` does it. With a bucket, only for the local copies of a full mirror."""
@@ -167,6 +177,7 @@ class Config:
     webhooks: WebhooksConfig = field(default_factory=WebhooksConfig)
     deltas: DeltasConfig = field(default_factory=DeltasConfig)
     packing: PackingConfig = field(default_factory=PackingConfig)
+    iso: IsoConfig = field(default_factory=IsoConfig)
 
     @property
     def db_path(self) -> Path:
@@ -249,6 +260,9 @@ def from_dict(raw: dict) -> Config:
     nuget = raw.get("nuget", {})
     if "max_file_bytes" in nuget:
         cfg.nuget_max_file_bytes = int(nuget["max_file_bytes"])
+    for k in IsoConfig.__dataclass_fields__:
+        if k in raw.get("iso", {}):
+            setattr(cfg.iso, k, int(raw["iso"][k]))
     export = raw.get("export", {})
     if export.get("dir"):
         cfg.export_dir = Path(export["dir"])

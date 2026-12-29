@@ -133,7 +133,7 @@ working when you lose access to the repository. Using it:
 | cargo | `cargo login --registry <name>` |
 | NuGet, Chocolatey | the password of the source, with any user name |
 | Hugging Face | `HF_TOKEN` (Alloy doesn't pass its own tokens on to the Hub) |
-| Snaps, GitHub releases | `Authorization: Bearer alloy_...` |
+| Snaps, GitHub releases, Linux ISOs | `Authorization: Bearer alloy_...` |
 
 What a package is called in the glob:
 
@@ -144,6 +144,7 @@ What a package is called in the glob:
 | npm | with its scope: `@tg11/*` |
 | cargo, NuGet | the name in lower case |
 | Hugging Face, GitHub | `owner/name` in lower case |
+| Linux ISOs | the distribution: `ubuntu` |
 
 Good to know:
 

@@ -340,6 +340,13 @@ def cmd_repo_create(args):
                 config["allow"] = args.allow
             if args.token_file:
                 config["token_file"] = args.token_file
+    if args.format == "iso":
+        if args.max_file_mb is not None:
+            config["max_file_bytes"] = int(args.max_file_mb * 1024**2)
+        if args.allow:
+            config["allow"] = args.allow
+        if args.mirror:
+            config["mirrors"] = dict(m.partition("=")[::2] for m in args.mirror)
     _repo(args).create_repository(args.name, args.type, args.format, config=config)
     print(f"created {args.type} {args.format} repository {args.name}")
     if args.format == "apt":
@@ -366,6 +373,10 @@ def cmd_repo_create(args):
     if args.format == "github":
         cfg = config_mod.load(args.config)
         print(f"  {cfg.public_url}/github/{args.name}/<owner>/<project>/releases/download/<tag>/<asset>")
+    if args.format == "iso":
+        cfg = config_mod.load(args.config)
+        print(f"  curl -fLOJ {cfg.public_url}/iso/{args.name}/{(args.allow or ['ubuntu'])[0]}/<edition>/latest.iso   (editions: "
+              f"{cfg.public_url}/iso/{args.name}/)")
     if args.format == "pypi":
         cfg = config_mod.load(args.config)
         print(f"  pip install --index-url {cfg.public_url}/pypi/{args.name}/simple/ <package>")
@@ -1152,19 +1163,22 @@ def build_parser() -> argparse.ArgumentParser:
     p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
     p.add_argument("--type", default="hosted", choices=("hosted", "proxy", "group"))
-    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm", "cargo", "nuget"),
+    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm", "cargo", "nuget", "iso"),
                    help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index); snap = Snap Store proxy;"
                         " github = GitHub Releases proxy; npm = npm registry; cargo = Rust crates;"
-                        " nuget = NuGet and Chocolatey packages")
+                        " nuget = NuGet and Chocolatey packages; iso = Linux install images")
     p.add_argument("--upstream", help="proxy: upstream base URL, or ppa:OWNER/NAME for a Launchpad PPA (apt)")
     p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
     p.add_argument("--origin")
     p.add_argument("--label")
     p.add_argument("--description")
-    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm/cargo/nuget proxy: cache files up to this size (default 512); bigger ones redirect upstream")
+    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm/cargo/nuget/iso proxy: cache files up to this size (default 512; iso 8192); bigger ones redirect upstream")
     p.add_argument("--files-upstream", help="pypi proxy: where the index's files live (default https://files.pythonhosted.org)")
     p.add_argument("--allow", action="append",
-                   help="github proxy: only mirror these projects (OWNER/NAME, shell-style globs allowed); repeat")
+                   help="github proxy: only mirror these projects (OWNER/NAME, shell-style globs allowed);"
+                        " iso proxy: only these distributions, e.g. ubuntu; repeat")
+    p.add_argument("--mirror", action="append", metavar="NAME=URL",
+                   help="iso proxy: get a distribution from another mirror, e.g. debian=https://mirror.example/debian-cd; repeat")
     p.add_argument("--token-file", help="github proxy: file holding a GitHub token, for the API's higher rate limit")
     p.add_argument("--member", action="append", help="group: a member repository; repeat, in lookup order")
     p.set_defaults(fn=cmd_repo_create)

@@ -133,6 +133,10 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
                 from .nuget import browse_href as nuget_href
 
                 href = nuget_href(r, c["path"])
+            if r["format"] == "iso":
+                from .iso import browse_href as iso_href
+
+                href = iso_href(r, c["path"])
             out.append((c["path"], c["size"], c["fetched"], href))
     return out
 
