@@ -1,3 +1,12 @@
+## 0.26.0 — 2026-12-29
+
+**Docker images.** `docker pull alloy.tg11.org/<repo>/<image>` now pulls through Alloy from Docker Hub, ghcr.io or any other
+registry, and Alloy keeps the layers. The next pull is quick, works while the upstream is down, and doesn't count
+against Docker Hub's pull limit; neither do checks for a new version. It works with Docker, Podman and containerd,
+and private repositories take `docker login` with an Alloy token. Layers over 512 MiB go to the client straight from the upstream.
+All Docker repositories together keep at most 20 GiB (`[docker] max_cache_bytes`). Images can't be pushed to Alloy.
+Make a repository with `alloy repo create docker-hub --type proxy --format docker`. No schema change.
+
 ## 0.24.0 — 2026-12-28
 
 **Old versions can take far less disk space.** With `[packing] enabled = true`, the files of old raw-package versions are

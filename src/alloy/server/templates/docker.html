@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}docker / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+{% set base = host ~ "/" ~ r.name %}
+{% set hub = source == "docker.io" %}
+{% set example = "alpine:latest" if hub else "OWNER/IMAGE:TAG" %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">Docker image proxy</span></h1>
+<p class="muted">Caching proxy for container images from <code>{{ source }}</code>. Layers up to
+{{ (max_file_bytes / 1048576) | round | int }} MiB are kept here after the first pull; bigger ones are a redirect to the
+registry's own download host. Docker checks every layer against its SHA-256 digest, wherever it comes from. Pulling
+only: images can't be pushed here.
+{% if allow %}This repository only mirrors {% for a in allow %}<code>{{ a }}</code>{% if not loop.last %}, {% endif %}{% endfor %}.{% endif %}</p>
+
+<h2>Pull through it</h2>
+<p class="muted">Put <code>{{ base }}/</code> in front of the image name{% if not hub %}, in place of <code>{{ source }}/</code>{% endif %}. The same works in a
+<code>Dockerfile</code>, a Compose file and with Podman:</p>
+{% filter code("sh") %}docker pull {{ base }}/{{ example }}{% endfilter %}
+{% if r.visibility != "public" %}
+<p class="muted">This repository is private: log in once, with any user name and an Alloy token
+(<a href="/account">Account page</a>) as the password.</p>
+{% filter code("sh") %}docker login {{ host }}{% endfilter %}
+{% endif %}
+
+<h2>Without changing image names</h2>
+<p class="muted">Podman, in <code>/etc/containers/registries.conf.d/alloy.conf</code>. If Alloy can't answer, it asks
+<code>{{ source }}</code> itself:</p>
+{% filter code("toml") %}[[registry]]
+location = "{{ source }}"
+
+[[registry.mirror]]
+location = "{{ base }}"{% endfilter %}
+<p class="muted">containerd (Kubernetes, nerdctl), in <code>/etc/containerd/certs.d/{{ source }}/hosts.toml</code>:</p>
+{% filter code("toml") %}server = "{{ upstream }}"
+
+[host."{{ public_url }}/v2/{{ r.name }}"]
+  capabilities = ["pull", "resolve"]
+  override_path = true{% endfilter %}
+{% if hub and not login %}<p class="muted small">This server pulls from Docker Hub without an account, which Docker Hub limits to
+100 pulls in 6 hours. Cached images don't count, and neither do checks for a new version.</p>{% endif %}
+
+<h2>Pulled so far</h2>
+<div class="panel"><table>
+  <tr><th>Image</th><th>Tags</th></tr>
+  {% for i in images %}<tr><td><strong>{{ i.name }}</strong></td>
+    <td>{% for t in i.tags %}<span class="pill">{{ t }}</span> {% endfor %}</td></tr>
+  {% else %}<tr><td colspan="2" class="muted">Nothing pulled through this repository yet.</td></tr>{% endfor %}
+</table></div>
+<p class="muted"><a href="/browse/{{ r.name | urlencode }}/">All cached files</a></p>
+{% endblock %}

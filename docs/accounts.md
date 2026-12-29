@@ -132,6 +132,7 @@ working when you lose access to the repository. Using it:
 | npm | `.npmrc`: `//alloy.tg11.org/npm/<repo>/:_authToken=alloy_...` |
 | cargo | `cargo login --registry <name>` |
 | NuGet, Chocolatey | the password of the source, with any user name |
+| Docker, Podman | `docker login alloy.tg11.org`, any user name, the token as the password |
 | Hugging Face | `HF_TOKEN` (Alloy doesn't pass its own tokens on to the Hub) |
 | Snaps, GitHub releases | `Authorization: Bearer alloy_...` |
 
@@ -144,6 +145,7 @@ What a package is called in the glob:
 | npm | with its scope: `@tg11/*` |
 | cargo, NuGet | the name in lower case |
 | Hugging Face, GitHub | `owner/name` in lower case |
+| Docker | the image name without the Alloy repository; Docker Hub's official images are `library/nginx` |
 
 Good to know:
 

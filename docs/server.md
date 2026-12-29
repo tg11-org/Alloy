@@ -134,7 +134,7 @@ local disk, is listed in `blobs/pending-upload`, and is uploaded on the next hou
 A queued file is never dropped from local disk before it is in the bucket. `alloy storage status` shows how many
 are waiting. With `s3_fallback = false`, a publish fails with 503 while the bucket is unreachable.
 
-The proxy caches (apt, Hugging Face, PyPI, GitHub, npm, Cargo, NuGet) stay on local disk.
+The proxy caches (apt, Hugging Face, PyPI, GitHub, npm, Cargo, NuGet, Docker) stay on local disk.
 
 ## Smaller updates (patches between versions)
 
