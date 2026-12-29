@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}Maven / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+{% set url = public_url ~ "/maven/" ~ r.name ~ "/" %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">Maven proxy</span></h1>
+<p class="muted">Caching proxy for the Maven repository at <code>{{ upstream }}</code>, for Maven, Gradle and other JVM build
+tools. Released files are kept here after the first download; <code>maven-metadata.xml</code> and snapshots are refreshed
+every few minutes, and served from the cache if the upstream is down. Files over
+{{ (max_file_bytes / 1048576) | round | int }} MiB are a redirect to the upstream.</p>
+
+<h2>Maven</h2>
+{% if central %}
+<p class="muted">In <code>~/.m2/settings.xml</code>. Everything Maven would get from Maven Central, plugins too, then comes
+through Alloy, and no <code>pom.xml</code> has to change:</p>
+{% filter code("xml") %}<settings>
+  <mirrors>
+    <mirror>
+      <id>alloy</id>
+      <mirrorOf>central</mirrorOf>
+      <url>{{ url }}</url>
+    </mirror>
+  </mirrors>{% if needs_token %}
+  <servers>
+    <server>
+      <id>alloy</id>
+      <username>token</username>
+      <password>alloy_YOUR_TOKEN</password>
+    </server>
+  </servers>{% endif %}
+</settings>{% endfilter %}
+{% else %}
+<p class="muted">In <code>pom.xml</code>, instead of the repository's own address:</p>
+{% filter code("xml") %}<repositories>
+  <repository>
+    <id>{{ r.name }}</id>
+    <url>{{ url }}</url>
+  </repository>
+</repositories>{% endfilter %}
+{% if needs_token %}<p class="muted">And in <code>~/.m2/settings.xml</code>:</p>
+{% filter code("xml") %}<settings>
+  <servers>
+    <server>
+      <id>{{ r.name }}</id>
+      <username>token</username>
+      <password>alloy_YOUR_TOKEN</password>
+    </server>
+  </servers>
+</settings>{% endfilter %}{% endif %}
+{% endif %}
+
+<h2>Gradle</h2>
+<p class="muted">In <code>settings.gradle.kts</code>{% if central %}, where it says <code>mavenCentral()</code>{% endif %}:</p>
+{% filter code("kotlin") %}dependencyResolutionManagement {
+    repositories {
+        maven("{{ url }}"){% if needs_token %} {
+            credentials {
+                username = "token"
+                password = providers.gradleProperty("alloyToken").get()
+            }
+        }{% endif %}
+    }
+}{% endfilter %}
+{% if needs_token %}<p class="muted">This repository is private. Make a token on the <a href="/account">Account page</a> and,
+for Gradle, put <code>alloyToken=alloy_YOUR_TOKEN</code> in <code>~/.gradle/gradle.properties</code>.</p>{% endif %}
+<p class="muted">Gradle plugins come from the Gradle Plugin Portal, another repository: they go in
+<code>pluginManagement { repositories { ... } }</code>, and need a proxy of <code>https://plugins.gradle.org/m2</code>.</p>
+
+<h2>Cached so far</h2>
+<div class="panel"><table>
+  <tr><th>Artifact</th><th>Versions</th><th>Size</th></tr>
+  {% for a in artifacts %}<tr><td><strong>{{ a.name }}</strong></td><td>{{ a.versions | join(", ") }}</td><td class="muted">{{ a.size | filesize }}</td></tr>
+  {% else %}<tr><td colspan="3" class="muted">Nothing downloaded through this repository yet.</td></tr>{% endfor %}
+</table></div>
+<p class="muted"><a href="/browse/{{ r.name | urlencode }}/">All cached files</a></p>
+{% endblock %}

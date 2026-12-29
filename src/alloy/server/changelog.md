@@ -1,4 +1,4 @@
-## 0.25.0 — 2026-12-29
+## 0.28.0 — 2026-12-29
 
 **Linux ISOs.** `/iso/<repo>/ubuntu/desktop/latest.iso` is the newest Ubuntu desktop image; Debian, Fedora, Arch, Linux Mint
 and Alpine work the same way, and `?release=24.04` or `?arch=arm64` narrow it down. The newest image is found by version
@@ -7,6 +7,30 @@ against the distribution's SHA-256 before the download completes, keeps a copy f
 interrupted downloads continue. Images have a disk limit of their own (`[iso]`, 20 GiB by default), so they never push
 out cached packages; what doesn't fit is a redirect to the distribution. Create one with
 `alloy repo create iso --type proxy --format iso`. See the "Linux ISOs" guide. No schema change.
+
+## 0.27.0 — 2026-12-29
+
+**Go modules.** `go env -w GOPROXY=https://alloy.tg11.org/go/<repo>,direct` and go gets its modules through Alloy, which
+keeps each version after the first download. `go.mod` and `go.sum` stay the same. Go's checksum database is reachable
+through the same address, so a machine that only reaches Alloy can still check new modules, and Go toolchains download
+through it too.
+
+**Maven and Gradle.** A Maven proxy at `/maven/<repo>/` caches Maven Central, the Gradle Plugin Portal or any other Maven
+repository. Maven needs one `<mirror>` in `settings.xml`, Gradle one `maven(...)` line. Files are checked against the
+upstream's SHA-1 before they are kept, version lists always fit their checksums, and what is cached keeps working while
+the upstream is down or limits requests.
+
+Both are proxies only: publishing your own Go modules or Maven artifacts to Alloy is not possible yet. Each repository's
+page shows the settings to copy. No schema change; `alloyctl` is unaffected.
+
+## 0.26.0 — 2026-12-29
+
+**Docker images.** `docker pull alloy.tg11.org/<repo>/<image>` now pulls through Alloy from Docker Hub, ghcr.io or any other
+registry, and Alloy keeps the layers. The next pull is quick, works while the upstream is down, and doesn't count
+against Docker Hub's pull limit; neither do checks for a new version. It works with Docker, Podman and containerd,
+and private repositories take `docker login` with an Alloy token. Layers over 512 MiB go to the client straight from the upstream.
+All Docker repositories together keep at most 20 GiB (`[docker] max_cache_bytes`). Images can't be pushed to Alloy.
+Make a repository with `alloy repo create docker-hub --type proxy --format docker`. No schema change.
 
 ## 0.24.0 — 2026-12-28
 

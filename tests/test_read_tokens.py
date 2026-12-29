@@ -67,7 +67,8 @@ def test_names_in_paths():
 # --- every format ------------------------------------------------------------------------------
 
 NAMES = {"raw": "demo-raw", "python": "demo-pkg", "js": "demo-pkg", "crates": "demo-crate", "win": "demo.tool",
-         "huggingface": "org/tiny", "snapcraft": "librepcb", "ubuntu": "hello", "github": "example-org/tool"}
+         "huggingface": "org/tiny", "snapcraft": "librepcb", "ubuntu": "hello", "github": "example-org/tool",
+         "golang": "example.com/example-org/tool", "central": "org.example/demo"}
 # Lists and entry points: a token for other packages gets them too, without the names it may not read.
 OPEN = {"/pypi/python/simple/", "/npm/js/-/v1/search?text=demo", "/cargo/crates/config.json",
         "/cargo/crates/api/v1/crates?q=demo", "/nuget/win/v3/index.json", "/apt/ubuntu/dists/noble/InRelease"}
@@ -99,7 +100,7 @@ def test_every_format(every, name):  # noqa: F811
 
 
 @pytest.mark.parametrize("page", ["/pypi/python/", "/npm/js/", "/cargo/crates/", "/nuget/win/", "/github/github/",
-                                  "/snap/snapcraft/", "/hf/huggingface/", "/apt/ubuntu/"])
+                                  "/snap/snapcraft/", "/hf/huggingface/", "/apt/ubuntu/", "/go/golang/", "/maven/central/"])
 def test_pages_list_everything_so_need_whole_access(every, page):  # noqa: F811
     set_visibility(every, "private", *NAMES)
     assert every.guest.get(page, headers=bearer(server_token(every, "read:demo-*"))).status_code == 404

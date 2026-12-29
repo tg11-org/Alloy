@@ -21,6 +21,7 @@
 | GET | `/apt/<repo>/`, `/apt/<repo>/dists/...`, `/apt/<repo>/pool/...`, `/apt/keys/alloy.asc`, `/apt/<ppa repo>/key.asc` | public |
 | GET | `/snap/<repo>/`, `/snap/<repo>/info/<name>`, `/snap/<repo>/resolve/<name>`, `/snap/<repo>/download/<id>_<rev>.snap`, `/snap/<repo>/assertions/<sha3-384>.assert` | public |
 | GET | `/github/<repo>/`, `/github/<repo>/<owner>/<name>/releases/download/<tag>/<asset>`, `.../releases/latest/download/<asset>`, `.../archive/refs/tags/<tag>.zip\|.tar.gz`, `/github/<repo>/api/repos/<owner>/<name>/releases[/latest\|/tags/<tag>]` | public |
+| GET | `/docker/<repo>/`, `/v2/`, `/v2/token`, `/v2/<repo>/<image>/manifests/<tag or digest>`, `/v2/<repo>/<image>/blobs/<digest>`, `/v2/<repo>/<image>/tags/list` (Docker registry API, pulls only) | public (private repositories: token) |
 | GET | `/iso/<repo>/`, `/iso/<repo>/<distribution>/<edition>/latest.iso`, `.../latest.json`, `.../latest.iso.sha256` (`?release=`, `?arch=`), `/iso/<repo>/<distribution>/<file>[.sha256]` | public (private repositories: token) |
 | GET | `/npm/<repo>/<name>`, `/npm/<repo>/<name>/<version or tag>`, `/npm/<repo>/<name>/-/<file>.tgz`, `/npm/<repo>/-/ping`, `/npm/<repo>/-/v1/search`, `/npm/<repo>/-/package/<name>/dist-tags` | public (private repositories: token) |
 | PUT | `/npm/<repo>/<name>` (npm publish, npm deprecate), `/npm/<repo>/-/package/<name>/dist-tags/<tag>`, `/npm/<repo>/-/user/org.couchdb.user:<name>` (npm login) | token |
@@ -32,6 +33,8 @@
 | GET | `/nuget/<repo>/v3/index.json` (NuGet V3: `v3/flat/`, `v3/registration/`, `v3/search`, `v3/autocomplete`, `v3/vulnerabilities/`), `/nuget/<repo>/v2/` (OData: `Packages()`, `Search()`, `FindPackagesById()`, `package/<id>/<version>`) | public (private repositories: token as Basic password) |
 | PUT | `/nuget/<repo>/v2/package`, `/nuget/<repo>/v2/` (dotnet nuget push, choco push); the token goes in `X-NuGet-ApiKey` | `publish:` |
 | DELETE, POST | `/nuget/<repo>/v2/package/<id>/<version>` (unlist, list again) | `publish:` |
+| GET | `/go/<repo>/<module>/@v/list`, `.../@v/<version>.info`, `.mod`, `.zip`, `.../@latest`, `/go/<repo>/sumdb/sum.golang.org/...` | public (private repositories: token as Basic password) |
+| GET | `/maven/<repo>/<group/as/dirs>/<artifact>/<version>/<file>`, `.../<artifact>/maven-metadata.xml` | public (private repositories: token as Basic password) |
 | DELETE | `/v1/nuget/<repo>/packages/<id>/versions/<version>` | `delete:` |
 | GET, HEAD | `/hf/<repo>/api/models/...`, `/hf/<repo>/<org>/<model>/resolve/<rev>/<file>` (Hub API subset) | public |
 | GET | `/pypi/<repo>/simple/`, `/pypi/<repo>/simple/<project>/` (PEP 503 / 691), `/pypi/<repo>/packages/...`, `/pypi/<repo>/files/...` | public |
