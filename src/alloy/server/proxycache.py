@@ -1,7 +1,7 @@
 """Shared plumbing for pull-through caches: the proxy_cache table, files under cache/<format>/<repo>/,
 an httpx client, and a streamed download that fills the cache as it goes.
 
-Used by the GitHub Releases, npm, Cargo and NuGet proxies. Cached files are pruned with the apt/hf/pypi ones
+Used by the GitHub Releases, npm, Cargo, NuGet and Docker proxies. Cached files are pruned with the apt/hf/pypi ones
 (`[proxy] max_cache_bytes`, `unused_days`, `alloy cache prune`), since apt.cached_path() finds them at
 cache/<format>/<repo>/<key>.
 """

@@ -51,6 +51,10 @@ from one URL.
 `dotnet` and Visual Studio, V2 for Chocolatey. A proxy caches nuget.org or the Chocolatey Community Repository, hosted
 repositories take `dotnet nuget push` and `choco push`, and a group serves them from one URL.
 
+**Docker images** ([docs/docker.md](docs/docker.md)): `docker pull alloy.tg11.org/<repo>/<image>` pulls through Alloy from
+Docker Hub, ghcr.io or another registry and keeps the layers, so the next pull is quick and doesn't count against Docker
+Hub's limit. Works with Docker, Podman and containerd. Pulling only.
+
 **GitHub Releases** ([docs/github.md](docs/github.md)): swap `https://github.com` for
 `https://alloy.tg11.org/github/<repo>` in a release download URL. Assets are cached after the first download, once they
 match the SHA-256 digest GitHub publishes; `releases/latest/download/...`, tag source archives and the release JSON
@@ -69,8 +73,6 @@ visibility, the groundwork for personal hosted and proxy repositories.
 timestamp freshness), Changelog (`src/alloy/server/changelog.md`) and a Support form. Support messages stay on the
 server: `alloy support list` and `alloy support close <id>`. Contact addresses and the operator name are
 `[server]` settings in `alloy.toml`.
-
-The Windows feed, container images and chunk dedup come next.
 
 ## Install
 

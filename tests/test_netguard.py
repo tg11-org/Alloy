@@ -18,6 +18,7 @@ from alloy.server import netguard
 from alloy.server.app import create_app
 from alloy.server.apt import AptProxy
 from alloy.server.cargo import CargoProxy
+from alloy.server.docker import DockerProxy
 from alloy.server.github import GithubProxy
 from alloy.server.hf import HfProxy
 from alloy.server.netguard import AllowList, GuardedBackend, is_internal
@@ -164,7 +165,7 @@ def test_ways_to_write_loopback(host):
     assert inner.calls == []
 
 
-PROXIES = {"apt": AptProxy, "hf": HfProxy, "pypi": PypiProxy, "github": GithubProxy, "npm": NpmProxy, "cargo": CargoProxy,
+PROXIES = {"apt": AptProxy, "hf": HfProxy, "pypi": PypiProxy, "github": GithubProxy, "npm": NpmProxy, "cargo": CargoProxy, "docker": DockerProxy,
            "snap": lambda repo: SnapProxy(repo, None)}
 
 

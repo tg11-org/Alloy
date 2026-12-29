@@ -21,6 +21,7 @@
 | GET | `/apt/<repo>/`, `/apt/<repo>/dists/...`, `/apt/<repo>/pool/...`, `/apt/keys/alloy.asc`, `/apt/<ppa repo>/key.asc` | public |
 | GET | `/snap/<repo>/`, `/snap/<repo>/info/<name>`, `/snap/<repo>/resolve/<name>`, `/snap/<repo>/download/<id>_<rev>.snap`, `/snap/<repo>/assertions/<sha3-384>.assert` | public |
 | GET | `/github/<repo>/`, `/github/<repo>/<owner>/<name>/releases/download/<tag>/<asset>`, `.../releases/latest/download/<asset>`, `.../archive/refs/tags/<tag>.zip\|.tar.gz`, `/github/<repo>/api/repos/<owner>/<name>/releases[/latest\|/tags/<tag>]` | public |
+| GET | `/docker/<repo>/`, `/v2/`, `/v2/token`, `/v2/<repo>/<image>/manifests/<tag or digest>`, `/v2/<repo>/<image>/blobs/<digest>`, `/v2/<repo>/<image>/tags/list` (Docker registry API, pulls only) | public (private repositories: token) |
 | GET | `/npm/<repo>/<name>`, `/npm/<repo>/<name>/<version or tag>`, `/npm/<repo>/<name>/-/<file>.tgz`, `/npm/<repo>/-/ping`, `/npm/<repo>/-/v1/search`, `/npm/<repo>/-/package/<name>/dist-tags` | public (private repositories: token) |
 | PUT | `/npm/<repo>/<name>` (npm publish, npm deprecate), `/npm/<repo>/-/package/<name>/dist-tags/<tag>`, `/npm/<repo>/-/user/org.couchdb.user:<name>` (npm login) | token |
 | DELETE | `/npm/<repo>/-/package/<name>/dist-tags/<tag>`, `/v1/npm/<repo>/packages/<name>/versions/<version>` | token |

@@ -27,11 +27,13 @@ REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt"), ("proxy", 
               ("hosted", "pypi"), ("proxy", "pypi"), ("group", "pypi"), ("proxy", "snap"),
               ("proxy", "github"), ("hosted", "npm"), ("proxy", "npm"), ("group", "npm"),
               ("hosted", "cargo"), ("proxy", "cargo"), ("group", "cargo"),
-              ("hosted", "nuget"), ("proxy", "nuget"), ("group", "nuget")}
+              ("hosted", "nuget"), ("proxy", "nuget"), ("group", "nuget"),
+              ("proxy", "docker")}
 # Where a new proxy repository points when no --upstream is given.
 DEFAULT_UPSTREAMS = {"hf": "https://huggingface.co", "pypi": "https://pypi.org/simple", "snap": "https://api.snapcraft.io",
                      "github": "https://github.com", "npm": "https://registry.npmjs.org",
-                     "cargo": "https://index.crates.io", "nuget": "https://api.nuget.org/v3/index.json"}
+                     "cargo": "https://index.crates.io", "nuget": "https://api.nuget.org/v3/index.json",
+                     "docker": "https://registry-1.docker.io"}
 
 
 class AlloyError(Exception):
