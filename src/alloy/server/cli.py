@@ -384,6 +384,9 @@ def cmd_repo_create(args):
     if args.format == "docker":
         host = config_mod.load(args.config).public_url.partition("://")[2]
         print(f"  docker pull {host}/{args.name}/<image>:<tag>")
+        if args.type == "hosted":
+            print(f"  docker login {host}   (any user name, an Alloy token as the password)")
+            print(f"  docker push {host}/{args.name}/<image>:<tag>")
     if args.format == "github":
         cfg = config_mod.load(args.config)
         print(f"  {cfg.public_url}/github/{args.name}/<owner>/<project>/releases/download/<tag>/<asset>")
@@ -973,6 +976,34 @@ def cmd_cargo(args):
         print(f"removed {args.crate} {args.version} from {args.repo}")
 
 
+def cmd_docker(args):
+    from .auth import Principal
+
+    repo = _repo(args)
+    r = _repo_row(repo.db.connect(), args.repo)
+    if r["format"] != "docker" or r["type"] != "hosted":
+        sys.exit(f"{args.repo} is not a hosted Docker repository")
+    if args.sub == "list":
+        for i in repo.docker.images(r["id"]):
+            for t in i["tags"]:
+                print(f"{i['name'] + ':' + t['tag']:50} {t['size'] / 1024**2:9.1f} MiB  {t['updated'][:10]}  {t['digest']}")
+            if not i["tags"]:
+                print(f"{i['name']:50} no tags, {i['size'] / 1024**2:.1f} MiB")
+    elif args.sub == "remove":
+        image, at, ref = args.image.partition("@")
+        if not at:
+            image, _, ref = args.image.rpartition(":")
+        if not image or not ref:
+            sys.exit("name one tag (app:1.0) or digest (app@sha256:...)")
+        repo.docker.remove(Principal(0, "cli", ["admin"]), args.repo, image, ref)
+        print(f"removed {args.image} from {args.repo}")
+    elif args.sub == "prune":
+        gone = repo.docker.prune(args.repo, args.days, args.dry_run)
+        for g in gone:
+            print(("would remove " if args.dry_run else "removed ") + g)
+        print(f"{len(gone)} manifests without a tag for {args.days:g} days")
+
+
 def cmd_nuget(args):
     from .auth import Principal
 
@@ -1180,7 +1211,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm", "cargo", "nuget", "docker", "go", "maven", "iso"),
                    help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index); snap = Snap Store proxy;"
                         " github = GitHub Releases proxy; npm = npm registry; cargo = Rust crates;"
-                        " nuget = NuGet and Chocolatey packages; docker = container image proxy;"
+                        " nuget = NuGet and Chocolatey packages; docker = container images;"
                         " go = Go module proxy; maven = Maven repository proxy (Maven, Gradle);"
                         " iso = Linux install images")
     p.add_argument("--upstream", help="proxy: upstream base URL, or ppa:OWNER/NAME for a Launchpad PPA (apt)")
@@ -1405,6 +1436,19 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("crate")
     p.add_argument("version")
     p.set_defaults(fn=cmd_cargo)
+    docker = sub.add_parser("docker", help="hosted Docker image repositories").add_subparsers(dest="sub", required=True)
+    p = docker.add_parser("list")
+    p.add_argument("repo")
+    p.set_defaults(fn=cmd_docker)
+    p = docker.add_parser("remove", help="delete a tag, or an image and all its tags by digest")
+    p.add_argument("repo")
+    p.add_argument("image", help="app:1.0 or app@sha256:...")
+    p.set_defaults(fn=cmd_docker)
+    p = docker.add_parser("prune", help="delete images that have had no tag for a while (what `latest` used to be)")
+    p.add_argument("repo")
+    p.add_argument("--days", type=float, default=30)
+    p.add_argument("--dry-run", action="store_true", help="only show what would go")
+    p.set_defaults(fn=cmd_docker)
     nuget = sub.add_parser("nuget", help="hosted NuGet and Chocolatey repositories").add_subparsers(
         dest="sub", required=True)
     p = nuget.add_parser("list")

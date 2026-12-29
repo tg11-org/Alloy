@@ -3,7 +3,8 @@
 Off until `[ratelimit] enabled = true`. Three kinds of request, each with its own bucket:
 
 * reads (GET, HEAD): `requests_per_minute` per client IP, or `token_requests_per_minute` per valid token;
-* writes (POST, PUT, PATCH, DELETE): `writes_per_minute` per IP or token;
+* writes (POST, PUT, PATCH, DELETE): `writes_per_minute` per IP or token; `docker push` with a valid token gets the
+  token's read limit instead, in a bucket of its own;
 * sign-in and support (`/auth/login`, `/auth/callback`, `POST /support`, `POST /v1/cli/login`):
   `signin_per_minute` per IP, so nobody can flood the identity provider or the support inbox.
 
@@ -141,6 +142,9 @@ class RateLimiter:
                 return 0.0
             if tid is not None:
                 who, rate, burst = f"token:{tid}", c.token_requests_per_minute, max(c.burst, c.token_requests_per_minute / 2)
+        if method in WRITE_METHODS and tok and tid is not None and path.startswith("/v2/"):
+            # docker push needs three or more requests per layer, and gives up on a 429.
+            return self.buckets.take("d" + who, rate, burst)
         if method in WRITE_METHODS:
             return self.buckets.take("w" + who, c.writes_per_minute, max(1, c.writes_per_minute))
         if path.startswith(BUILD_PREFIXES):

@@ -90,6 +90,8 @@ max_file_bytes = 536870912        # 512 MiB
 # max_cache_bytes covers all Docker repositories together and is enforced after every pull. See docs/docker.md.
 max_file_bytes = 536870912        # 512 MiB
 max_cache_bytes = 21474836480     # 20 GiB, part of [proxy] max_cache_bytes
+# Hosted repositories: pushes are refused while less than this is free on the disk.
+min_free_bytes = 5368709120       # 5 GiB
 
 [iso]
 # Linux ISO proxies. These limits are for all of them together, apart from [proxy] max_cache_bytes. An image that doesn't

@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block title %}docker / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+{% set base = host ~ "/" ~ r.name %}
+{% set first = images[0].name ~ ":" ~ images[0].tags[0].tag if images and images[0].tags else "my-app:1.0" %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">docker hosted</span></h1>
+<p class="muted">Hosted Docker repository: container images pushed to Alloy. Works with Docker, Podman, containerd and other
+tools that speak the registry protocol.</p>
+
+<h2>Pull</h2>
+{% if r.visibility != "public" %}
+<p class="muted">This repository is private: log in once, with any user name and an Alloy token
+(<a href="/account">Account page</a>) as the password.</p>
+{% filter code("sh") %}docker login {{ host }}
+docker pull {{ base }}/{{ first }}{% endfilter %}
+{% else %}
+{% filter code("sh") %}docker pull {{ base }}/{{ first }}{% endfilter %}
+{% endif %}
+
+<h2>Push</h2>
+<p class="muted">With an Alloy token that may publish the image (<a href="/account">Account page</a>, or <code>alloy token create</code>) as the password:</p>
+{% filter code("sh") %}docker login {{ host }}
+docker tag my-app:1.0 {{ base }}/my-app:1.0
+docker push {{ base }}/my-app:1.0{% endfilter %}
+<p class="muted small">Docker and Podman send each layer as one request. If this server is behind Cloudflare, layers over 100 MB
+(compressed) are refused with "413 Payload Too Large"; {% if docs_url %}<a href="{{ docs_url }}" rel="noopener">the documentation</a>'s{% else %}the{% endif %} Docker page shows how to push those in pieces.
+A layer may have at most {{ max_bytes | filesize }}.</p>
+
+<h2>Images</h2>
+<div class="panel"><table>
+  <tr><th>Image</th><th>Size</th><th>Pushed</th><th>Digest</th></tr>
+  {% for i in images %}{% for t in i.tags %}<tr><td><strong>{{ i.name }}</strong>:{{ t.tag }}</td>
+    <td class="muted">{{ t.size | filesize }}</td><td class="muted">{{ t.updated[:10] }}</td>
+    <td class="hash" title="{{ t.digest }}">{{ t.digest[:19] }}…</td></tr>
+  {% else %}<tr><td><strong>{{ i.name }}</strong></td><td class="muted">{{ i.size | filesize }}</td><td colspan="2" class="muted">no tags</td></tr>{% endfor %}
+  {% else %}<tr><td colspan="4" class="muted">Nothing pushed yet.</td></tr>{% endfor %}
+</table></div>
+<p class="muted small">The size counts every platform of an image, and layers that images share count for each of them.</p>
+{% endblock %}

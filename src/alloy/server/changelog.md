@@ -1,3 +1,16 @@
+## 0.29.0 — 2026-12-30
+
+**Your own Docker images.** `docker push alloy.tg11.org/<repo>/<image>:<tag>` stores an image on Alloy, and `docker pull` gets it
+back. Docker, Podman, skopeo, crane and regctl all work, multi-platform images and signatures (the registry's referrers
+list) included. Pushing needs `docker login` with a token that may publish the image; private repositories stay private.
+Layers go to the same storage as every other package, S3 or R2 included, and equal ones are stored once.
+
+Through Cloudflare a single request may have at most 100 MB, and Docker and Podman send each layer as one request, so bigger layers
+need `regctl`, which sends them in pieces. The "Docker images" guide shows how.
+
+Create a repository with `alloy repo create images --type hosted --format docker`. `alloy docker list`, `remove` and `prune`
+manage what is in it. New setting: `[docker] min_free_bytes`. The database gets four new tables (schema 14).
+
 ## 0.28.0 — 2026-12-29
 
 **Linux ISOs.** `/iso/<repo>/ubuntu/desktop/latest.iso` is the newest Ubuntu desktop image; Debian, Fedora, Arch, Linux Mint

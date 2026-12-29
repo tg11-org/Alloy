@@ -10,6 +10,7 @@ from alloy.server.cachecontrol import make_private
 
 import test_apt
 import test_cargo
+import test_docker_hosted
 import test_github
 import test_go
 import test_hf
@@ -50,6 +51,7 @@ def every(env):
     make("js", "hosted", "npm")
     make("crates", "hosted", "cargo")
     make("win", "hosted", "nuget")
+    make("images", "hosted", "docker")
     make("ubuntu", "proxy", "apt", config={"upstream": "https://archive.example/ubuntu"})
     make("huggingface", "proxy", "hf", config={"upstream": "https://hub.example"})
     make("snapcraft", "proxy", "snap", config={"upstream": "https://snap.example"})
@@ -71,6 +73,7 @@ def every(env):
     assert env.guest.put("/npm/js/demo-pkg", json=test_npm.publish_doc(), headers=test_npm.bearer(t)).status_code == 200
     assert env.guest.put(test_cargo.NEW, content=test_cargo.body(), headers=test_cargo.tok(t)).status_code == 200
     assert test_nuget.push(env, token=t).status_code == 201
+    test_docker_hosted.push(env.guest, t, name="images/team/demo")
     return env
 
 
@@ -120,6 +123,9 @@ CONTENT = [
     ("golang", f"/go/golang/{test_go.MOD}/@v/v1.1.0.zip", PUBLIC_YEAR),
     ("central", f"/maven/central/{test_maven.DIR}/maven-metadata.xml", "public, no-cache"),
     ("central", f"/maven/central/{test_maven.JAR}", PUBLIC_YEAR),
+    ("images", "/v2/images/team/demo/manifests/1.0", "public, no-cache"),
+    ("images", "/v2/images/team/demo/tags/list", None),
+    ("images", f"/v2/images/team/demo/blobs/{test_docker_hosted.sha(test_docker_hosted.LAYER)}", PUBLIC_YEAR),
 ]
 
 
@@ -135,7 +141,7 @@ def test_private_content_is_never_public(every, name):
         for method in ("GET", "HEAD"):
             r = every.guest.request(method, path)
             assert r.status_code in (401, 404) and r.headers["cache-control"] == "no-store", path
-    who = every.guest if name in ("raw", "python", "js", "crates", "win") else every.admin_web
+    who = every.guest if name in ("raw", "python", "js", "crates", "win", "images") else every.admin_web
     h = {"Authorization": f"Bearer {every.admin}"} if who is every.guest else {}
     for path, cc in paths:
         for method in ("GET", "HEAD"):

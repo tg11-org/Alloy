@@ -165,6 +165,7 @@ class Config:
     # Docker proxy: layers up to this size are cached; bigger ones redirect to the upstream registry's download host.
     docker_max_file_bytes: int = 512 * 1024**2
     docker_max_cache_bytes: int = 20 * 1024**3   # all Docker repositories together, within proxy_max_cache_bytes
+    docker_min_free_bytes: int = 5 * 1024**3     # hosted: refuse pushes when less than this is free on the disk
     # Read-only export tree of public releases for rsync/SFTP (off while export_dir is unset).
     export_dir: Path | None = None
     export_repositories: list[str] = field(default_factory=list)
@@ -274,7 +275,7 @@ def from_dict(raw: dict) -> Config:
     if "max_file_bytes" in maven:
         cfg.maven_max_file_bytes = int(maven["max_file_bytes"])
     docker = raw.get("docker", {})
-    for k in ("max_file_bytes", "max_cache_bytes"):
+    for k in ("max_file_bytes", "max_cache_bytes", "min_free_bytes"):
         if k in docker:
             setattr(cfg, "docker_" + k, int(docker[k]))
     for k in IsoConfig.__dataclass_fields__:
