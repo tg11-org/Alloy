@@ -11,7 +11,9 @@ from alloy.server.cachecontrol import make_private
 import test_apt
 import test_cargo
 import test_github
+import test_go
 import test_hf
+import test_maven
 import test_npm
 import test_nuget
 import test_pypi
@@ -29,6 +31,7 @@ def every(env):
     ups = {"hub.example": test_hf.Hub(), "cdn.example": None, "gh.example": test_github.GitHub()}
     ups["cdn.example"] = ups["hub.example"]
     ups["api.example"] = ups["objects.example"] = ups["gh.example"]
+    ups["go.example"], ups["maven.example"] = test_go.Upstream(), test_maven.Upstream()
     snap_up, apt_up = test_snap.Store(), test_apt.Upstream()
 
     def handler(request):
@@ -51,6 +54,8 @@ def every(env):
     make("huggingface", "proxy", "hf", config={"upstream": "https://hub.example"})
     make("snapcraft", "proxy", "snap", config={"upstream": "https://snap.example"})
     make("github", "proxy", "github", config={"upstream": "https://gh.example", "api_upstream": "https://api.example"})
+    make("golang", "proxy", "go", config={"upstream": "https://go.example"})
+    make("central", "proxy", "maven", config={"upstream": "https://maven.example/m2"})
     env.repo.apt.generate_key("Alloy test")
     env.app = create_app(env.cfg, env.repo, resign_interval=0, upstream_transport=httpx.MockTransport(handler),
                          oidc_transport=httpx.MockTransport(env.idp.handler))
@@ -110,6 +115,11 @@ CONTENT = [
     ("github", GH + "/releases/download/v1.0/huge.bin", None),
     ("github", GH + "/releases/latest/download/tool.zip", "public, max-age=60"),
     ("github", "/github/github/api/repos/Example-Org/tool/releases/latest", None),
+    ("golang", f"/go/golang/{test_go.MOD}/@v/list", "public, no-cache"),
+    ("golang", f"/go/golang/{test_go.MOD}/@v/v1.1.0.mod", PUBLIC_YEAR),
+    ("golang", f"/go/golang/{test_go.MOD}/@v/v1.1.0.zip", PUBLIC_YEAR),
+    ("central", f"/maven/central/{test_maven.DIR}/maven-metadata.xml", "public, no-cache"),
+    ("central", f"/maven/central/{test_maven.JAR}", PUBLIC_YEAR),
 ]
 
 

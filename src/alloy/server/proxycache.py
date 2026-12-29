@@ -1,7 +1,7 @@
 """Shared plumbing for pull-through caches: the proxy_cache table, files under cache/<format>/<repo>/,
 an httpx client, and a streamed download that fills the cache as it goes.
 
-Used by the GitHub Releases, npm, Cargo and NuGet proxies. Cached files are pruned with the apt/hf/pypi ones
+Used by the GitHub Releases, npm, Cargo, NuGet, Go and Maven proxies. Cached files are pruned with the apt/hf/pypi ones
 (`[proxy] max_cache_bytes`, `unused_days`, `alloy cache prune`), since apt.cached_path() finds them at
 cache/<format>/<repo>/<key>.
 """
@@ -11,14 +11,30 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
 import re
 import tempfile
 from pathlib import Path
 
 from .. import metadata as md
+from .apt import UpstreamError
+from .service import NotFound
+
+log = logging.getLogger("alloy.proxycache")
 
 SAFE_SEG = re.compile(r"^[A-Za-z0-9._+!~=@%-]+$")
+
+
+class UpstreamBusy(UpstreamError):
+    """The upstream limits our requests. 503, because build tools try that again and a 502 not."""
+    status = 503
+
+
+def refused(status: int) -> UpstreamError:
+    if status == 429:
+        return UpstreamBusy("the upstream is limiting Alloy's requests (HTTP 429); try again shortly")
+    return UpstreamError(f"upstream answered HTTP {status}")
 
 
 def safe_key(key: str) -> bool:
@@ -117,17 +133,19 @@ class CachedProxy:
             conn.execute("DELETE FROM proxy_cache WHERE repository_id=? AND path=?", (r["id"], key))
 
     async def tee(self, r, key: str, resp, ctype: str, max_bytes: int, want_sha256: str | None = None,
-                  want_digest: tuple[str, str] | None = None):
+                  want_digest: tuple[str, str] | None = None, keep_if: tuple[str, str] | None = None):
         """Stream resp to the client and into the cache. The file is kept only if the download finished,
         matched Content-Length (when sent), stayed under max_bytes and matched want_sha256 (when known).
         Its SHA-256 is kept in the cache row's etag column as "sha256:<hex>".
 
         want_digest, (algorithm, hex digest), is for clients that don't check the file themselves: the last piece is
-        held back until the digest matches, so a wrong file ends in a broken download instead of being used."""
+        held back until the digest matches, so a wrong file ends in a broken download instead of being used.
+        keep_if, the same pair, only decides whether the file is kept: the client still gets it."""
         fd, tmp = tempfile.mkstemp(dir=self.tmpdir())
         size = 0
         h = hashlib.sha256()
         strict = hashlib.new(want_digest[0]) if want_digest else None
+        weak = hashlib.new(keep_if[0]) if keep_if else None
         held = b""
         ok = False
         out = os.fdopen(fd, "wb")
@@ -141,6 +159,8 @@ class CachedProxy:
                     else:
                         out.write(chunk)
                         h.update(chunk)
+                        if weak is not None:
+                            weak.update(chunk)
                 if strict is not None:
                     strict.update(chunk)
                     chunk, held = held, chunk
@@ -155,6 +175,9 @@ class CachedProxy:
                 length = resp.headers.get("content-length")
                 digest = h.hexdigest()
                 ok = (length is None or int(length) == size) and (not want_sha256 or want_sha256 == digest)
+                if weak is not None and weak.hexdigest() != keep_if[1]:
+                    log.warning("%s/%s does not match the upstream's %s; not kept", r["name"], key, keep_if[0])
+                    ok = False
                 if ok:
                     self.store_file(r, key, tmp, size, "sha256:" + digest, ctype)
             if held:
@@ -165,3 +188,106 @@ class CachedProxy:
             await resp.aclose()
             if not ok and os.path.exists(tmp):
                 os.unlink(tmp)
+
+    # --- whole requests, for formats whose cache key is the path under /<format>/<repo>/ ----------
+
+    async def small(self, r, key: str, url: str, ttl: float | None, ctype: str,
+                    max_bytes: int = 32 * 1024**2) -> tuple[bytes, str]:
+        """(a small upstream document, cache note). Asked for again after ttl seconds (None: never changes), and
+        served stale while the upstream doesn't answer."""
+        import httpx
+
+        row = self.cached(r, key)
+
+        def load(note: str):
+            self.touch(r, key, row, fetched=(note == "revalidated"))
+            return self.local(r, key).read_bytes(), note
+
+        if row is not None and (ttl is None or self.age(row) < ttl):
+            return load("hit")
+        headers = {"If-None-Match": row["etag"]} if row is not None and row["etag"] else {}
+        client, body = self.client(), bytearray()
+        try:
+            resp = await client.send(client.build_request("GET", url, headers=headers), stream=True)
+            try:
+                if resp.status_code == 200:
+                    async for chunk in resp.aiter_bytes():
+                        body += chunk
+                        if len(body) > max_bytes:
+                            break
+                elif resp.status_code in (404, 410) and resp.headers.get("content-type", "").startswith("text/plain"):
+                    async for chunk in resp.aiter_bytes():
+                        body += chunk
+                        if len(body) > 2000:
+                            break
+            finally:
+                await resp.aclose()
+        except httpx.HTTPError as e:
+            if row is not None:
+                return load("stale")
+            raise UpstreamError(f"upstream unreachable: {e.__class__.__name__}") from None
+        if resp.status_code == 304 and row is not None:
+            return load("revalidated")
+        if resp.status_code in (404, 410):
+            why = bytes(body).decode("utf-8", "replace").strip().partition("\n")[0][:500]
+            raise NotFound(why or f"upstream has no {key}")
+        problem = refused(resp.status_code) if resp.status_code != 200 else \
+            UpstreamError(f"the upstream's {key} is too large") if len(body) > max_bytes else self.not_a_file(resp, key)
+        if problem:
+            if row is not None:
+                log.warning("%s/%s: %s; serving a stale copy", r["name"], key, problem)
+                return load("stale")
+            raise problem
+        self.store_bytes(r, key, bytes(body), resp.headers.get("etag"), ctype)
+        return bytes(body), "miss"
+
+    def not_a_file(self, resp, key: str) -> Exception | None:
+        """For subclasses: why a 200 answer isn't the file that was asked for."""
+        return None
+
+    async def file(self, r, key: str, url: str, ttl: float | None, ctype: str, max_file: int, cache_control: str,
+                   check=None):
+        """The response for a file that may be big: from the cache, or streamed through it. Files over max_file are
+        a redirect to the upstream. `await check(resp)` gives (more arguments for tee(), more response headers)."""
+        from fastapi.responses import FileResponse, Response, StreamingResponse
+        import httpx
+
+        row = self.cached(r, key)
+
+        def kept(note: str):
+            self.touch(r, key, row)
+            return FileResponse(self.local(r, key), media_type=ctype,
+                                headers={"X-Alloy-Cache": note, "Cache-Control": cache_control})
+
+        if row is not None and (ttl is None or self.age(row) < ttl):
+            return kept("hit")
+        client = self.client()
+        try:
+            resp = await client.send(client.build_request("GET", url), stream=True)
+        except httpx.HTTPError as e:
+            if row is not None:
+                return kept("stale")
+            raise UpstreamError(f"upstream unreachable: {e.__class__.__name__}") from None
+        problem = NotFound(f"upstream has no {key}") if resp.status_code in (404, 410) else \
+            refused(resp.status_code) if resp.status_code != 200 else self.not_a_file(resp, key)
+        if problem:
+            await resp.aclose()
+            if row is not None and not isinstance(problem, NotFound):
+                return kept("stale")
+            raise problem
+        length = resp.headers.get("content-length", "")
+        if length.isdigit() and int(length) > max_file:
+            await resp.aclose()
+            return Response(status_code=302, headers={"Location": url, "X-Alloy-Cache": "redirect"})
+        h = {"X-Alloy-Cache": "miss", "Cache-Control": cache_control}
+        if length.isdigit():
+            h["Content-Length"] = length
+        more = {}
+        if check is not None:
+            try:
+                more, extra = await check(resp)
+            except BaseException:
+                await resp.aclose()
+                raise
+            h |= extra
+        return StreamingResponse(self.tee(r, key, resp, ctype, max_file, **more), media_type=ctype, headers=h)

@@ -363,6 +363,12 @@ def cmd_repo_create(args):
         cfg = config_mod.load(args.config)
         print(f"  dotnet nuget add source {cfg.public_url}/nuget/{args.name}/v3/index.json --name {args.name}")
         print(f"  choco source add -n={args.name} -s={cfg.public_url}/nuget/{args.name}/v2/")
+    if args.format == "go":
+        cfg = config_mod.load(args.config)
+        print(f"  go env -w GOPROXY={cfg.public_url}/go/{args.name},direct")
+    if args.format == "maven":
+        cfg = config_mod.load(args.config)
+        print(f"  how to point Maven and Gradle at it: {cfg.public_url}/maven/{args.name}/")
     if args.format == "github":
         cfg = config_mod.load(args.config)
         print(f"  {cfg.public_url}/github/{args.name}/<owner>/<project>/releases/download/<tag>/<asset>")
@@ -1152,16 +1158,18 @@ def build_parser() -> argparse.ArgumentParser:
     p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
     p.add_argument("--type", default="hosted", choices=("hosted", "proxy", "group"))
-    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm", "cargo", "nuget"),
+    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm", "cargo", "nuget",
+                                                         "go", "maven"),
                    help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index); snap = Snap Store proxy;"
                         " github = GitHub Releases proxy; npm = npm registry; cargo = Rust crates;"
-                        " nuget = NuGet and Chocolatey packages")
+                        " nuget = NuGet and Chocolatey packages; go = Go module proxy;"
+                        " maven = Maven repository proxy (Maven, Gradle)")
     p.add_argument("--upstream", help="proxy: upstream base URL, or ppa:OWNER/NAME for a Launchpad PPA (apt)")
     p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
     p.add_argument("--origin")
     p.add_argument("--label")
     p.add_argument("--description")
-    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm/cargo/nuget proxy: cache files up to this size (default 512); bigger ones redirect upstream")
+    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm/cargo/nuget/go/maven proxy: cache files up to this size (default 512); bigger ones redirect upstream")
     p.add_argument("--files-upstream", help="pypi proxy: where the index's files live (default https://files.pythonhosted.org)")
     p.add_argument("--allow", action="append",
                    help="github proxy: only mirror these projects (OWNER/NAME, shell-style globs allowed); repeat")

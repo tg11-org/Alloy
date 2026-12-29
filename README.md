@@ -51,6 +51,12 @@ from one URL.
 `dotnet` and Visual Studio, V2 for Chocolatey. A proxy caches nuget.org or the Chocolatey Community Repository, hosted
 repositories take `dotnet nuget push` and `choco push`, and a group serves them from one URL.
 
+**Go modules** ([docs/go.md](docs/go.md)): a module proxy at `/go/<repo>` that caches proxy.golang.org and Go's checksum
+database. Set `GOPROXY` to it; `go.mod` and `go.sum` don't change.
+
+**Maven and Gradle** ([docs/maven.md](docs/maven.md)): `/maven/<repo>/` caches Maven Central, or another Maven repository
+such as the Gradle Plugin Portal.
+
 **GitHub Releases** ([docs/github.md](docs/github.md)): swap `https://github.com` for
 `https://alloy.tg11.org/github/<repo>` in a release download URL. Assets are cached after the first download, once they
 match the SHA-256 digest GitHub publishes; `releases/latest/download/...`, tag source archives and the release JSON
