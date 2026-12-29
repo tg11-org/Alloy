@@ -1,3 +1,3 @@
 """Alloy: one repository, every ecosystem."""
 
-__version__ = "0.26.0"
+__version__ = "0.27.0"

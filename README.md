@@ -51,6 +51,12 @@ from one URL.
 `dotnet` and Visual Studio, V2 for Chocolatey. A proxy caches nuget.org or the Chocolatey Community Repository, hosted
 repositories take `dotnet nuget push` and `choco push`, and a group serves them from one URL.
 
+**Go modules** ([docs/go.md](docs/go.md)): a module proxy at `/go/<repo>` that caches proxy.golang.org and Go's checksum
+database. Set `GOPROXY` to it; `go.mod` and `go.sum` don't change.
+
+**Maven and Gradle** ([docs/maven.md](docs/maven.md)): `/maven/<repo>/` caches Maven Central, or another Maven repository
+such as the Gradle Plugin Portal.
+
 **Docker images** ([docs/docker.md](docs/docker.md)): `docker pull alloy.tg11.org/<repo>/<image>` pulls through Alloy from
 Docker Hub, ghcr.io or another registry and keeps the layers, so the next pull is quick and doesn't count against Docker
 Hub's limit. Works with Docker, Podman and containerd. Pulling only.

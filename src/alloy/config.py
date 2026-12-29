@@ -148,6 +148,10 @@ class Config:
     cargo_max_file_bytes: int = 512 * 1024**2
     # NuGet proxy: .nupkg files up to this size are cached; bigger ones redirect to the upstream feed.
     nuget_max_file_bytes: int = 512 * 1024**2
+    # Go proxy: module zips up to this size are cached; bigger ones redirect to the upstream proxy.
+    go_max_file_bytes: int = 512 * 1024**2
+    # Maven proxy: files up to this size are cached; bigger ones redirect to the upstream repository.
+    maven_max_file_bytes: int = 512 * 1024**2
     # Docker proxy: layers up to this size are cached; bigger ones redirect to the upstream registry's download host.
     docker_max_file_bytes: int = 512 * 1024**2
     docker_max_cache_bytes: int = 20 * 1024**3   # all Docker repositories together, within proxy_max_cache_bytes
@@ -252,6 +256,12 @@ def from_dict(raw: dict) -> Config:
     nuget = raw.get("nuget", {})
     if "max_file_bytes" in nuget:
         cfg.nuget_max_file_bytes = int(nuget["max_file_bytes"])
+    go = raw.get("go", {})
+    if "max_file_bytes" in go:
+        cfg.go_max_file_bytes = int(go["max_file_bytes"])
+    maven = raw.get("maven", {})
+    if "max_file_bytes" in maven:
+        cfg.maven_max_file_bytes = int(maven["max_file_bytes"])
     docker = raw.get("docker", {})
     for k in ("max_file_bytes", "max_cache_bytes"):
         if k in docker:

@@ -1,3 +1,18 @@
+## 0.27.0 — 2026-12-29
+
+**Go modules.** `go env -w GOPROXY=https://alloy.tg11.org/go/<repo>,direct` and go gets its modules through Alloy, which
+keeps each version after the first download. `go.mod` and `go.sum` stay the same. Go's checksum database is reachable
+through the same address, so a machine that only reaches Alloy can still check new modules, and Go toolchains download
+through it too.
+
+**Maven and Gradle.** A Maven proxy at `/maven/<repo>/` caches Maven Central, the Gradle Plugin Portal or any other Maven
+repository. Maven needs one `<mirror>` in `settings.xml`, Gradle one `maven(...)` line. Files are checked against the
+upstream's SHA-1 before they are kept, version lists always fit their checksums, and what is cached keeps working while
+the upstream is down or limits requests.
+
+Both are proxies only: publishing your own Go modules or Maven artifacts to Alloy is not possible yet. Each repository's
+page shows the settings to copy. No schema change; `alloyctl` is unaffected.
+
 ## 0.26.0 — 2026-12-29
 
 **Docker images.** `docker pull alloy.tg11.org/<repo>/<image>` now pulls through Alloy from Docker Hub, ghcr.io or any other

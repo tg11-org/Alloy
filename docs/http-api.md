@@ -32,6 +32,8 @@
 | GET | `/nuget/<repo>/v3/index.json` (NuGet V3: `v3/flat/`, `v3/registration/`, `v3/search`, `v3/autocomplete`, `v3/vulnerabilities/`), `/nuget/<repo>/v2/` (OData: `Packages()`, `Search()`, `FindPackagesById()`, `package/<id>/<version>`) | public (private repositories: token as Basic password) |
 | PUT | `/nuget/<repo>/v2/package`, `/nuget/<repo>/v2/` (dotnet nuget push, choco push); the token goes in `X-NuGet-ApiKey` | `publish:` |
 | DELETE, POST | `/nuget/<repo>/v2/package/<id>/<version>` (unlist, list again) | `publish:` |
+| GET | `/go/<repo>/<module>/@v/list`, `.../@v/<version>.info`, `.mod`, `.zip`, `.../@latest`, `/go/<repo>/sumdb/sum.golang.org/...` | public (private repositories: token as Basic password) |
+| GET | `/maven/<repo>/<group/as/dirs>/<artifact>/<version>/<file>`, `.../<artifact>/maven-metadata.xml` | public (private repositories: token as Basic password) |
 | DELETE | `/v1/nuget/<repo>/packages/<id>/versions/<version>` | `delete:` |
 | GET, HEAD | `/hf/<repo>/api/models/...`, `/hf/<repo>/<org>/<model>/resolve/<rev>/<file>` (Hub API subset) | public |
 | GET | `/pypi/<repo>/simple/`, `/pypi/<repo>/simple/<project>/` (PEP 503 / 691), `/pypi/<repo>/packages/...`, `/pypi/<repo>/files/...` | public |

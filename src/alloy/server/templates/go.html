@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Go / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+{% set url = public_url ~ "/go/" ~ r.name %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">Go module proxy</span></h1>
+<p class="muted">Caching proxy for Go modules from <code>{{ upstream }}</code>. A module version is kept here after its first
+download; version lists are refreshed every few minutes, and served from the cache if the upstream is down. Modules over
+{{ (max_file_bytes / 1048576) | round | int }} MiB are a redirect to the upstream.</p>
+
+<h2>Use it</h2>
+{% filter code("sh") %}go env -w GOPROXY={{ url }},direct{% endfilter %}
+<p class="muted"><code>go.mod</code> and <code>go.sum</code> stay as they are. go checks every module against
+<code>go.sum</code>, and new ones against Go's checksum database (<code>sum.golang.org</code>), which it also reaches
+through this address. Nothing here can change what you build.</p>
+<p class="muted">With <code>,direct</code>, as in go's own default, go fetches a module that the proxy doesn't have from its
+source repository. Leave it out on a machine that can only reach {{ site_name }}. List your private modules in
+<code>GOPRIVATE</code> (<code>go env -w GOPRIVATE=github.com/my-org/*</code>), or their names are sent here and to the
+upstream.</p>
+{% if needs_token %}
+<p class="muted">This repository is private, so go needs an Alloy token (<a href="/account">Account page</a>), in
+<code>~/.netrc</code> (<code>%USERPROFILE%\_netrc</code> on Windows):</p>
+{% filter code("conf") %}machine {{ public_url | replace("https://", "") | replace("http://", "") }} login token password alloy_YOUR_TOKEN{% endfilter %}
+{% endif %}
+<p class="muted">To go back: <code>go env -u GOPROXY</code>.</p>
+
+<h2>Cached so far</h2>
+<div class="panel"><table>
+  <tr><th>Module</th><th>Versions</th><th>Size</th></tr>
+  {% for m in modules %}<tr><td><strong>{{ m.name }}</strong></td><td>{{ m.versions | join(", ") }}</td><td class="muted">{{ m.size | filesize }}</td></tr>
+  {% else %}<tr><td colspan="3" class="muted">Nothing downloaded through this repository yet.</td></tr>{% endfor %}
+</table></div>
+<p class="muted"><a href="/browse/{{ r.name | urlencode }}/">All cached files</a></p>
+{% endblock %}
