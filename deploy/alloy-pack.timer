@@ -1,0 +1,10 @@
+[Unit]
+Description=Alloy: store old package versions as patches
+
+[Timer]
+OnCalendar=daily
+RandomizedDelaySec=1h
+Persistent=true
+
+[Install]
+WantedBy=timers.target

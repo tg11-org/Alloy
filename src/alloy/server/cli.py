@@ -846,13 +846,24 @@ def cmd_backup(args):
     out.close()
     src.close()
     copied = 0
-    for p in (cfg.blob_dir / "sha256").rglob("*"):
-        if p.is_file():
-            t = dest / "blobs" / p.relative_to(cfg.blob_dir)
-            if not t.exists():
+    # Until a pass finds nothing new: `alloy storage pack` may be turning whole files into patches and back meanwhile.
+    more = True
+    while more:
+        more = False
+        for kind in ("sha256", "packed"):
+            for p in sorted((cfg.blob_dir / kind).rglob("*")):
+                t = dest / "blobs" / p.relative_to(cfg.blob_dir)
+                if t.exists() or p.suffix == ".tmp" or not p.is_file():
+                    continue
                 t.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(p, t)
-                copied += 1
+                part = t.with_name(t.name + ".part")
+                try:
+                    shutil.copy2(p, part)
+                except FileNotFoundError:  # packed or deleted just now
+                    continue
+                os.replace(part, t)
+                copied += p.name != ".lock"
+                more = True
     if args.include_keys:
         shutil.copytree(cfg.key_dir, dest / "keys", dirs_exist_ok=True)
         os.chmod(dest / "keys", 0o700)
@@ -878,6 +889,7 @@ def cmd_restore(args):
         shutil.copytree(src / "keys", cfg.key_dir, dirs_exist_ok=True)
     # Verify every blob against its recorded hash.
     from .service import Repository
+    from .storage import StorageUnavailable
 
     repo = Repository(cfg)
     bad = []
@@ -885,6 +897,13 @@ def cmd_restore(args):
         p = repo.storage.path(a["sha256"])
         if p.is_file():
             if crypto.sha256_hex(p.read_bytes()) != a["sha256"]:
+                bad.append(a["sha256"])
+        elif packed := repo.storage.packed.find(a["sha256"]):
+            try:
+                for base, patch in packed[:1]:
+                    repo.storage.packed.run(a["sha256"], patch, repo.storage.path(base)).unlink()
+            except StorageUnavailable as e:
+                print(e, file=sys.stderr)
                 bad.append(a["sha256"])
         elif not repo.storage.exists(a["sha256"]):  # S3: only in the bucket is fine
             bad.append(a["sha256"])
@@ -961,6 +980,8 @@ def cmd_storage(args):
         for k, v in st.status().items():
             print(f"{k:18} {v}")
         return
+    if args.sub in ("pack", "unpack", "check"):
+        return _storage_packing(args, repo)
     if st.kind != "s3":
         sys.exit("only for [storage] backend = \"s3\"")
     if args.sub == "push":
@@ -970,6 +991,42 @@ def cmd_storage(args):
     elif args.sub == "prune-local":
         n, freed = st.prune_local()
         print(f"dropped {n} local copies ({freed} bytes); the bucket keeps them")
+
+
+def _storage_packing(args, repo):
+    import signal
+
+    from .. import delta
+    from .packing import Packer
+
+    packer = Packer(repo)
+    if not delta.available():
+        sys.exit("packing needs the zstandard package: pip install zstandard")
+    if hasattr(os, "geteuid") and os.geteuid() != repo.cfg.data_dir.stat().st_uid:
+        sys.exit(f"run this as the user that owns {repo.cfg.data_dir}, or the server can't read what it writes")
+    # A stop request (systemd) ends the run in an orderly way.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))
+    if args.sub == "check":
+        n, bad = packer.check(lambda sha, why: print(f"{sha}: {why}", flush=True))
+        print(f"{n} files checked, {bad} problems")
+        sys.exit(1 if bad else 0)
+    if args.sub == "unpack":
+        n, failed = packer.unpack_all(lambda sha, why: print(f"{sha}: {why or 'whole again'}", flush=True))
+        print(f"{n} files unpacked, {failed} failed")
+        sys.exit(1 if failed else 0)
+    if not repo.cfg.packing.enabled:
+        sys.exit("packing is off: set enabled = true under [packing] in alloy.toml")
+
+    def show(a, base, size):
+        what = f"{a['size']} -> {size} bytes ({100 * size / a['size']:.0f}%)" if size else "not worth it"
+        print(f"{a['package']} {a['version']}  {a['name']} from {base['version']}: {what}", flush=True)
+
+    r = packer.pack(show, args.max_minutes * 60)
+    if any(r.values()):
+        print(f"{r['packed']} packed ({r['saved']} bytes saved), {r['skipped']} not worth it, {r['failed']} failed, "
+              f"{r['unpacked']} made whole again" + ("; out of time, the next run goes on" if r["out_of_time"] else ""))
+    if r["failed"]:
+        sys.exit(1)
 
 
 def cmd_delta(args):
@@ -1342,6 +1399,12 @@ def build_parser() -> argparse.ArgumentParser:
     storage.add_parser("push", help="S3: upload every local blob the bucket lacks (after switching to S3)"
                        ).set_defaults(fn=cmd_storage)
     storage.add_parser("prune-local", help="S3: trim local copies to local_cache_bytes now").set_defaults(fn=cmd_storage)
+    p = storage.add_parser("pack", help="keep files of old versions as patches (run it from a timer)")
+    p.add_argument("--max-minutes", type=float, default=0, help="start no new file after this long (default: no limit)")
+    p.set_defaults(fn=cmd_storage)
+    storage.add_parser("unpack", help="make every packed file whole again").set_defaults(fn=cmd_storage)
+    storage.add_parser("check", help="read every stored file, rebuild every packed one, and compare the hashes"
+                       ).set_defaults(fn=cmd_storage)
     dl = sub.add_parser("delta", help="patches between versions, so alloyctl downloads only what changed"
                         ).add_subparsers(dest="sub", required=True)
     dl.add_parser("build", help="build missing patches and drop old ones (run it from a timer)").set_defaults(fn=cmd_delta)

@@ -48,6 +48,9 @@ class LocalStorage:
     def __init__(self, root: Path):
         self.root = Path(root)
         (self.root / "tmp").mkdir(parents=True, exist_ok=True)
+        from .packing import PackedFiles
+
+        self.packed = PackedFiles(self)  # old versions kept as patches
 
     def path(self, sha256: str) -> Path:
         """Where the blob is (or would be) on local disk. No network access."""
@@ -90,25 +93,28 @@ class LocalStorage:
         pass
 
     def exists(self, sha256: str) -> bool:
-        return self.path(sha256).is_file()
+        return self.path(sha256).is_file() or bool(self.packed.find(sha256))
 
-    def delete(self, sha256: str) -> None:
-        p = self.path(sha256)
-        if p.exists():
-            p.unlink()
+    def may_pack(self, sha256: str) -> bool:
+        return True
+
+    def delete(self, sha256: str) -> list[str]:
+        """Returns files this one was packed against: the caller deletes those nothing else uses."""
+        return self.packed.delete(_check(sha256))
 
     def ensure_local(self, sha256: str) -> Path:
-        """The blob on local disk, fetched first if it only lives in the bucket. The path may not exist if
-        the blob is missing everywhere; callers check."""
-        return self.path(sha256)
+        """The blob on local disk, fetched first if it only lives in the bucket, rebuilt first if it is packed. The
+        path may not exist if the blob is missing everywhere; callers check."""
+        p = self.path(sha256)
+        return p if p.is_file() else self.packed.rebuild(sha256) or p
 
     def serve(self, sha256: str, media_type: str = "application/octet-stream", headers: dict | None = None,
               filename: str | None = None):
-        """A response for downloading the blob. Blocking (may fetch from the bucket): call it in a thread from
-        async code. Raises FileNotFoundError when the blob is gone."""
+        """A response for downloading the blob. Blocking (may fetch from the bucket or rebuild a packed file): call it
+        in a thread from async code. Raises FileNotFoundError when the blob is gone."""
         from fastapi.responses import FileResponse
 
-        p = self.path(sha256)
+        p = self.ensure_local(sha256)
         if not p.is_file():
             raise FileNotFoundError(sha256)
         return FileResponse(p, media_type=media_type, headers=headers, filename=filename)
@@ -131,7 +137,7 @@ class LocalStorage:
         for p in self.local_files():
             n += 1
             size += p.stat().st_size
-        return {"backend": self.kind, "local_files": n, "local_bytes": size}
+        return {"backend": self.kind, "local_files": n, "local_bytes": size, **self.packed.status()}
 
 
 class S3Storage(LocalStorage):
@@ -226,10 +232,14 @@ class S3Storage(LocalStorage):
         return done, len(self.pending())
 
     def exists(self, sha256: str) -> bool:
-        return self.path(sha256).is_file() or self.remote_exists(sha256)
+        return super().exists(sha256) or self.remote_exists(sha256)
 
-    def delete(self, sha256: str) -> None:
-        super().delete(sha256)
+    def may_pack(self, sha256: str) -> bool:
+        """Only what the bucket has: uploads, queued ones too, are made from the whole file."""
+        return sha256 not in self.pending() and self.remote_exists(sha256)
+
+    def delete(self, sha256: str) -> list[str]:
+        bases = super().delete(sha256)
         if sha256 in self.pending():
             self._pending_drop(sha256)
         try:
@@ -237,11 +247,27 @@ class S3Storage(LocalStorage):
         except Exception as e:
             if not _not_found(e):
                 log.warning("could not delete %s from object storage: %s", sha256, e)
+        return bases
 
     def ensure_local(self, sha256: str) -> Path:
+        """A packed file comes from the bucket too, which is quicker than rebuilding it, and is rebuilt if that fails."""
         p = self.path(sha256)
         if p.is_file():
             return p
+        if not self.packed.find(sha256):
+            return self._fetch(sha256, p)
+        copy = self.packed.cache / sha256
+        if self.packed.fresh(copy):
+            return copy
+        try:
+            if self._fetch(sha256, copy).is_file():
+                return copy
+        except StorageUnavailable as e:
+            log.warning("%s; rebuilding %s from its patch", e, sha256)
+        return self.packed.rebuild(sha256) or p
+
+    def _fetch(self, sha256: str, p: Path) -> Path:
+        """Download from the bucket to `p`, which doesn't exist afterwards if the bucket hasn't got the file."""
         p.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self.root / "tmp")
         os.close(fd)
@@ -280,9 +306,7 @@ class S3Storage(LocalStorage):
 
         p = self.path(sha256)
         if not p.is_file():
-            if self.redirect:
-                if not self.remote_exists(sha256):
-                    raise FileNotFoundError(sha256)
+            if self.redirect and self._can_redirect(sha256):
                 h = {k: v for k, v in (headers or {}).items() if k.lower() == "x-alloy-sha256"}
                 h["Location"] = self.url(sha256, filename)
                 h["Cache-Control"] = "private, max-age=60"
@@ -292,6 +316,18 @@ class S3Storage(LocalStorage):
                 raise FileNotFoundError(sha256)
         self._touch(p)
         return FileResponse(p, media_type=media_type, headers=headers, filename=filename)
+
+    def _can_redirect(self, sha256: str) -> bool:
+        packed = bool(self.packed.find(sha256))
+        try:
+            if self.remote_exists(sha256):
+                return True
+        except StorageUnavailable:
+            if not packed:
+                raise
+        if not packed:
+            raise FileNotFoundError(sha256)
+        return False
 
     @staticmethod
     def _touch(p: Path) -> None:
@@ -308,6 +344,11 @@ class S3Storage(LocalStorage):
             checked += 1
             if not self.remote_exists(p.name):
                 self.upload(p.name, p)
+                up += 1
+        for sha256, _, _ in self.packed.files():
+            checked += 1
+            if not self.remote_exists(sha256):
+                self.upload(sha256, self.ensure_local(sha256))
                 up += 1
         return up, checked
 

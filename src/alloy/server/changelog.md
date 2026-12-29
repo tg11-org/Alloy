@@ -1,3 +1,15 @@
+## 0.24.0 — 2026-12-28
+
+**Old versions can take far less disk space.** With `[packing] enabled = true`, the files of old raw-package versions are
+kept as patches from a newer version and rebuilt, byte for byte, when somebody downloads one. The newest version, versions
+on a channel and those of the last week stay whole. In our tests 38 archives of two real programs went from 368 MB to
+65 MB. The new `alloy storage pack` does the work from a timer (`deploy/alloy-pack.timer`);
+`alloy storage unpack` undoes it and `alloy storage check` verifies every stored file. A whole file is only removed
+after its patch has rebuilt it with the right hash. Off by default. On a server that
+mirrors a bucket, only the local copies are packed and the bucket keeps whole files. Read "Less disk space for old
+versions" in the server guide first: `alloy.service` changed too. No schema change; `alloyctl` is
+unaffected.
+
 ## 0.23.0 — 2026-12-28
 
 **Read-only tokens.** A token can now have `read:<package glob>`, such as `read:tg11-*`: it downloads the matching
