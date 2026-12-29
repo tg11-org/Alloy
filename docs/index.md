@@ -99,7 +99,7 @@ Client("https://alloy.tg11.org").pull("misery-loader", "stable", "loader/")
 - **Rust crates**: a crates.io proxy, and hosted crates with `cargo publish`. See {doc}`cargo`.
 - **Windows packages**: NuGet and Chocolatey feeds, proxied or your own. See {doc}`nuget`.
 - **Go, Maven and Gradle**: caching proxies for Go modules and Maven repositories. See {doc}`go` and {doc}`maven`.
-- **Docker images**: a pull-through proxy for Docker Hub, ghcr.io and other registries. See {doc}`docker`.
+- **Docker images**: a pull-through proxy for Docker Hub, ghcr.io and other registries, and your own with `docker push`. See {doc}`docker`.
 - **Linux ISOs**: the newest image of Ubuntu, Debian, Fedora and others, checked and cached. See {doc}`iso`.
 - **Hugging Face proxy**: `HF_ENDPOINT` support for `hf`, `transformers`, vLLM and friends. See {doc}`huggingface`.
 - **Offline bundles**: `.alloy` files that verify and install with no network. See {doc}`formats`.

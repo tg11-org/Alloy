@@ -96,6 +96,13 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
             " AND (name || '/' || norm_version || '/' || name || '.' || norm_version || '.nupkg') LIKE ? ESCAPE '\\'",
                 (r["id"], like)):
             out.append((a["path"], a["size"], a["published"], f"{base}{a['lower_id']}/{a['v']}/{a['lower_id']}.{a['v']}.nupkg"))
+    elif r["format"] == "docker" and r["type"] == "hosted":
+        for a in conn.execute(  # each tag's manifest; the repository's own page has the sizes of the images
+            "SELECT t.image, t.tag, m.size, t.updated FROM docker_tags t JOIN docker_manifests m ON"
+            " m.repository_id=t.repository_id AND m.image=t.image AND m.digest=t.digest WHERE t.repository_id=?"
+            " AND (t.image || '/' || t.tag) LIKE ? ESCAPE '\\'", (r["id"], like)):
+            out.append((f"{a['image']}/{a['tag']}", a["size"], a["updated"],
+                        f"/v2/{quote(r['name'])}/{a['image']}/manifests/{quote(a['tag'])}"))
     elif r["format"] == "apt" and r["type"] == "hosted":
         base = f"/apt/{quote(r['name'])}/"
         for a in conn.execute(

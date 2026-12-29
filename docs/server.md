@@ -68,6 +68,7 @@ filtering itself.
 | npm | `alloy npm list REPO`, `alloy npm remove REPO PACKAGE VERSION` |
 | Rust crates | `alloy cargo list REPO`, `alloy cargo yank REPO CRATE VERSION [--undo]`, `alloy cargo remove REPO CRATE VERSION` |
 | NuGet, Chocolatey | `alloy nuget push REPO FILE...`, `alloy nuget list REPO`, `alloy nuget unlist REPO PACKAGE VERSION [--undo]`, `alloy nuget remove REPO PACKAGE VERSION` |
+| Docker images | `alloy docker list REPO`, `alloy docker remove REPO IMAGE:TAG`, `alloy docker prune REPO [--days 30] [--dry-run]` |
 | Proxy cache | `alloy cache stats`, `alloy cache prune` |
 | Tokens | `alloy token create`, `alloy token list`, `alloy token revoke` |
 | Packages | `alloy package delete NAME --yes`, `alloy prune --keep N` |
@@ -222,7 +223,7 @@ that before installing an Alloy older than 0.24.
 `[ratelimit] enabled = true` turns on per-client limits, kept in memory by the one server process. Reads are limited
 per client IP (1,200 a minute, bursts of 600), or per API token for requests that carry a valid one (3,000 a minute);
 reads under `/cargo/`, `/nuget/`, `/go/` and `/maven/` have a separate count with four times those limits, because
-these build tools fetch every dependency at once; writes to 60 a minute per IP or token; sign-in, `alloyctl login` and the support form to 10 a minute per IP. Admin
+these build tools fetch every dependency at once; writes to 60 a minute per IP or token (`docker push` with a valid token: 3,000, since each layer takes at least three); sign-in, `alloyctl login` and the support form to 10 a minute per IP. Admin
 tokens, `exempt_ips`, `/static/` and `/healthz` are never limited. Over the limit, Alloy answers
 `429 Too Many Requests` with a `Retry-After` header; pip, npm, apt and `alloyctl` all retry.
 

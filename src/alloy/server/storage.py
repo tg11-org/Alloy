@@ -89,6 +89,19 @@ class LocalStorage:
                 os.unlink(tmp)
             raise
 
+    def adopt(self, path: Path, sha256: str) -> None:
+        """Like put(), for a file already on local disk whose hash the caller has checked. The file is moved, not copied."""
+        dest = self.path(sha256)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        if dest.exists():
+            os.unlink(path)
+        else:
+            with open(path, "rb") as f:
+                os.fsync(f.fileno())
+            os.chmod(path, 0o644)
+            os.replace(path, dest)  # both are under data_dir
+        self._after_put(sha256, dest)
+
     def _after_put(self, digest: str, local: Path) -> None:
         pass
 

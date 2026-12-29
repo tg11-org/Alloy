@@ -97,6 +97,12 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                     await asyncio.to_thread(repo.write_ssh_keys)  # drops expired keys; logs its own errors
                     await asyncio.to_thread(app.state.uploads.cleanup)  # unfinished uploads older than a day
                     try:
+                        n, freed = await asyncio.to_thread(repo.docker.cleanup)
+                        if n:
+                            log.info("docker: dropped %d layers no image needs (%d bytes)", n, freed)
+                    except Exception:
+                        log.exception("docker cleanup failed")
+                    try:
                         up, left = await asyncio.to_thread(repo.storage.flush_pending)
                         if up or left:
                             log.info("object storage: uploaded %d queued files, %d still queued", up, left)
@@ -1116,7 +1122,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     nuget_web.register(app, templates, repo, cfg, nuget_proxy, access, token_from, serve_blob, client_ip)
     go.register(app, templates, repo, go_proxy, access, find_repo)
     maven.register(app, templates, repo, maven_proxy, access, find_repo)
-    docker_web.register(app, templates, repo, cfg, docker_proxy, access, find_repo, token_from)
+    docker_web.register(app, templates, repo, cfg, docker_proxy, access, find_repo, token_from, serve_blob,
+                        client_ip)
 
     from . import iso_web
 

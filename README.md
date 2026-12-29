@@ -59,7 +59,7 @@ such as the Gradle Plugin Portal.
 
 **Docker images** ([docs/docker.md](docs/docker.md)): `docker pull alloy.tg11.org/<repo>/<image>` pulls through Alloy from
 Docker Hub, ghcr.io or another registry and keeps the layers, so the next pull is quick and doesn't count against Docker
-Hub's limit. Works with Docker, Podman and containerd. Pulling only.
+Hub's limit. A hosted repository takes your own images with `docker push`. Works with Docker, Podman and containerd.
 
 **GitHub Releases** ([docs/github.md](docs/github.md)): swap `https://github.com` for
 `https://alloy.tg11.org/github/<repo>` in a release download URL. Assets are cached after the first download, once they

@@ -28,7 +28,7 @@ REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt"), ("proxy", 
               ("proxy", "github"), ("hosted", "npm"), ("proxy", "npm"), ("group", "npm"),
               ("hosted", "cargo"), ("proxy", "cargo"), ("group", "cargo"),
               ("hosted", "nuget"), ("proxy", "nuget"), ("group", "nuget"),
-              ("proxy", "docker"), ("proxy", "go"), ("proxy", "maven"), ("proxy", "iso")}
+              ("hosted", "docker"), ("proxy", "docker"), ("proxy", "go"), ("proxy", "maven"), ("proxy", "iso")}
 # Where a new proxy repository points when no --upstream is given.
 DEFAULT_UPSTREAMS = {"hf": "https://huggingface.co", "pypi": "https://pypi.org/simple", "snap": "https://api.snapcraft.io",
                      "github": "https://github.com", "npm": "https://registry.npmjs.org",
@@ -66,7 +66,8 @@ def check_name(kind: str, value: str, regex: re.Pattern) -> str:
 
 
 # Every table that refers to files in the blob store. A file none of them has is deleted.
-BLOB_TABLES = ("assets", "apt_packages", "pypi_files", "npm_versions", "cargo_versions", "nuget_versions")
+BLOB_TABLES = ("assets", "apt_packages", "pypi_files", "npm_versions", "cargo_versions", "nuget_versions",
+               "docker_blobs")
 
 
 @dataclass
@@ -88,6 +89,7 @@ class Repository:
         self._cargo = None
         self._deltas = None
         self._nuget = None
+        self._docker = None
         self.on_event = None   # set by the server: wakes the webhook thread
 
     def emit(self, conn, repo_row, event: str, package: str, version: str | None, actor: str, **extra) -> None:
@@ -154,6 +156,15 @@ class Repository:
 
             self._nuget = NugetService(self)
         return self._nuget
+
+    @property
+    def docker(self):
+        """Docker hosted repositories (alloy.server.docker_hosted.DockerHosted)."""
+        if self._docker is None:
+            from .docker_hosted import DockerHosted
+
+            self._docker = DockerHosted(self)
+        return self._docker
 
     # --- keys ----------------------------------------------------------------------------
 

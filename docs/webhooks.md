@@ -29,7 +29,7 @@ $ sudo -u alloy alloy webhook test huefox 1
 
 | Event | Sent when |
 |-------|-----------|
-| `publish` | a new version is published: `alloyctl publish`, `alloyctl apt-upload`, `twine upload`, `npm publish`, `cargo publish`, `dotnet nuget push`, `choco push` |
+| `publish` | a new version is published: `alloyctl publish`, `alloyctl apt-upload`, `twine upload`, `npm publish`, `cargo publish`, `dotnet nuget push`, `choco push`, `docker push` (when the tag is new or moves) |
 | `promote` | a channel moves to a version (`alloyctl promote`), an npm dist-tag moves, an apt package is copied to another distribution |
 | `delete` | a version is deleted or removed |
 | `yank` | a Python release or a Rust crate is yanked, an npm version is deprecated, a NuGet version is unlisted |

@@ -327,6 +327,50 @@ CREATE TABLE IF NOT EXISTS nuget_versions (
   UNIQUE (repository_id, lower_id, norm_version)
 );
 CREATE INDEX IF NOT EXISTS nuget_versions_sha ON nuget_versions (sha256);
+-- Docker hosted repositories. Layers and configs are in the blob store; a row here says that an image has one.
+CREATE TABLE IF NOT EXISTS docker_blobs (
+  id INTEGER PRIMARY KEY,
+  repository_id INTEGER NOT NULL REFERENCES repositories(id),
+  image TEXT NOT NULL,         -- without the repository: team/app
+  sha256 TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  seen TEXT NOT NULL,          -- uploaded, or last asked for by a push; unused ones go a day later
+  UNIQUE (repository_id, image, sha256)
+);
+CREATE INDEX IF NOT EXISTS docker_blobs_sha ON docker_blobs (sha256);
+CREATE TABLE IF NOT EXISTS docker_manifests (
+  id INTEGER PRIMARY KEY,
+  repository_id INTEGER NOT NULL REFERENCES repositories(id),
+  image TEXT NOT NULL,
+  digest TEXT NOT NULL,        -- sha256:<hex> of body
+  media_type TEXT NOT NULL,
+  body BLOB NOT NULL,          -- byte for byte as pushed
+  size INTEGER NOT NULL,
+  subject TEXT,                -- digest of the manifest this one is about (signatures, SBOMs)
+  artifact_type TEXT,
+  annotations TEXT,            -- JSON
+  pushed TEXT NOT NULL,
+  pushed_by TEXT NOT NULL,
+  changed TEXT NOT NULL,       -- last pushed, or last lost a tag
+  UNIQUE (repository_id, image, digest)
+);
+CREATE INDEX IF NOT EXISTS docker_manifests_subject ON docker_manifests (repository_id, image, subject);
+-- What a manifest needs: its config and layers, or the manifests of a multi-platform image.
+CREATE TABLE IF NOT EXISTS docker_refs (
+  manifest_id INTEGER NOT NULL REFERENCES docker_manifests(id) ON DELETE CASCADE,
+  digest TEXT NOT NULL,
+  PRIMARY KEY (manifest_id, digest)
+);
+CREATE INDEX IF NOT EXISTS docker_refs_digest ON docker_refs (digest);
+CREATE TABLE IF NOT EXISTS docker_tags (
+  repository_id INTEGER NOT NULL REFERENCES repositories(id),
+  image TEXT NOT NULL,
+  tag TEXT NOT NULL,
+  digest TEXT NOT NULL,
+  updated TEXT NOT NULL,
+  updated_by TEXT NOT NULL,
+  PRIMARY KEY (repository_id, image, tag)
+);
 -- Webhooks: POST to a URL (Discord, Slack or your own) when something happens in a repository.
 CREATE TABLE IF NOT EXISTS webhooks (
   id INTEGER PRIMARY KEY,
@@ -383,8 +427,8 @@ MIGRATIONS = {
     ],
 }
 
-SCHEMA_VERSION = 13  # 8: pypi_files, 9: ssh_keys, 10: npm_versions + npm_tags, 11: webhooks + webhook_deliveries
-# 12: cargo_versions, 13: nuget_versions (new tables, no column changes)
+SCHEMA_VERSION = 14  # 8: pypi_files, 9: ssh_keys, 10: npm_versions + npm_tags, 11: webhooks + webhook_deliveries
+# 12: cargo_versions, 13: nuget_versions, 14: docker_blobs/_manifests/_refs/_tags (new tables, no column changes)
 
 
 class Database:
