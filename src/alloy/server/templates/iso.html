@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block title %}iso / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+{% set base = public_url ~ "/iso/" ~ r.name %}
+{% set first = sources[0] %}
+{% set edition = first.editions | list | first %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">ISO proxy</span></h1>
+<p class="muted">Install images of Linux distributions, straight from the distributions. Alloy finds the newest release, checks
+the image against the SHA-256 the distribution publishes, and keeps a copy, so the next download doesn't go
+to the distribution again. Up to {{ max_cache_bytes | filesize }} of images are kept; the ones unused for longest go first. An image
+over {{ max_file_bytes | filesize }}, or one there is no room for, is a redirect to the distribution.</p>
+
+<h2>Use it</h2>
+{% filter code("sh") %}# the newest {{ first.title }} {{ edition }} image, under its own file name
+curl -fLOJ {{ base }}/{{ first.name }}/{{ edition }}/latest.iso
+
+# continue an interrupted download: ask for the file by name
+curl -fL -C - -O {{ base }}/{{ first.name }}/FILE.iso
+
+# version, size and hash of the newest image, or just the hash
+curl -fsS {{ base }}/{{ first.name }}/{{ edition }}/latest.json
+curl -fsS {{ base }}/{{ first.name }}/{{ edition }}/latest.iso.sha256{% endfilter %}
+<p class="muted">In PowerShell, with the hash checked at the end:</p>
+{% filter code("powershell") %}$iso = Invoke-RestMethod {{ base }}/{{ first.name }}/{{ edition }}/latest.json
+curl.exe -fL -C - -o $iso.file $iso.url
+(Get-FileHash $iso.file -Algorithm SHA256).Hash -eq $iso.sha256{% endfilter %}
+
+<h2>Distributions</h2>
+<div class="panel" style="overflow-x:auto"><table>
+  <tr><th>Distribution</th><th>Newest image</th><th><code>?arch=</code></th><th><code>?release=</code></th></tr>
+  {% for s in sources %}<tr><td><strong>{{ s.title }}</strong></td>
+    <td>{% for e, label in s.editions.items() %}<a href="/iso/{{ r.name }}/{{ s.name }}/{{ e }}/latest.iso">{{ s.name }}/{{ e }}/latest.iso</a> <span class="muted">{{ label }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+    <td class="muted">{{ s.arches | join(", ") }}</td>
+    <td class="muted" style="white-space:normal">{{ s.release_help or "only the current release" }}</td></tr>{% endfor %}
+</table></div>
+
+{% if running %}<h2>Downloading now</h2>
+<div class="panel" style="overflow-x:auto"><table>
+  {% for d in running %}<tr><td>{{ d.file }}</td><td class="muted">{{ d.have | filesize }} of {{ d.size | filesize }}</td></tr>{% endfor %}
+</table></div>{% endif %}
+
+<h2>Kept here</h2>
+<div class="panel" style="overflow-x:auto"><table>
+  <tr><th>Image</th><th>Size</th><th>SHA-256</th></tr>
+  {% for i in images %}<tr><td><a href="{{ i.href }}">{{ i.file }}</a></td><td class="muted">{{ i.size | filesize }}</td>
+    <td><code class="small">{{ i.sha256 }}</code></td></tr>
+  {% else %}<tr><td colspan="3" class="muted">No images yet.</td></tr>{% endfor %}
+</table></div>
+{% endblock %}

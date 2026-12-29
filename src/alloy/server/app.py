@@ -74,6 +74,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     from .docker import DockerProxy
 
     docker_proxy = DockerProxy(repo, upstream_transport)
+    from .iso import IsoProxy, upstream_hosts
+
+    iso_proxy = IsoProxy(repo, upstream_transport)
 
     @contextlib.asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -104,6 +107,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                     except Exception:
                         log.exception("blob cache prune failed")
                     try:
+                        iso_proxy.interrupted()  # deletes what's left of day-old downloads
                         n, freed = await asyncio.to_thread(proxy.prune)
                         if n:
                             log.info("proxy cache: dropped %d files (%d bytes)", n, freed)
@@ -130,10 +134,12 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         await go_proxy.close()
         await maven_proxy.close()
         await docker_proxy.close()
+        await iso_proxy.close()
 
     app = FastAPI(title="Alloy", version=__version__, lifespan=lifespan, docs_url="/api/docs", redoc_url=None)
     app.state.repo = repo
     app.state.proxy = proxy
+    app.state.iso = iso_proxy
     app.state.accounts = accounts
     app.state.webhooks = dispatcher
     app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
@@ -1112,6 +1118,10 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     maven.register(app, templates, repo, maven_proxy, access, find_repo)
     docker_web.register(app, templates, repo, cfg, docker_proxy, access, find_repo, token_from)
 
+    from . import iso_web
+
+    iso_web.register(app, templates, cfg, iso_proxy, find_repo, access)
+
     @app.get("/healthz")
     def healthz():
         repo.db.connect().execute("SELECT 1")
@@ -1139,11 +1149,12 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         ).fetchall()
         rows = [r for r in rows if r["repo_id"] in readable]
         apt_repos = [dict(r) for r in conn.execute(
-            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github', 'npm', 'cargo', 'nuget', 'docker', 'go', 'maven')"
+            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github', 'npm', 'cargo', 'nuget', 'docker', 'go', 'maven', 'iso')"
             " ORDER BY format, type, name")
             if r["id"] in readable]
         for a in apt_repos:
-            a["upstream"] = json.loads(a.pop("config") or "{}").get("upstream")
+            rc = json.loads(a.pop("config") or "{}")
+            a["upstream"] = ", ".join(upstream_hosts(rc)) if a["format"] == "iso" else rc.get("upstream")
         return templates.TemplateResponse(request, "index.html", {"packages": [dict(r) for r in rows],
                                                                   "apt_repos": apt_repos})
 

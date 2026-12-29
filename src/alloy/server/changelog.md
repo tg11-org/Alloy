@@ -1,3 +1,13 @@
+## 0.28.0 — 2026-12-29
+
+**Linux ISOs.** `/iso/<repo>/ubuntu/desktop/latest.iso` is the newest Ubuntu desktop image; Debian, Fedora, Arch, Linux Mint
+and Alpine work the same way, and `?release=24.04` or `?arch=arm64` narrow it down. The newest image is found by version
+number and has to be downloadable: Ubuntu's list still names point releases it has withdrawn. Alloy checks each image
+against the distribution's SHA-256 before the download completes, keeps a copy for the next machine, and lets
+interrupted downloads continue. Images have a disk limit of their own (`[iso]`, 20 GiB by default), so they never push
+out cached packages; what doesn't fit is a redirect to the distribution. Create one with
+`alloy repo create iso --type proxy --format iso`. See the "Linux ISOs" guide. No schema change.
+
 ## 0.27.0 — 2026-12-29
 
 **Go modules.** `go env -w GOPROXY=https://alloy.tg11.org/go/<repo>,direct` and go gets its modules through Alloy, which

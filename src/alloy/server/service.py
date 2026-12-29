@@ -28,7 +28,7 @@ REPO_KINDS = {("hosted", "raw"), ("hosted", "apt"), ("proxy", "apt"), ("proxy", 
               ("proxy", "github"), ("hosted", "npm"), ("proxy", "npm"), ("group", "npm"),
               ("hosted", "cargo"), ("proxy", "cargo"), ("group", "cargo"),
               ("hosted", "nuget"), ("proxy", "nuget"), ("group", "nuget"),
-              ("proxy", "docker"), ("proxy", "go"), ("proxy", "maven")}
+              ("proxy", "docker"), ("proxy", "go"), ("proxy", "maven"), ("proxy", "iso")}
 # Where a new proxy repository points when no --upstream is given.
 DEFAULT_UPSTREAMS = {"hf": "https://huggingface.co", "pypi": "https://pypi.org/simple", "snap": "https://api.snapcraft.io",
                      "github": "https://github.com", "npm": "https://registry.npmjs.org",
@@ -360,7 +360,13 @@ class Repository:
             if m:  # ppa:owner/name, as add-apt-repository takes it
                 config["ppa"] = f"{m[1]}/{m[2]}"
                 config["upstream"] = f"{PPA_HOST}/{m[1]}/{m[2]}/ubuntu"
-        if type_ == "proxy":
+        if fmt == "iso":  # its upstreams are built in, one or more per distribution
+            from .iso import check_config
+
+            if config.pop("upstream", ""):
+                raise AlloyError("an ISO proxy takes no upstream; `mirrors` can replace a distribution's")
+            check_config(config, self.cfg)
+        elif type_ == "proxy":
             up = str(config.get("upstream", "")).rstrip("/")
             if not re.match(r"^https?://[A-Za-z0-9.-]+(:[0-9]+)?(/[A-Za-z0-9._~/-]*)?$", up):
                 raise AlloyError("a proxy repository needs --upstream http(s)://host/path")

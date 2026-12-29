@@ -288,6 +288,10 @@ def register(app: FastAPI, templates: Jinja2Templates, repo: Repository, viewer:
             d["owner"] = orgs.owner_label(conn, r)
             c = json.loads(r["config"] or "{}")
             d["detail"] = c.get("upstream") or (" → ".join(c.get("members", [])) if r["type"] == "group" else "")
+            if r["format"] == "iso":
+                from .iso import upstream_hosts
+
+                d["detail"] = ", ".join(upstream_hosts(c))
             rows.append(d)
         return render(request, "admin/repos.html", {
             "repos": rows, "kinds": sorted(REPO_KINDS), "owners": owner_choices(conn),

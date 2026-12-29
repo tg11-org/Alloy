@@ -36,6 +36,7 @@ maven
 docker
 snap
 github
+iso
 huggingface
 accounts
 webhooks
@@ -99,6 +100,7 @@ Client("https://alloy.tg11.org").pull("misery-loader", "stable", "loader/")
 - **Windows packages**: NuGet and Chocolatey feeds, proxied or your own. See {doc}`nuget`.
 - **Go, Maven and Gradle**: caching proxies for Go modules and Maven repositories. See {doc}`go` and {doc}`maven`.
 - **Docker images**: a pull-through proxy for Docker Hub, ghcr.io and other registries. See {doc}`docker`.
+- **Linux ISOs**: the newest image of Ubuntu, Debian, Fedora and others, checked and cached. See {doc}`iso`.
 - **Hugging Face proxy**: `HF_ENDPOINT` support for `hf`, `transformers`, vLLM and friends. See {doc}`huggingface`.
 - **Offline bundles**: `.alloy` files that verify and install with no network. See {doc}`formats`.
 - **Sign-in and personal tokens** with TG11 Accounts and `alloyctl login`. See {doc}`accounts`.

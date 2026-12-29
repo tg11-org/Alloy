@@ -91,6 +91,14 @@ max_file_bytes = 536870912        # 512 MiB
 max_file_bytes = 536870912        # 512 MiB
 max_cache_bytes = 21474836480     # 20 GiB, part of [proxy] max_cache_bytes
 
+[iso]
+# Linux ISO proxies. These limits are for all of them together, apart from [proxy] max_cache_bytes. An image that doesn't
+# fit is a redirect to its distribution. See docs/iso.md.
+max_cache_bytes = 21474836480     # 20 GiB, least recently used images go first
+max_file_bytes = 8589934592       # 8 GiB
+min_free_bytes = 10737418240      # 10 GiB of the disk always stay free
+max_downloads = 2                 # images fetched at the same time
+
 [ratelimit]
 # Token buckets per client IP and per API token, in memory. Off until enabled. Check first that the client IP is
 # right (trusted_proxies above, CF-Connecting-IP behind Cloudflare): requests that arrive from a trusted proxy

@@ -137,6 +137,10 @@ def repo_files(conn, r, prefix: str, readable: set[int] | None = None) -> list[t
                 from .docker import browse_href as docker_href
 
                 href = docker_href(r, c["path"])
+            if r["format"] == "iso":
+                from .iso import browse_href as iso_href
+
+                href = iso_href(r, c["path"])
             out.append((c["path"], c["size"], c["fetched"], href))
     return out
 

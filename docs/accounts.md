@@ -136,7 +136,7 @@ working when you lose access to the repository. Using it:
 | Maven, Gradle | the password of the server or repository, with any user name |
 | Docker, Podman | `docker login alloy.tg11.org`, any user name, the token as the password |
 | Hugging Face | `HF_TOKEN` (Alloy doesn't pass its own tokens on to the Hub) |
-| Snaps, GitHub releases | `Authorization: Bearer alloy_...` |
+| Snaps, GitHub releases, Linux ISOs | `Authorization: Bearer alloy_...` |
 
 What a package is called in the glob:
 
@@ -150,6 +150,7 @@ What a package is called in the glob:
 | Maven | `group/artifact` in lower case: `org.tg11/*` |
 | Hugging Face, GitHub | `owner/name` in lower case |
 | Docker | the image name without the Alloy repository; Docker Hub's official images are `library/nginx` |
+| Linux ISOs | the distribution: `ubuntu` |
 
 Good to know:
 

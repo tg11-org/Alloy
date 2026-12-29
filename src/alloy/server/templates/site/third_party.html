@@ -21,7 +21,8 @@ username, display name and email). {{ site_name }} never sees your TG11 password
 
 <h2>Proxy upstreams</h2>
 <p>Proxy repositories fetch from these upstreams when a file is not cached yet, from the server's own address. Your
-IP address is not passed on, except for Hugging Face model weights, described below.</p>
+IP address is not passed on, except for Hugging Face model weights, described below, and files too big to keep here
+(or, for Linux ISOs, without room at the moment): for those you get a redirect to the upstream and download from it.</p>
 {% if upstreams %}
 <table class="panel tight">
   <tr><th>Repository</th><th>Kind</th><th>Upstream</th></tr>
