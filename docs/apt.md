@@ -37,6 +37,22 @@ On a client (Ubuntu 24.04 shown; `/etc/apt/sources.list.d/ubuntu.sources`), chan
     Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
     Enabled: yes
 
+On Debian 13 (for Debian 12, replace `trixie` with `bookworm`):
+
+    Types: deb
+    URIs: https://alloy.tg11.org/apt/debian
+    Suites: trixie trixie-updates
+    Components: main contrib non-free non-free-firmware
+    Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+    Enabled: yes
+
+    Types: deb
+    URIs: https://alloy.tg11.org/apt/debian-security
+    Suites: trixie-security
+    Components: main contrib non-free non-free-firmware
+    Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+    Enabled: yes
+
 Every stanza carries `Enabled: yes`, so an entry can be switched off by changing one word to `no`
 instead of moving or deleting the file.
 
