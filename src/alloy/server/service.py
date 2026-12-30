@@ -82,6 +82,7 @@ class Repository:
         self.db = Database(cfg.db_path)
         self.storage = make_storage(cfg)
         self._sign_lock = threading.RLock()
+        self._timestamps: dict[tuple, bytes] = {}  # timestamp_with(): (version, names) -> signed body
         self._keys: dict[str, tuple[tuple, HybridKey]] = {}
         self._apt = None
         self._pypi = None
@@ -309,17 +310,25 @@ class Repository:
             env = md.sign("release", signed, [self.online_key("release")])
             self._store_meta(conn, "package", signed["name"], env)
 
+    _LATEST_MANIFESTS = (
+        "SELECT m.name, m.version, m.body FROM metadata m JOIN ("
+        " SELECT name, max(version) v FROM metadata WHERE kind='package' GROUP BY name"
+        ") l ON l.name=m.name AND l.v=m.version"
+        " JOIN packages p ON p.name=m.name JOIN repositories r ON r.id=p.repository_id"
+        " WHERE m.kind='package' AND ")
+
+    @staticmethod
+    def _manifest_entry(row) -> dict:
+        body = bytes(row["body"])
+        return {"version": row["version"], "sha256": crypto.sha256_hex(body), "length": len(body)}
+
     def _sign_timestamp(self, conn) -> None:
+        """The timestamp everyone gets: it lists the packages of public repositories only (timestamp_with() adds
+        private ones for those who may read them)."""
         with self._sign_lock:
             root = self._require_root(conn)
-            manifests = {}
-            for row in conn.execute(
-                "SELECT m.name, m.version, m.body FROM metadata m JOIN ("
-                " SELECT name, max(version) v FROM metadata WHERE kind='package' GROUP BY name"
-                ") l ON l.name=m.name AND l.v=m.version WHERE m.kind='package'"
-            ):
-                body = bytes(row["body"])
-                manifests[row["name"]] = {"version": row["version"], "sha256": crypto.sha256_hex(body), "length": len(body)}
+            manifests = {row["name"]: self._manifest_entry(row) for row in conn.execute(
+                self._LATEST_MANIFESTS + "coalesce(r.visibility, 'public') = 'public'")}
             signed = {
                 "_type": "timestamp",
                 "spec_version": md.SPEC_VERSION,
@@ -331,8 +340,47 @@ class Repository:
             ssh = self.ssh_host_info()
             if ssh:  # the rsync service: clients pin its host key from here, never on first use
                 signed["ssh"] = ssh
+            self._timestamps.clear()
             env = md.sign("timestamp", signed, [self.online_key("timestamp")])
             self._store_meta(conn, "timestamp", "", env)
+
+    def public_timestamp(self) -> bytes | None:
+        """The timestamp for everyone. Signed anew first if it no longer lists exactly the public packages, as after
+        a repository was made private or public (by the admin pages or `alloy repo set`, in whatever process)."""
+        conn = self.db.connect()
+        body = self.latest_meta("timestamp")
+        if body is None:
+            return None
+        want = {row["name"]: row["version"] for row in conn.execute(
+            self._LATEST_MANIFESTS.replace("m.body", "0 AS body") + "coalesce(r.visibility, 'public') = 'public'")}
+        have = {k: v["version"] for k, v in json.loads(body)["signed"]["manifests"].items()}
+        if want != have:
+            with self.db.connect() as conn:
+                self._sign_timestamp(conn)
+            body = self.latest_meta("timestamp")
+        return body
+
+    def timestamp_with(self, names: list[str]) -> bytes | None:
+        """The public timestamp plus these packages of private repositories, for a caller who may read them. It has
+        the public one's version and expiry, so a client that sees both never sees a version go backwards."""
+        body = self.public_timestamp()
+        if body is None:
+            return None
+        signed = json.loads(body)["signed"]
+        key = (signed["version"], signed["expires"], tuple(sorted(set(names))))
+        with self._sign_lock:
+            hit = self._timestamps.get(key)
+            if hit is None:
+                conn = self.db.connect()
+                marks = ",".join("?" * len(key[2]))
+                for row in conn.execute(self._LATEST_MANIFESTS + f"coalesce(r.visibility, 'public') != 'public'"
+                                        f" AND m.name IN ({marks})", key[2]):
+                    signed["manifests"][row["name"]] = self._manifest_entry(row)
+                signed["manifests"] = dict(sorted(signed["manifests"].items()))
+                if len(self._timestamps) >= 64:
+                    self._timestamps.clear()
+                hit = self._timestamps[key] = md.dumps(md.sign("timestamp", signed, [self.online_key("timestamp")]))
+            return hit
 
     def resign_if_needed(self, force: bool = False) -> list[str]:
         """Re-sign anything past half its lifetime. Run from a timer or the server's loop."""

@@ -1,3 +1,17 @@
+## 0.29.3 — 2026-12-30
+
+**Tidier answers for files, and leaner caches.** Files that Alloy stores or proxies are now always sent as files: text is
+shown as plain text and everything else is downloaded, whatever the file's name or the type its upstream gave it. This covers
+the Maven, Hugging Face, PyPI, apt and Docker proxies, and every file answer carries `X-Content-Type-Options: nosniff` and a
+restrictive `Content-Security-Policy`. Package managers are not affected.
+
+The signed timestamp now lists the packages of public repositories; packages of a private repository are listed for those
+who may read them. `alloyctl` 0.29.3 sends its token when it fetches the timestamp, so update it if you pull packages from a
+private repository. Public packages work with every version.
+
+The Hugging Face proxy keeps one copy of a file whatever the query string of the request, and all proxy caches make room as
+soon as they pass `[proxy] max_cache_bytes` rather than at the next hourly pass. No new settings and no database change.
+
 ## 0.29.2 — 2026-12-30
 
 **Short-lived tokens.** A personal token can now expire after 1 hour, 1 day or 7 days, for tests and one-offs, both on the

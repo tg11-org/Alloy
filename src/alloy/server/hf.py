@@ -29,6 +29,8 @@ from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
 from .. import metadata as md
+from .apt import keep_within_limit
+from .contentguard import passive_type
 from .ratelimit import token_in
 from .service import AlloyError, NotFound
 
@@ -57,6 +59,7 @@ _ROUTES = [
 _PASS = ("x-repo-commit", "x-linked-etag", "x-linked-size", "etag", "x-xet-hash", "x-xet-refresh-route",
          "x-xet-cas-url", "x-xet-access-token", "x-xet-token-expiration", "link", "content-type",
          "x-error-code", "x-error-message", "accept-ranges")
+MAX_QUERY = 512
 _XET = ("x-xet-hash", "x-xet-refresh-route", "x-xet-cas-url", "x-xet-access-token", "x-xet-token-expiration")
 
 
@@ -143,6 +146,7 @@ class HfProxy:
                 " headers=excluded.headers",
                 (r["id"], key, size, now, now, headers.get("x-linked-etag") or headers.get("etag"), None,
                  headers.get("content-type"), json.dumps(headers, sort_keys=True)))
+        keep_within_limit(self.repo)
 
     # --- request handling --------------------------------------------------------------
     def _base(self, r) -> str:
@@ -160,7 +164,7 @@ class HfProxy:
                     v = ", ".join(p for p in v.split(",") if "xet-auth" not in p) or None
                 if not v:
                     continue
-            out[k] = v
+            out[k] = passive_type(v) if k == "content-type" else v
         return out
 
     async def handle(self, r, method: str, path: str, query: str, req_headers):
@@ -175,6 +179,12 @@ class HfProxy:
         upstream = rc.get("upstream", DEFAULT_UPSTREAM).rstrip("/")
         ttl = int(rc.get("metadata_ttl", self.cfg.proxy_metadata_ttl))
         max_file = int(rc.get("max_file_bytes", self.cfg.hf_max_file_bytes))
+        # A file is the same whatever the query says, so it is kept (and asked for) without one: otherwise every
+        # made-up "?x=1" would keep another copy. API answers do depend on it (paging, ?blobs=true).
+        if kind == "file":
+            query = ""
+        elif len(query) > MAX_QUERY:
+            raise NotFound("query too long")
         key = path + ("?" + query if query else "")
         url = f"{upstream}/{key}"
         fwd = {"Accept-Encoding": "identity"}
@@ -195,11 +205,13 @@ class HfProxy:
 
             self._touch(r, key, row)
             h = json.loads(row["headers"] or "{}")
+            if "content-type" in h:  # entries kept by older versions have the Hub's own
+                h["content-type"] = passive_type(h["content-type"])
             h["X-Alloy-Cache"] = note
             if method == "HEAD":
                 h["Content-Length"] = str(row["size"])
                 return Response(status_code=200, headers=h)
-            ctype = h.pop("content-type", None) or row["content_type"] or "application/octet-stream"
+            ctype = passive_type(h.pop("content-type", None) or row["content_type"])
             return FileResponse(local, media_type=ctype, headers=h)
 
         if fresh:
@@ -316,7 +328,7 @@ class HfProxy:
         if not h.get("Content-Length"):
             h.pop("Content-Length", None)
         stored = {k: v for k, v in headers.items() if k.lower() not in ("content-length",)}
-        ctype = h.pop("content-type", None) or resp.headers.get("content-type", "application/octet-stream")
+        ctype = passive_type(h.pop("content-type", None) or resp.headers.get("content-type"))
         return StreamingResponse(self._tee(r, key, resp, stored, keep), status_code=resp.status_code,
                                  media_type=ctype, headers=h)
 

@@ -67,8 +67,10 @@ This is groundwork for personal repositories (Forge Foundation). Not done yet:
 
 * Users cannot create repositories themselves; an admin does it with `alloy repo create` and
   `alloy repo set --owner`. (They can make their own tokens: see below.)
-* The signed `timestamp.json` lists every package name, private ones included, so a private raw repository
-  hides its files but not its package names.
+
+The signed `timestamp.json` lists the packages of public repositories. Whoever may read packages of a private
+repository (signed in, or with a token) gets a timestamp with those added; it has the same version and expiry and is
+signed by the same key. `alloyctl` sends its token with that request from 0.29.3 on.
 
 ## Personal tokens and `alloyctl login`
 

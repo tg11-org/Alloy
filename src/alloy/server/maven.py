@@ -24,6 +24,7 @@ from urllib.parse import quote
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, Response
 
+from .contentguard import passive_type
 from .apt import UpstreamError
 from .cachecontrol import is_shareable
 from .nuget_web import AuthNeeded  # answered with a 401 that asks for Basic credentials; Maven waits for one
@@ -44,8 +45,9 @@ TYPES = {"pom": "text/xml", "xml": "text/xml", "jar": "application/java-archive"
 
 
 def content_type(name: str) -> str:
+    """By file name. Maven and Gradle don't look at it; a browser shows text and downloads the rest."""
     ext = name.rpartition(".")[2].lower()
-    return TYPES.get(ext) or mimetypes.guess_type("x." + ext)[0] or "application/octet-stream"
+    return passive_type(TYPES.get(ext) or mimetypes.guess_type("x." + ext)[0])
 
 
 def split_sum(path: str) -> tuple[str, str | None]:

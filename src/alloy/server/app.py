@@ -28,6 +28,7 @@ from . import admin, auth, browse, highlight, hooks_web, orgs, personal, site, s
 from .accounts import Accounts, LoginFailed, SESSION_COOKIE, STATE_COOKIE, can_read, check_package_readable, \
     readable_repo_ids, safe_next, User
 from .access import Access
+from .contentguard import ContentGuardMiddleware, mark_page
 from .apt import UpstreamError, package_in_path
 from .service import AlloyError, Forbidden, NotFound, Repository, Upload
 from .storage import StorageUnavailable
@@ -160,7 +161,14 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         return {"viewer": viewer(request), "accounts_enabled": accounts.enabled,
                 "provider_name": cfg.accounts.provider_name, "here": request.url.path}
 
-    templates = Jinja2Templates(directory=HERE / "templates", context_processors=[page_context])
+    class PageTemplates(Jinja2Templates):
+        """Whatever is rendered from a template is one of Alloy's pages (see contentguard)."""
+
+        def TemplateResponse(self, request, *args, **kwargs):
+            mark_page(request)
+            return super().TemplateResponse(request, *args, **kwargs)
+
+    templates = PageTemplates(directory=HERE / "templates", context_processors=[page_context])
     templates.env.filters["markdown"] = lambda text: _md.render(text or "")
     templates.env.filters["filesize"] = _filesize
     templates.env.filters["code"] = _code_filter
@@ -198,6 +206,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     from .cachecontrol import CacheControlMiddleware, allow_shared, is_shareable
 
     app.add_middleware(CacheControlMiddleware)
+    app.add_middleware(ContentGuardMiddleware)
 
     site.register(app, templates, repo, cfg, viewer, client_ip)
 
@@ -262,18 +271,44 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         return meta_response(repo.meta_version("root", version), 86400)
 
     @app.get("/v1/metadata/timestamp.json")
-    def timestamp():
-        return meta_response(repo.latest_meta("timestamp"), 30)
+    def timestamp(request: Request, authorization: str | None = Header(None)):
+        """Everyone gets the packages of public repositories. Who may read packages of private ones gets a timestamp
+        with those added: same version and expiry, signed by the same key."""
+        conn = repo.db.connect()
+        private = [x["name"] for x in conn.execute(
+            "SELECT p.name FROM packages p JOIN repositories r ON r.id=p.repository_id"
+            " WHERE coalesce(r.visibility, 'public') != 'public' ORDER BY p.name")]
+        if not private:
+            return meta_response(repo.public_timestamp(), 30)
+        mine = []
+        user, token = viewer(request), token_from(authorization)
+        for name in private:
+            try:
+                check_package_readable(conn, user, name, token)
+                mine.append(name)
+            except NotFound:
+                pass
+        body = repo.timestamp_with(mine) if mine else repo.public_timestamp()
+        if body is None:
+            raise NotFound("not published yet")
+        # The answer depends on who asks, so no shared cache may keep it, the public one included.
+        return Response(body, media_type="application/json",
+                        headers={"Cache-Control": "private, max-age=30", "Vary": "Authorization, Cookie"})
+
+    def package_meta_response(package: str, body: bytes | None, max_age: int) -> Response:
+        if body is None:  # the same words as for a package this request may not read
+            raise NotFound(f"no package {package}")
+        return meta_response(body, max_age)
 
     @app.get("/v1/metadata/packages/{package}.json")
     def package_meta(request: Request, package: str, authorization: str | None = Header(None)):
         check_readable(request, package, authorization)
-        return meta_response(repo.latest_meta("package", package), 30)
+        return package_meta_response(package, repo.latest_meta("package", package), 30)
 
     @app.get("/v1/metadata/packages/{package}/{version}.json")
     def package_meta_version(request: Request, package: str, version: int, authorization: str | None = Header(None)):
         check_readable(request, package, authorization)
-        return meta_response(repo.meta_version("package", version, package), 86400)
+        return package_meta_response(package, repo.meta_version("package", version, package), 86400)
 
     # --- write API ---------------------------------------------------------------------
     @app.post("/v1/packages/{package}/versions/{version}", status_code=201)

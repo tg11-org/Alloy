@@ -32,6 +32,7 @@ import time
 from pathlib import Path
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit
 
+from .contentguard import passive_type
 from .apt import UpstreamError
 from .proxycache import CachedProxy
 from .service import NotFound
@@ -284,7 +285,7 @@ class DockerProxy(CachedProxy):
             if head:  # "is there a new version?" costs no pull
                 h.update({"Docker-Content-Digest": digest, "ETag": f'"{digest}"', "X-Alloy-Cache": note,
                           "Content-Length": str(found["size"])})
-                return Response(headers=h, media_type=found["type"])
+                return Response(headers=h, media_type=passive_type(found["type"], MANIFEST_TYPES[-1]))
         key = f"images/{image}/_manifests/{digest.replace(':', '-')}"
         row = self.cached(r, key)
         if row is not None:
@@ -295,7 +296,7 @@ class DockerProxy(CachedProxy):
             note = "miss"
         h.update({"Docker-Content-Digest": digest, "ETag": f'"{digest}"', "X-Alloy-Cache": note,
                   "Content-Length": str(len(body))})
-        return Response(b"" if head else body, headers=h, media_type=ctype)
+        return Response(b"" if head else body, headers=h, media_type=passive_type(ctype, MANIFEST_TYPES[-1]))
 
     # --- layers and configs --------------------------------------------------------------------
 
