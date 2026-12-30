@@ -33,8 +33,9 @@ from pathlib import Path
 from urllib.parse import quote, unquote, urljoin, urlsplit
 
 from .. import metadata as md
-from .apt import UpstreamError  # one 502 error class for every proxy
+from .apt import UpstreamError, keep_within_limit  # one 502 error class for every proxy
 from .auth import Principal
+from .contentguard import passive_type
 from .service import AlloyError, Conflict, Forbidden, NotFound, Upload
 
 log = logging.getLogger("alloy.pypi")
@@ -494,6 +495,7 @@ class PypiProxy:
                 " size=excluded.size, fetched=excluded.fetched, last_access=excluded.last_access,"
                 " etag=excluded.etag, last_modified=excluded.last_modified, content_type=excluded.content_type",
                 (r["id"], key, size, now, now, etag, None, ctype))
+        keep_within_limit(self.repo)
 
     def _tmpdir(self) -> Path:
         d = self.root / ".tmp"
@@ -616,7 +618,7 @@ class PypiProxy:
         row = self._row(r, key)
         if row is not None and local.is_file():  # files never change: a hit is always fresh
             self._touch(r, key, row)
-            return FileResponse(local, media_type=row["content_type"] or "application/octet-stream",
+            return FileResponse(local, media_type=passive_type(row["content_type"]),
                                 headers={"X-Alloy-Cache": "hit", "Cache-Control": "public, max-age=31536000, immutable"})
         url = f"{files_up}/{rest}"
         client = self.client()
@@ -635,7 +637,7 @@ class PypiProxy:
             # Big (or unsized) file: pip fetches it from the upstream and checks it against the index's sha256.
             await resp.aclose()
             return Response(status_code=302, headers={"Location": str(resp.url), "X-Alloy-Cache": "redirect"})
-        ctype = resp.headers.get("content-type", "application/octet-stream")
+        ctype = passive_type(resp.headers.get("content-type"))
         return StreamingResponse(self._tee(r, key, resp, ctype), media_type=ctype,
                                  headers={"X-Alloy-Cache": "miss", "Content-Length": length})
 

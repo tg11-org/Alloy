@@ -239,7 +239,7 @@ class Client:
     def refresh(self) -> dict:
         """Update root, then verify the timestamp. Returns {"root":..., "timestamp":...}."""
         root = self.trust.update_root(lambda v: self._get(f"/v1/metadata/{v}.root.json"))
-        body = self._get("/v1/metadata/timestamp.json")
+        body = self._get("/v1/metadata/timestamp.json", auth=True)  # private packages are listed for their readers only
         if body is None:
             raise TrustError("server has no timestamp yet")
         ts = self.trust.verify_timestamp(root, body)
@@ -623,7 +623,7 @@ def export_bundle(client: "Client", package: str, ref: str, out: Path | str) -> 
         if rb is None:
             raise TrustError(f"server is missing root v{v}")
         roots.append(rb)
-    ts = client._get("/v1/metadata/timestamp.json") or b""
+    ts = client._get("/v1/metadata/timestamp.json", auth=True) or b""
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(dir=out.parent, prefix=".alloy-export-"))

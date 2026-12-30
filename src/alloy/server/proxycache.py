@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 from .. import metadata as md
-from .apt import UpstreamError
+from .apt import UpstreamError, keep_within_limit
 from .service import NotFound
 
 log = logging.getLogger("alloy.proxycache")
@@ -117,6 +117,7 @@ class CachedProxy:
                 " size=excluded.size, fetched=excluded.fetched, last_access=excluded.last_access,"
                 " etag=excluded.etag, last_modified=excluded.last_modified, content_type=excluded.content_type",
                 (r["id"], key, size, now, now, etag, None, ctype))
+        keep_within_limit(self.repo)
 
     def store_bytes(self, r, key: str, body: bytes, etag: str | None = None,
                     ctype: str = "application/json") -> None:

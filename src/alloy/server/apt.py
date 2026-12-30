@@ -29,6 +29,7 @@ from pathlib import Path
 from .. import metadata as md
 from ..openpgp import SigningKey, armored_keyring, clearsign, detached
 from .auth import Principal
+from .contentguard import passive_type
 from .service import AlloyError, Conflict, Forbidden, NotFound, NotReady, Upload, check_name
 
 log = logging.getLogger("alloy.apt")
@@ -626,7 +627,7 @@ class AptProxy:
 
         def serve_local(note: str = "hit"):
             self._touch(r, path, row)
-            return FileResponse(local, media_type=media_type or row["content_type"] or "application/octet-stream",
+            return FileResponse(local, media_type=passive_type(media_type or row["content_type"]),
                                 headers={"X-Alloy-Cache": note})
 
         if have and (kind == "immutable" or
@@ -668,7 +669,7 @@ class AptProxy:
         out_headers = {"X-Alloy-Cache": "miss"}
         if resp.headers.get("content-length"):
             out_headers["Content-Length"] = resp.headers["content-length"]
-        ctype = media_type or resp.headers.get("content-type", "application/octet-stream")
+        ctype = passive_type(media_type or resp.headers.get("content-type"))
         return StreamingResponse(self._tee(r, path, resp, ctype), media_type=ctype, headers=out_headers)
 
     async def _tee(self, r, path: str, resp, ctype: str):
@@ -700,6 +701,7 @@ class AptProxy:
                         " etag=excluded.etag, last_modified=excluded.last_modified, content_type=excluded.content_type",
                         (r["id"], path, size, now, now, resp.headers.get("etag"), resp.headers.get("last-modified"),
                          ctype))
+                keep_within_limit(self.repo)
         finally:
             await resp.aclose()
             if not ok and os.path.exists(tmp):
@@ -800,6 +802,17 @@ class AptProxy:
         return [dict(x) for x in self.repo.db.connect().execute(
             "SELECT r.name, r.format, count(c.path) files, coalesce(sum(c.size),0) bytes, max(c.last_access) last_access "
             "FROM repositories r LEFT JOIN proxy_cache c ON c.repository_id=r.id WHERE r.type='proxy' GROUP BY r.id")]
+
+
+def keep_within_limit(repo) -> None:
+    """After a file was added to a proxy's cache: make room at once if the caches are over `[proxy] max_cache_bytes`
+    now, rather than at the hourly pass, so that many downloads in a row can't fill the disk in between."""
+    total = repo.db.connect().execute(
+        "SELECT coalesce(sum(c.size), 0) FROM proxy_cache c JOIN repositories r ON r.id=c.repository_id"
+        " WHERE r.format != 'iso'").fetchone()[0]
+    if total > repo.cfg.proxy_max_cache_bytes:
+        n, freed = AptProxy(repo).prune()
+        log.info("proxy cache over its limit: dropped %d files (%d bytes)", n, freed)
 
 
 class UpstreamError(AlloyError):

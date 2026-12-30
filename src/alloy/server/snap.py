@@ -27,7 +27,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from .. import metadata as md
-from .apt import UpstreamError, cached_path
+from .apt import UpstreamError, cached_path, keep_within_limit
 from .service import AlloyError, NotFound
 
 log = logging.getLogger("alloy.snap")
@@ -222,6 +222,7 @@ class SnapProxy:
                 " VALUES (?,?,?,?,?,?) ON CONFLICT(repository_id, path) DO UPDATE SET size=excluded.size,"
                 " fetched=excluded.fetched, last_access=excluded.last_access, content_type=excluded.content_type",
                 (r["id"], path, len(body), now, now, ctype))
+        keep_within_limit(self.repo)
 
     async def _small(self, r, path: str, url: str, ttl: float, accept: str) -> tuple[bytes, str]:
         """A small upstream document through the cache: (body, 'hit'|'miss'|'stale')."""
