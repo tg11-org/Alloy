@@ -68,7 +68,7 @@ for Gradle, put <code>alloyToken=alloy_YOUR_TOKEN</code> in <code>~/.gradle/grad
 <h2>Cached so far</h2>
 <div class="panel"><table>
   <tr><th>Artifact</th><th>Versions</th><th>Size</th></tr>
-  {% for a in artifacts %}<tr><td><strong>{{ a.name }}</strong></td><td>{{ a.versions | join(", ") }}</td><td class="muted">{{ a.size | filesize }}</td></tr>
+  {% for a in artifacts %}<tr><td class="name"><strong>{{ a.name }}</strong></td><td class="list">{{ a.versions | join(", ") }}</td><td class="muted">{{ a.size | filesize }}</td></tr>
   {% else %}<tr><td colspan="3" class="muted">Nothing downloaded through this repository yet.</td></tr>{% endfor %}
 </table></div>
 <p class="muted"><a href="/browse/{{ r.name | urlencode }}/">All cached files</a></p>

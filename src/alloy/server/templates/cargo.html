@@ -12,9 +12,9 @@ this order, and the first one that has the crate answers for all of its versions
 members, so a private crate name can't be taken over by a public crate of the same name.</p>
 <div class="panel"><table>
   <tr><th>#</th><th>Member</th><th>Kind</th><th>Holds</th></tr>
-  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td><a href="/cargo/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
+  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td class="name"><a href="/cargo/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
     <td><span class="pill {{ 'test' if m.type == 'proxy' else '' }}">{{ m.type }}</span></td>
-    <td class="muted">{{ m.upstream if m.type == 'proxy' else 'crates published to Alloy' }}</td></tr>
+    <td class="list muted">{{ m.upstream if m.type == 'proxy' else 'crates published to Alloy' }}</td></tr>
   {% else %}<tr><td colspan="4" class="muted">No members you can see.</td></tr>{% endfor %}
 </table></div>
 {% elif r.type == "proxy" %}
@@ -62,11 +62,11 @@ cargo publish --registry {{ local }}{% endfilter %}
 <p class="muted small">A version can be published once. <code>cargo yank</code> and <code>cargo yank --undo</code> work;
 deleting a version is done on the server with <code>alloy cargo remove</code>.</p>
 <h2>Crates</h2>
-<div class="panel"><table>
+<div class="panel"><table class="stacks">
   <tr><th>Crate</th><th>Latest</th><th>Versions</th><th>Updated</th></tr>
-  {% for c in crates %}<tr><td><a href="/browse/{{ r.name | urlencode }}/{{ c.name }}/"><strong>{{ c.name }}</strong></a>
+  {% for c in crates %}<tr><td class="list"><a href="/browse/{{ r.name | urlencode }}/{{ c.name }}/"><strong>{{ c.name }}</strong></a>
     {% if c.description %}<br><span class="muted">{{ c.description }}</span>{% endif %}</td>
-    <td><span class="pill">{{ c.latest }}</span>{% if c.yanked %} <span class="muted">yanked</span>{% endif %}</td><td class="muted">{{ c.versions }}</td>
+    <td><span class="pill">{{ c.latest }}</span>{% if c.yanked %} <span class="muted">yanked</span>{% endif %}</td><td class="muted" data-label="versions">{{ c.versions }}</td>
     <td class="muted">{{ (c.updated or '')[:10] }}</td></tr>
   {% else %}<tr><td colspan="4" class="muted">Nothing published yet.</td></tr>{% endfor %}
 </table></div>

@@ -6,10 +6,10 @@ creates accounts on the provider.</p>
 <div class="panel"><table>
   <tr><th>User</th><th>Email</th><th>Organizations</th><th>Tokens</th><th>Last sign-in</th><th></th></tr>
   {% for x in users %}<tr>
-    <td><a href="/admin/users/{{ x.username | urlencode }}"><strong>{{ x.username }}</strong></a>
+    <td class="name"><a href="/admin/users/{{ x.username | urlencode }}"><strong>{{ x.username }}</strong></a>
       {% if x.display_name and x.display_name != x.username %}<span class="muted">{{ x.display_name }}</span>{% endif %}</td>
-    <td class="muted">{{ x.email }}</td>
-    <td class="muted">{{ x.orgs or '' }}</td>
+    <td class="name muted">{{ x.email }}</td>
+    <td class="list muted">{{ x.orgs or '' }}</td>
     <td class="muted">{{ x.tokens }}</td>
     <td class="muted">{{ (x.last_login or 'never')[:16] | replace("T", " ") }}</td>
     <td>{% if x.is_admin %}<span class="pill">admin</span>{% endif %}{% if x.disabled %} <span class="pill bad">disabled</span>{% endif %}</td>

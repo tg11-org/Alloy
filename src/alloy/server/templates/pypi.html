@@ -9,9 +9,9 @@ this order, and the first one that has the project answers for all of its versio
 members, so a name published here can't be taken over by an upload of the same name to PyPI.</p>
 <div class="panel"><table>
   <tr><th>#</th><th>Member</th><th>Kind</th><th>Holds</th></tr>
-  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td><a href="/pypi/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
+  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td class="name"><a href="/pypi/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
     <td><span class="pill {{ 'test' if m.type == 'proxy' else '' }}">{{ m.type }}</span></td>
-    <td class="muted">{{ m.upstream if m.type == 'proxy' else 'packages uploaded to Alloy' }}</td></tr>
+    <td class="list muted">{{ m.upstream if m.type == 'proxy' else 'packages uploaded to Alloy' }}</td></tr>
   {% else %}<tr><td colspan="4" class="muted">No members you can see.</td></tr>{% endfor %}
 </table></div>
 {% elif r.type == "proxy" %}
@@ -53,11 +53,11 @@ twine upload --repository-url {{ public_url }}/pypi/{{ r.name }}/ -u __token__ -
 <p class="muted small">A file name can be uploaded once. Uploading the identical file again succeeds and changes nothing,
 so re-running a release job is safe; a different file under the same name is refused (409).</p>
 <h2>Projects</h2>
-<div class="panel"><table>
+<div class="panel"><table class="stacks">
   <tr><th>Project</th><th>Latest</th><th>Files</th><th>Updated</th></tr>
-  {% for p in projects %}<tr><td><a href="/pypi/{{ r.name }}/simple/{{ p.project }}/"><strong>{{ p.name }}</strong></a>
+  {% for p in projects %}<tr><td class="list"><a href="/pypi/{{ r.name }}/simple/{{ p.project }}/"><strong>{{ p.name }}</strong></a>
     {% if p.summary %}<br><span class="muted">{{ p.summary }}</span>{% endif %}</td>
-    <td><span class="pill">{{ p.version or 'yanked' }}</span></td><td class="muted">{{ p.files }}</td>
+    <td><span class="pill">{{ p.version or 'yanked' }}</span></td><td class="muted" data-label="files">{{ p.files }}</td>
     <td class="muted">{{ (p.updated or '')[:10] }}</td></tr>
   {% else %}<tr><td colspan="4" class="muted">Nothing uploaded yet.</td></tr>{% endfor %}
 </table></div>

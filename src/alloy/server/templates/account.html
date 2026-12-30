@@ -6,19 +6,19 @@
 {% if u.is_admin %} · <span class="pill">admin</span>{% endif %}</p>
 <h2>Your repositories</h2>
 <div class="panel">{% if owned %}<table>
-  {% for r in owned %}<tr><td><a href="/browse/{{ r.name }}/">{{ r.name }}</a></td>
+  {% for r in owned %}<tr><td class="name"><a href="/browse/{{ r.name }}/">{{ r.name }}</a></td>
     <td class="muted">{{ r.type }} {{ r.format }}</td><td class="muted">{{ r.visibility }}</td>
     <td>{% if r.type == 'hosted' %}<a class="muted" href="/repos/{{ r.name }}/webhooks">webhooks</a>{% endif %}</td></tr>{% endfor %}
 </table>{% else %}<p class="muted">You don't own any repositories yet. Personal hosted and proxy repositories are coming; for now an
 Alloy admin can assign one to you.</p>{% endif %}</div>
 {% if orgs %}<h2>Organizations</h2>
 <div class="panel"><table>
-  {% for o in orgs %}<tr><td><a href="/orgs/{{ o.name }}">{{ o.display_name or o.name }}</a> <span class="muted">{{ o.name }}</span></td>
+  {% for o in orgs %}<tr><td class="name"><a href="/orgs/{{ o.name }}">{{ o.display_name or o.name }}</a> <span class="muted">{{ o.name }}</span></td>
     <td><span class="pill {{ '' if o.role == 'owner' else 'test' }}">{{ o.role }}</span></td></tr>{% endfor %}
 </table></div>{% endif %}
 {% if member %}<h2>Shared with you</h2>
 <div class="panel"><table>
-  {% for r in member %}<tr><td><a href="/browse/{{ r.name }}/">{{ r.name }}</a></td>
+  {% for r in member %}<tr><td class="name"><a href="/browse/{{ r.name }}/">{{ r.name }}</a></td>
     <td class="muted">{{ r.type }} {{ r.format }}</td><td class="muted">{{ r.role }}</td></tr>{% endfor %}
 </table></div>{% endif %}
 
@@ -33,10 +33,10 @@ Save it for alloyctl (paste the token when asked):
 <p class="muted" style="margin-top:0">Like GitHub's personal access tokens: for <code>alloyctl publish</code>, <code>promote</code>,
 <code>apt-upload</code> and tools that wrap it, or, with only <code>read</code>, for a machine that installs from your private
 repositories. A token works only in the repositories you pick, and only while your account still has that access there. Quickest from a terminal: <code>alloyctl login</code>.</p>
-{% if tokens %}<div class="table-scroll"><table>
+{% if tokens %}<div class="table-scroll"><table class="wide">
   <tr><th>Name</th><th>Repositories</th><th>Scopes</th><th>Expires (UTC)</th><th>Last used (UTC)</th><th></th></tr>
   {% for t in tokens %}<tr>
-    <td>{{ t.name }}{% if t.state != 'active' %} <span class="pill test">{{ t.state }}</span>{% endif %}</td>
+    <td class="name">{{ t.name }}{% if t.state != 'active' %} <span class="pill test">{{ t.state }}</span>{% endif %}</td>
     <td class="list">{{ t.repositories|join(', ') }}</td>
     <td class="scopes">{% for s in t.scopes %}<span>{{ s }}</span> {% endfor %}</td>
     <td class="muted">{{ (t.expires or 'never')[:16] | replace('T', ' ') }}</td>
@@ -70,7 +70,7 @@ writes an SSH config with the server's verified host key.
 {% if ssh_keys %}<div class="table-scroll"><table>
   <tr><th>Name</th><th>Fingerprint</th><th>Expires</th><th></th></tr>
   {% for k in ssh_keys %}<tr>
-    <td>{{ k.name }}{% if k.state != 'active' %} <span class="pill test">{{ k.state }}</span>{% endif %}</td>
+    <td class="name">{{ k.name }}{% if k.state != 'active' %} <span class="pill test">{{ k.state }}</span>{% endif %}</td>
     <td class="hash">{{ k.type }} {{ k.fingerprint }}</td>
     <td class="muted">{{ (k.expires or 'never')[:10] }}</td>
     <td>{% if k.state == 'active' %}<form method="post" action="/account/ssh-keys/{{ k.id }}/revoke" style="margin:0">

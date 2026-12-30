@@ -49,12 +49,12 @@ ol.appendChild(row(s.value));s.remove(s.selectedIndex);});})();</script>
 <div class="panel">
 {% if members or org_people %}<table>
   <tr><th>User</th><th>Role here</th><th>Through</th><th></th></tr>
-  {% for m in members %}<tr><td><a href="/admin/users/{{ m.username }}">{{ m.username }}</a></td><td><span class="pill test">{{ m.role }}</span></td>
+  {% for m in members %}<tr><td class="name"><a href="/admin/users/{{ m.username }}">{{ m.username }}</a></td><td><span class="pill test">{{ m.role }}</span></td>
     <td class="muted">added to this repository</td>
     <td><form method="post" action="/admin/repos/{{ r.name }}" style="margin:0">{% include "admin/_csrf.html" %}<input type="hidden" name="action" value="member">
       <input type="hidden" name="username" value="{{ m.username }}"><input type="hidden" name="role" value="remove"><button class="danger" type="submit">Remove</button></form></td></tr>{% endfor %}
-  {% for m in org_people %}<tr><td><a href="/admin/users/{{ m.username }}">{{ m.username }}</a></td><td><span class="pill test">{{ m.repo_role }}</span></td>
-    <td class="muted">{{ m.role }} of <a href="/orgs/{{ r.owner[4:] }}">{{ r.owner[4:] }}</a></td><td></td></tr>{% endfor %}
+  {% for m in org_people %}<tr><td class="name"><a href="/admin/users/{{ m.username }}">{{ m.username }}</a></td><td><span class="pill test">{{ m.repo_role }}</span></td>
+    <td class="name muted">{{ m.role }} of <a href="/orgs/{{ r.owner[4:] }}">{{ r.owner[4:] }}</a></td><td></td></tr>{% endfor %}
 </table>{% else %}<p class="muted">Nobody besides the owner and site admins.</p>{% endif %}
 <form class="inline-form" method="post" action="/admin/repos/{{ r.name }}" style="margin-top:12px">{% include "admin/_csrf.html" %}
   <input type="hidden" name="action" value="member">
@@ -65,5 +65,5 @@ ol.appendChild(row(s.value));s.remove(s.selectedIndex);});})();</script>
 </div>
 
 {% if packages %}<h2>Packages</h2>
-<div class="panel"><table>{% for p in packages %}<tr><td><a href="/packages/{{ p.name }}">{{ p.name }}</a></td><td class="muted">{{ p.versions }} version{{ 's' if p.versions != 1 }}</td></tr>{% endfor %}</table></div>{% endif %}
+<div class="panel"><table>{% for p in packages %}<tr><td class="name"><a href="/packages/{{ p.name }}">{{ p.name }}</a></td><td class="muted">{{ p.versions }} version{{ 's' if p.versions != 1 }}</td></tr>{% endfor %}</table></div>{% endif %}
 {% endblock %}

@@ -10,9 +10,9 @@ order and the first one that has the file answers, so put the repository whose s
 the signature of the repository it came from.</p>
 <div class="panel"><table>
   <tr><th>#</th><th>Member</th><th>Kind</th><th>Holds</th></tr>
-  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td><a href="/apt/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
+  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td class="name"><a href="/apt/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
     <td><span class="pill {{ 'test' if m.type == 'proxy' else '' }}">{{ m.type }}</span></td>
-    <td class="muted">{% if m.type == 'proxy' %}{{ m.upstream }}{% else %}suites {{ (m.dists or ['none yet']) | join(', ') }}{% endif %}</td></tr>
+    <td class="list muted">{% if m.type == 'proxy' %}{{ m.upstream }}{% else %}suites {{ (m.dists or ['none yet']) | join(', ') }}{% endif %}</td></tr>
   {% else %}<tr><td colspan="4" class="muted">No members you can see.</td></tr>{% endfor %}
 </table></div>
 <h2>Use it</h2>
@@ -96,7 +96,7 @@ EOF{% endfilter %}
 <h2>{{ d.dist }}</h2>
 <div class="panel">{% if d.packages %}<table>
   <tr><th>Package</th><th>Version</th><th>Arch</th><th>Component</th><th>Uploaded</th></tr>
-  {% for p in d.packages %}<tr><td><strong>{{ p.package }}</strong></td><td><code>{{ p.version }}</code></td>
+  {% for p in d.packages %}<tr><td class="name"><strong>{{ p.package }}</strong></td><td class="name"><code>{{ p.version }}</code></td>
     <td class="muted">{{ p.architecture }}</td><td class="muted">{{ p.component }}</td><td class="muted">{{ p.uploaded[:10] }}</td></tr>{% endfor %}
 </table>{% else %}<p class="muted">Empty.</p>{% endif %}</div>
 {% else %}<p class="muted">Nothing uploaded yet.</p>{% endfor %}

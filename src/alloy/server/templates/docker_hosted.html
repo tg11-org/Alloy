@@ -29,10 +29,10 @@ A layer may have at most {{ max_bytes | filesize }}.</p>
 <h2>Images</h2>
 <div class="panel"><table>
   <tr><th>Image</th><th>Size</th><th>Pushed</th><th>Digest</th></tr>
-  {% for i in images %}{% for t in i.tags %}<tr><td><strong>{{ i.name }}</strong>:{{ t.tag }}</td>
+  {% for i in images %}{% for t in i.tags %}<tr><td class="name"><strong>{{ i.name }}</strong>:{{ t.tag }}</td>
     <td class="muted">{{ t.size | filesize }}</td><td class="muted">{{ t.updated[:10] }}</td>
-    <td class="hash" title="{{ t.digest }}">{{ t.digest[:19] }}…</td></tr>
-  {% else %}<tr><td><strong>{{ i.name }}</strong></td><td class="muted">{{ i.size | filesize }}</td><td colspan="2" class="muted">no tags</td></tr>{% endfor %}
+    <td class="hash short" title="{{ t.digest }}">{{ t.digest[:19] }}…</td></tr>
+  {% else %}<tr><td class="name"><strong>{{ i.name }}</strong></td><td class="muted">{{ i.size | filesize }}</td><td colspan="2" class="muted">no tags</td></tr>{% endfor %}
   {% else %}<tr><td colspan="4" class="muted">Nothing pushed yet.</td></tr>{% endfor %}
 </table></div>
 <p class="muted small">The size counts every platform of an image, and layers that images share count for each of them.</p>

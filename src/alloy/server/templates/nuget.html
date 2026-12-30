@@ -43,9 +43,9 @@ this order, and the first one that has it answers for all of its versions. Packa
 private package id can't be taken over by a public package of the same id.</p>
 <div class="panel"><table>
   <tr><th>#</th><th>Member</th><th>Kind</th><th>Holds</th></tr>
-  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td><a href="/nuget/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
+  {% for m in members %}<tr><td class="muted">{{ loop.index }}</td><td class="name"><a href="/nuget/{{ m.name }}/"><strong>{{ m.name }}</strong></a></td>
     <td><span class="pill {{ 'test' if m.type == 'proxy' else '' }}">{{ m.type }}</span></td>
-    <td class="muted">{{ m.upstream if m.type == 'proxy' else 'packages published to Alloy' }}</td></tr>
+    <td class="list muted">{{ m.upstream if m.type == 'proxy' else 'packages published to Alloy' }}</td></tr>
   {% else %}<tr><td colspan="4" class="muted">No members you can see.</td></tr>{% endfor %}
 </table></div>
 {% elif r.type == "proxy" %}
@@ -70,11 +70,11 @@ choco push my-package.1.0.0.nupkg --source {{ public_url }}/nuget/{{ r.name }}/v
 searches or as the latest, but still installs by exact version. Deleting it for good is done on the server with
 <code>alloy nuget remove</code>.</p>
 <h2>Packages</h2>
-<div class="panel"><table>
+<div class="panel"><table class="stacks">
   <tr><th>Package</th><th>Latest</th><th>Versions</th><th>Updated</th></tr>
-  {% for p in packages %}<tr><td><a href="/browse/{{ r.name | urlencode }}/{{ p.name }}/"><strong>{{ p.name }}</strong></a>
+  {% for p in packages %}<tr><td class="list"><a href="/browse/{{ r.name | urlencode }}/{{ p.name }}/"><strong>{{ p.name }}</strong></a>
     {% if p.description %}<br><span class="muted">{{ p.description }}</span>{% endif %}</td>
-    <td><span class="pill">{{ p.latest }}</span>{% if p.unlisted %} <span class="muted">unlisted</span>{% endif %}</td><td class="muted">{{ p.versions }}</td>
+    <td><span class="pill">{{ p.latest }}</span>{% if p.unlisted %} <span class="muted">unlisted</span>{% endif %}</td><td class="muted" data-label="versions">{{ p.versions }}</td>
     <td class="muted">{{ (p.updated or '')[:10] }}</td></tr>
   {% else %}<tr><td colspan="4" class="muted">Nothing published yet.</td></tr>{% endfor %}
 </table></div>

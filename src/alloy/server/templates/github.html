@@ -30,8 +30,8 @@ requests an hour. Answers are cached, so that is usually enough.</p>{% endif %}
 <h2>Cached so far</h2>
 <div class="panel"><table>
   <tr><th>Project</th><th>Release</th><th>Files</th></tr>
-  {% for g in releases %}<tr><td><strong>{{ g.project }}</strong></td><td><span class="pill">{{ g.tag }}</span></td>
-    <td>{% for f in g.files %}<a href="{{ f.href }}">{{ f.name }}</a> <span class="muted">{{ f.size | filesize }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
+  {% for g in releases %}<tr><td class="name"><strong>{{ g.project }}</strong></td><td class="name"><span class="pill">{{ g.tag }}</span></td>
+    <td class="list">{% for f in g.files %}<a href="{{ f.href }}">{{ f.name }}</a> <span class="muted">{{ f.size | filesize }}</span>{% if not loop.last %}<br>{% endif %}{% endfor %}</td></tr>
   {% else %}<tr><td colspan="3" class="muted">Nothing downloaded through this repository yet.</td></tr>{% endfor %}
 </table></div>
 <p class="muted"><a href="/browse/{{ r.name | urlencode }}/">All cached files</a></p>

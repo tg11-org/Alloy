@@ -8,14 +8,14 @@
 <span class="muted"><a href="/install">Other ways to install</a>: from git, pipx, uv, a zip, a clone, the server.{% if docs_url %} &middot; <a href="{{ docs_url }}" rel="noopener">Documentation</a>{% endif %}</span></div>
 <div class="panel">
 {% if packages %}
-<table>
+<table class="stacks">
   <tr><th>Package</th><th>Stable</th><th>Updated</th><th>Downloads</th></tr>
   {% for p in packages %}
   <tr>
     <td class="list"><a href="/packages/{{ p.name }}"><strong>{{ p.name }}</strong></a><br><span class="muted">{{ p.description }}</span></td>
-    <td>{% if p.stable %}<span class="pill">{{ p.stable }}</span>{% else %}<span class="muted">none</span>{% endif %}</td>
+    <td data-label="stable">{% if p.stable %}<span class="pill">{{ p.stable }}</span>{% else %}<span class="muted">none</span>{% endif %}</td>
     <td class="muted">{{ (p.updated or '')[:10] }}</td>
-    <td class="muted">{{ p.downloads }}</td>
+    <td class="muted" data-label="downloads">{{ p.downloads }}</td>
   </tr>
   {% endfor %}
 </table>
@@ -24,7 +24,7 @@
 {% if apt_repos %}
 <h2>Proxies and apt repositories</h2>
 <div class="panel"><table>
-  {% for a in apt_repos %}<tr><td><a href="/{{ a.format }}/{{ a.name }}/"><strong>{{ a.name }}</strong></a></td>
+  {% for a in apt_repos %}<tr><td class="name"><a href="/{{ a.format }}/{{ a.name }}/"><strong>{{ a.name }}</strong></a></td>
     <td><span class="pill {{ 'test' if a.type == 'proxy' else '' }}">{{ a.type }} {{ {'hf': 'huggingface', 'pypi': 'python', 'github': 'github releases', 'npm': 'npm', 'cargo': 'cargo (rust)', 'nuget': 'nuget / chocolatey', 'docker': 'docker images', 'go': 'go modules', 'maven': 'maven / gradle', 'iso': 'linux isos'}.get(a.format, a.format) }}</span></td>
     <td class="list muted">{{ a.upstream or 'signed by Alloy' }}</td></tr>{% endfor %}
 </table></div>
