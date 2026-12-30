@@ -1,3 +1,17 @@
+## 0.29.5 — 2026-12-30
+
+**Stricter checks on what comes from outside.** A round of small hardening changes:
+
+- Personal tokens are tied to their owner by account id everywhere (SSH keys and webhooks went by user name).
+- Webhooks check the address they actually connect to, not only the name beforehand.
+- A Docker proxy's registry login is sent only to the registry's own site, or to the host set with the new
+  `--token-service` option of `alloy repo create`. If your registry's token service is on another site, add that option.
+- Hosted apt refuses a control file that has a field twice. The npm audit endpoint forwards only the audit paths.
+- The Sign out button carries the same form token as other forms.
+- `alloyctl` checks file names from `snap-download` answers and the SSH details it writes to a config file.
+
+No database change.
+
 ## 0.29.4 — 2026-12-30
 
 **Debian proxies show a Debian example.** The page of an apt proxy for Debian or Debian's security updates now shows Debian's

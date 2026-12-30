@@ -5,7 +5,8 @@
 {% if error %}<div class="notice error">{{ error }}</div>{% endif %}
 {% if login %}
 <p class="muted">A terminal is asking for a token for your account <code>{{ u.username }}</code>.
-Check that the code below is the one it shows. If you didn't just run <code>alloyctl login</code>, click Decline.</p>
+Check that the code below is the one it shows. If you didn't just run <code>alloyctl login</code> yourself, click Decline: whoever started this request gets the token,
+even if they sent you this page's link.</p>
 <div class="panel">
   <div class="usercode">{{ login.user_code }}</div>
   <p>Machine: <code>{{ login.client_name }}</code>{% if login.ip %} <span class="muted">from {{ login.ip }}</span>{% endif %}</p>

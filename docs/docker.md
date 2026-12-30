@@ -154,4 +154,8 @@ proxies. The files are in `/var/lib/alloy/cache/docker/<repo>/`, never in an S3 
 | `[docker] min_free_bytes` | 5368709120 | Hosted: no pushes while less than this is free on the disk |
 
 Per proxy (in its config, set at creation): `upstream` (`https://registry-1.docker.io`), `allow`, `max_file_bytes`,
-`metadata_ttl`, `username`, `token_file`.
+`metadata_ttl`, `username`, `token_file`, `token_service`.
+
+A registry says where its tokens come from. The login is sent there only if that is on the registry's own site
+(`auth.docker.io` for `registry-1.docker.io`) or is the host given with `--token-service`; otherwise Alloy asks for an
+anonymous token and logs a warning.

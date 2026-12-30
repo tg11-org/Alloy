@@ -75,6 +75,8 @@ def parse_deb822(text: str) -> list[tuple[str, str]]:
             name, sep, value = line.partition(":")
             if not sep or not re.match(r"^[A-Za-z0-9][A-Za-z0-9-]*$", name):
                 raise BadPackage(f"bad control line: {line[:60]!r}")
+            if name.lower() in {k.lower() for k, _ in fields}:
+                raise BadPackage(f"control field {name} is there twice")
             fields.append([name, value.strip()])
     return [(k, v) for k, v in fields]
 

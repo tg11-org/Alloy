@@ -42,6 +42,7 @@ class Principal:
     scopes: list[str]
     user: str | None = None                 # username, for personal tokens
     repo_roles: dict[int, str] | None = None  # personal tokens: repository id -> role; None = not limited
+    user_id: int | None = None              # personal tokens: whose. Look the user up by this, never by name
 
     @property
     def actor(self) -> str:
@@ -163,4 +164,4 @@ def lookup(conn, token: str) -> Principal | None:
             if r is not None and can_read(conn, User.from_row(u), r):
                 roles[rid] = "read"
     conn.execute("UPDATE tokens SET last_used = ? WHERE id = ?", (now, row["id"]))
-    return Principal(row["id"], row["name"], json.loads(row["scopes"]), user, roles)
+    return Principal(row["id"], row["name"], json.loads(row["scopes"]), user, roles, row["user_id"])

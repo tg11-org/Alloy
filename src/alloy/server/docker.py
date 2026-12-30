@@ -57,6 +57,17 @@ DIGEST_RE = re.compile(r"sha256:[0-9a-f]{64}|sha512:[0-9a-f]{128}")
 RANGE_RE = re.compile(r"bytes=(\d+)-(\d*)")
 
 
+
+def _site(url: str) -> str:
+    """The last two labels of a URL's host (docker.io, ghcr.io, gitlab.com), or the whole host if it is an address."""
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    return host if host.replace(".", "").isdigit() or ":" in host else ".".join(host.split(".")[-2:])
+
+
+def same_site(a: str, b: str) -> bool:
+    return bool(_site(a)) and _site(a) == _site(b)
+
+
 class ManifestUnknown(NotFound):
     code = "MANIFEST_UNKNOWN"
 
@@ -104,6 +115,7 @@ class DockerProxy(CachedProxy):
             "allow": [str(a).lower() for a in rc.get("allow", [])],
             "username": rc.get("username") or "",
             "token_file": rc.get("token_file") or "",
+            "token_service": str(rc.get("token_service") or "").lower(),  # host of a token service on another site
         }
 
     def image(self, r, name: str) -> str:
@@ -145,6 +157,14 @@ class DockerProxy(CachedProxy):
             query = {"scope": f"repository:{image}:pull"}
             if params.get("service"):
                 query["service"] = params["service"]
+            if login and not same_site(realm, s["upstream"]) \
+                    and (urlsplit(realm).hostname or "").lower() != s["token_service"]:
+                # The registry names its token service itself. The login is for the registry, so it only goes to a
+                # token service of the same site (auth.docker.io for registry-1.docker.io) or to the host named in the
+                # repository's `token_service` setting; elsewhere, ask without.
+                log.warning("%s names a token service on another site (%s): asking without the login; if that is"
+                            " right, set token_service on repository %s", s["host"], realm, r["name"])
+                login = None
             try:
                 resp = await self.client().get(realm, params=query, auth=login)
             except (httpx.HTTPError, httpx.InvalidURL) as e:

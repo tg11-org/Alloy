@@ -240,7 +240,8 @@ def test_own_cache_limit(reg):
 def test_upstream_login(reg, tmp_path):
     (tmp_path / "pw").write_text("s3cret\n")
     reg.up.login = basic("s3cret", "gage")["Authorization"]
-    config = {"upstream": "https://reg.example", "username": "gage", "token_file": str(tmp_path / "pw")}
+    config = {"upstream": "https://reg.example", "username": "gage", "token_file": str(tmp_path / "pw"),
+              "token_service": "auth.example"}
     reg.repo.create_repository("mine", "proxy", "docker", config=config)
     assert reg.tc.get("/v2/hub/org/secret/manifests/v1").status_code == 404
     assert reg.tc.get("/v2/mine/org/secret/manifests/v1").status_code == 200

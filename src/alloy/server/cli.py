@@ -345,6 +345,8 @@ def cmd_repo_create(args):
                 raise SystemExit("a registry login needs both --username and --token-file")
             if args.username:
                 config["username"] = args.username
+            if args.token_service:
+                config["token_service"] = args.token_service.lower()
     if args.format == "iso":
         if args.max_file_mb is not None:
             config["max_file_bytes"] = int(args.max_file_mb * 1024**2)
@@ -1227,6 +1229,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mirror", action="append", metavar="NAME=URL",
                    help="iso proxy: get a distribution from another mirror, e.g. debian=https://mirror.example/debian-cd; repeat")
     p.add_argument("--username", help="docker proxy: user name for the upstream registry, with --token-file")
+    p.add_argument("--token-service", metavar="HOST",
+                   help="docker proxy: host of the registry's token service, if it is on another site than the registry"
+                        " (the login is sent only to the registry's own site or this host)")
     p.add_argument("--token-file", help="github proxy: file holding a GitHub token, for the API's higher rate limit;"
                                         " docker proxy: file holding the access token of --username")
     p.add_argument("--member", action="append", help="group: a member repository; repeat, in lookup order")

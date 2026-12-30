@@ -37,7 +37,7 @@ import urllib.parse
 
 from .. import __version__
 from .. import metadata as md
-from .netguard import is_internal
+from .netguard import AllowList, guard_sync_client, is_internal
 from .service import AlloyError, Conflict, NotFound
 
 log = logging.getLogger("alloy.webhooks")
@@ -463,6 +463,9 @@ class Dispatcher:
 
             self._client = httpx.Client(transport=self.transport, timeout=TIMEOUT, follow_redirects=False,
                                         headers={"User-Agent": f"Alloy-Webhook/{__version__}"})
+            if self.transport is None and not self.cfg.webhooks.allow_private:
+                # check_url() looks a name up before the request; this checks the address that is connected to
+                guard_sync_client(self._client, AllowList())
         return self._client
 
     def wake(self) -> None:
