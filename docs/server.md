@@ -13,6 +13,19 @@ $ /opt/alloy/venv/bin/pip install "tg11-alloy[server]"
 The `deploy/` folder of the repository has the files TG11 uses: a systemd unit (`alloy.service`), an Apache reverse
 proxy (`apache-alloy.conf`) and `install-tg11.sh`.
 
+To install the exact dependency versions Alloy is tested with, checked against their file hashes, use the lock file
+from a clone instead:
+
+```console
+$ /opt/alloy/.venv/bin/pip install --require-hashes -r /opt/alloy/deploy/requirements.lock
+$ /opt/alloy/.venv/bin/pip install --no-deps /opt/alloy
+```
+
+The unit runs Alloy as its own user with no capabilities, no devices and a limited set of system calls, and lets it
+write only below `/var/lib/alloy` and outside `/usr`, `/boot` and `/etc`. After changing the unit:
+`sudo cp /opt/alloy/deploy/alloy.service /etc/systemd/system/ && sudo systemctl daemon-reload && sudo systemctl restart alloy`.
+`systemd-analyze security alloy` shows what is on.
+
 ## Set up
 
 ```console

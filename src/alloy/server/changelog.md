@@ -7,6 +7,14 @@ has a `signature`, and downloads carry `X-Alloy-Signature`. An image that can't 
 `[iso] require_signatures = false` hands it out marked as unverified instead. The "Linux ISOs" guide lists the keys and where
 their fingerprints come from. No database change.
 
+## 0.29.6 — 2026-12-30
+
+**A tighter service and pinned dependencies.** For people who run their own server; Alloy itself behaves the same.
+`deploy/alloy.service` now takes away what Alloy doesn't need (capabilities, devices, kernel settings, uncommon system
+calls). `deploy/requirements.lock` lists the exact versions and file hashes of the server's dependencies; the install
+script uses it, and the tests on Python 3.10 run against it. Both are opt-in for an existing install: see "Install" in the
+server guide.
+
 ## 0.29.5 — 2026-12-30
 
 **Stricter checks on what comes from outside.** A round of small hardening changes:
