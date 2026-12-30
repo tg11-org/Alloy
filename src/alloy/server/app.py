@@ -1285,7 +1285,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     @app.post("/account/tokens", response_class=HTMLResponse, include_in_schema=False)
     def account_token_create(request: Request, csrf: str = Form(""), name: str = Form(""),
                              actions: list[str] = Form([]), pattern: str = Form("*"),
-                             repos: list[int] = Form([]), days: int = Form(personal.DEFAULT_EXPIRY)):
+                             repos: list[int] = Form([]), days: str = Form(personal.DEFAULT_EXPIRY)):
         u = viewer(request)
         if u is None:
             return RedirectResponse("/auth/login?next=/account", status_code=303)
@@ -1460,7 +1460,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     @app.post("/cli/activate", response_class=HTMLResponse, include_in_schema=False)
     def cli_activate(request: Request, csrf: str = Form(""), code: str = Form(""), decision: str = Form(""),
                      name: str = Form(""), actions: list[str] = Form([]), pattern: str = Form("*"),
-                     repos: list[int] = Form([]), days: int = Form(personal.DEFAULT_EXPIRY)):
+                     repos: list[int] = Form([]), days: str = Form(personal.DEFAULT_EXPIRY)):
         u = viewer(request)
         if u is None:
             return RedirectResponse("/auth/login?next=/cli/activate", status_code=303)

@@ -1,12 +1,14 @@
 """Personal tokens (Account page) and `alloyctl login` (device authorization)."""
 
+import datetime as dt
 import re
 
 import pytest
 from fastapi.testclient import TestClient
 
+from alloy import metadata as md
 from alloy.client.api import Client, HTTPError
-from alloy.server import cli, personal
+from alloy.server import auth, cli, personal
 
 from conftest import TestTransport, upload
 from test_accounts import site, sign_in  # noqa: F401  (fixture)
@@ -82,7 +84,7 @@ def test_token_form_needs_csrf_and_rights(owner):
     assert r.status_code == 403 and owner.repo.db.connect().execute("SELECT count(*) FROM tokens WHERE user_id IS NOT NULL").fetchone()[0] == 0
     r, token = make_token(owner, owner.web, ["other"])
     assert r.status_code == 403 and token is None and "may write to" in r.text
-    r, token = make_token(owner, owner.web, ["userpkg"], days=7)
+    r, token = make_token(owner, owner.web, ["userpkg"], days=5)
     assert r.status_code == 400 and token is None
     r, token = make_token(owner, owner.web, ["userpkg"], actions=())
     assert r.status_code == 400 and "at least one" in r.text
@@ -133,6 +135,31 @@ def test_expired_token_rejected(owner):
     assert "expired" in owner.web.get("/account").text
 
 
+@pytest.mark.parametrize("choice, seconds", [("1h", 3600), ("1", 86400), ("7", 7 * 86400), ("90", 90 * 86400)])
+def test_short_lived_tokens(owner, monkeypatch, choice, seconds):
+    assert f'<option value="{choice}"' in owner.web.get("/account").text
+    before = md.utcnow().replace(microsecond=0)
+    r, token = make_token(owner, owner.web, ["userpkg"], days=choice)
+    expires = owner.repo.db.connect().execute("SELECT expires FROM tokens WHERE name='laptop'").fetchone()[0]
+    assert 0 <= (md.parse_iso(expires) - before).total_seconds() - seconds < 60
+    assert expires[:16].replace("T", " ") in r.text  # the list shows the time, not only the day
+    h = {"Authorization": f"Bearer {token}"}
+    assert owner.tc.get("/v1/tokens/current", headers=h).status_code == 200
+    late = md.parse_iso(expires)
+    monkeypatch.setattr(auth, "utcnow", lambda: late - dt.timedelta(seconds=1))
+    assert owner.tc.get("/v1/tokens/current", headers=h).status_code == 200
+    monkeypatch.setattr(auth, "utcnow", lambda: late)
+    assert owner.tc.get("/v1/tokens/current", headers=h).status_code in (401, 403)
+
+
+def test_never_and_kept_choice(owner):
+    make_token(owner, owner.web, ["userpkg"], days="0")
+    assert owner.repo.db.connect().execute("SELECT expires FROM tokens WHERE name='laptop'").fetchone()[0] is None
+    for choice in ("0", "1h"):  # an error keeps what was picked
+        r, _ = make_token(owner, owner.web, ["userpkg"], actions=(), days=choice)
+        assert r.status_code == 400 and f'<option value="{choice}" selected>' in r.text
+
+
 def test_server_tokens_unchanged(owner):
     # Admin-made tokens keep working everywhere their scopes say.
     assert upload(owner.tc, owner.build, "misery-pack", "1.0.0", {"a": b"x"}, repository="other").status_code == 201
@@ -153,7 +180,7 @@ def browser_approves(site, browser, decision="approve", **fields):
         page = browser.get(start["verification_uri_complete"])
         assert page.status_code == 200 and start["user_code"] in page.text and "work-wsl" in page.text
         data = {"csrf": csrf(browser), "code": start["user_code"].lower().replace("-", ""), "decision": decision,
-                "actions": ["publish", "promote"], "repos": [repo_id(site, "userpkg")], "days": 365, **fields}
+                "actions": ["publish", "promote"], "repos": [repo_id(site, "userpkg")], "days": "365", **fields}
         r = browser.post("/cli/activate", data=data)
         assert r.status_code == 200, r.text
     return on_code

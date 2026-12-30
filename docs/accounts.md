@@ -76,8 +76,8 @@ Like GitHub's personal access tokens: anyone who signed in can make tokens for t
 are a `write` / `admin` member of (site admins: any hosted repository). Two ways:
 
 * **Account page** (`/account`, "Personal tokens", "New token"): name, repositories, actions
-  (`read`, `publish`, `promote`, `delete`), package glob (default `*`), expiry (30, 90 or 365 days, or never). The
-  token is shown once; save it with `alloyctl token save --name NAME` (paste it) or put it in `ALLOY_TOKEN`.
+  (`read`, `publish`, `promote`, `delete`), package glob (default `*`), expiry (1 hour, 1, 7, 30, 90 or
+  365 days, or never; default 90 days). The token is shown once; save it with `alloyctl token save --name NAME` (paste it) or put it in `ALLOY_TOKEN`.
 * **From a terminal**, no copy and paste:
 
   ```
