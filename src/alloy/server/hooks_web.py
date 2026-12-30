@@ -140,7 +140,7 @@ def register(app: FastAPI, templates: Jinja2Templates, repo: Repository, viewer:
             if "admin" not in p.scopes:
                 raise Forbidden("managing webhooks needs a personal token of a repository admin, or an admin token")
         else:
-            row = conn.execute("SELECT * FROM users WHERE username=? AND disabled=0", (p.user,)).fetchone()
+            row = conn.execute("SELECT * FROM users WHERE id=? AND disabled=0", (p.user_id,)).fetchone()
             if row is None or not can_manage(conn, User.from_row(row), r) or not p.may_use_repo(r["id"], "delete"):
                 raise Forbidden(f"only owners and admins of {name} manage its webhooks (with a token chosen for it)")
         return p, r

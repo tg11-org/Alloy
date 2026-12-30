@@ -558,6 +558,14 @@ class Client:
         status, body = self.t.request("GET", f"/snap/{urllib.parse.quote(repository)}/resolve/"
                                              f"{urllib.parse.quote(name)}?{q}")
         info = self._check(status, body)
+        for k in ("file", "assert_file"):  # they become file names in dest: plain names only
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,200}", str(info.get(k, ""))):
+                raise TrustError(f"the server sent an unusable file name: {info.get(k)!r}")
+        for k in ("snap_id", "revision"):
+            if not re.fullmatch(r"[A-Za-z0-9]{1,64}", str(info.get(k, ""))):
+                raise TrustError(f"the server sent an unusable {k}: {info.get(k)!r}")
+        if not re.fullmatch(r"[0-9a-f]{96}", str(info.get("sha3_384", ""))):
+            raise TrustError("the server sent no usable sha3-384")
         dest = Path(dest)
         dest.mkdir(parents=True, exist_ok=True)
         base = f"/snap/{urllib.parse.quote(repository)}"

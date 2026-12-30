@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -41,6 +42,19 @@ def service_info(client: Client) -> dict:
     info = client.refresh()["timestamp"].get("ssh")
     if not info or not info.get("host") or not info.get("host_keys"):
         raise TrustError(f"{client.server} does not offer rsync over SSH (no signed host key published)")
+    return checked_info(info)
+
+
+def checked_info(info: dict) -> dict:
+    """These values go into an SSH config and a known_hosts file, one per line: refuse anything but plain ones."""
+    keys = info.get("host_keys")
+    ok = (isinstance(info.get("host"), str) and re.fullmatch(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", info["host"])
+          and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,31}", str(info.get("user", "alloy-sync")))
+          and re.fullmatch(r"[0-9]{1,5}", str(info.get("port", 22))) and 0 < int(info.get("port", 22)) < 65536
+          and isinstance(keys, list) and keys
+          and all(isinstance(k, str) and re.fullmatch(r"[a-z0-9@.-]+ [A-Za-z0-9+/=]+", k) for k in keys))
+    if not ok:
+        raise TrustError("the server's SSH details are not usable (unexpected characters)")
     return info
 
 

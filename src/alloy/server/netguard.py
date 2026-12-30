@@ -124,6 +124,51 @@ class GuardedBackend:
         await self.inner.sleep(seconds)
 
 
+class GuardedSyncBackend:
+    """GuardedBackend for httpx.Client (webhooks): resolve, check, then connect by address."""
+
+    def __init__(self, inner, allow: AllowList):
+        self.inner = inner
+        self.allow = allow
+
+    def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
+        import httpcore
+
+        try:
+            infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        except (OSError, UnicodeError) as e:
+            raise httpcore.ConnectError(f"cannot resolve {host}: {e}") from None
+        addrs = list(dict.fromkeys(i[4][0] for i in infos))
+        if not addrs:
+            raise httpcore.ConnectError(f"{host} has no address")
+        for a in addrs:
+            if not self.allow.permits(host, ipaddress.ip_address(a.split("%")[0])):
+                log.warning("refused to connect to %s: %s is an internal address", host, a)
+                raise httpcore.ConnectError(f"{host} points at a private or local address")
+        for i, a in enumerate(addrs):
+            last = i == len(addrs) - 1
+            t = timeout if last else TRY_SECONDS if timeout is None else min(timeout, TRY_SECONDS)
+            try:
+                return self.inner.connect_tcp(a, port, timeout=t, local_address=local_address,
+                                              socket_options=socket_options)
+            except (httpcore.ConnectError, httpcore.ConnectTimeout):
+                if last:
+                    raise
+
+    def connect_unix_socket(self, *args, **kwargs):
+        raise RuntimeError("webhooks don't use unix sockets")
+
+    def sleep(self, seconds: float) -> None:
+        self.inner.sleep(seconds)
+
+
+def guard_sync_client(client, allow: AllowList) -> None:
+    """Make an httpx.Client (built without a transport of its own) connect only to addresses `allow` permits."""
+    # See upstream_client(): if these attributes ever move, this raises instead of going unguarded.
+    pool = client._transport._pool
+    pool._network_backend = GuardedSyncBackend(pool._network_backend, allow)
+
+
 def upstream_client(cfg, transport=None, **kwargs):
     """The httpx.AsyncClient for a proxy's upstream requests. A given `transport` (tests) is used as it is.
 

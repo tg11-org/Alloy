@@ -2,6 +2,7 @@
 
 import base64
 import hashlib
+import re
 import json
 import secrets
 import time
@@ -121,7 +122,10 @@ def test_sign_in_and_out(site):
     stored = [r["hash"] for r in site.repo.db.connect().execute("SELECT hash FROM sessions")]
     assert token not in stored and hashlib.sha256(token.encode()).hexdigest() in stored
 
-    assert site.web.post("/auth/logout").status_code == 303
+    assert site.web.post("/auth/logout").status_code == 403  # only from Alloy's own Sign out button
+    assert site.web.get("/auth/me").json()["signed_in"] is True
+    form = re.search(r'action="/auth/logout"><input type="hidden" name="csrf" value="([0-9a-f]+)"', page.text)
+    assert site.web.post("/auth/logout", data={"csrf": form[1]}).status_code == 303
     site.web.cookies.clear()
     site.web.cookies.set("alloy_session", token)  # the old cookie no longer works
     assert site.web.get("/auth/me").json()["signed_in"] is False

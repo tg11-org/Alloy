@@ -159,7 +159,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     def page_context(request: Request) -> dict:
         return {"viewer": viewer(request), "accounts_enabled": accounts.enabled,
-                "provider_name": cfg.accounts.provider_name, "here": request.url.path}
+                "provider_name": cfg.accounts.provider_name, "here": request.url.path,
+                "session_csrf": personal.csrf_token(request.cookies.get(SESSION_COOKIE))}
 
     class PageTemplates(Jinja2Templates):
         """Whatever is rendered from a template is one of Alloy's pages (see contentguard)."""
@@ -1129,6 +1130,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     @app.post("/npm/{repository}/-/npm/v1/security/{rest:path}")
     async def npm_audit(request: Request, repository: str, rest: str):
         r = npm_repo(repository, request)
+        if rest not in ("audits", "audits/quick", "advisories/bulk"):  # what npm, pnpm and yarn ask
+            raise NotFound(f"no {rest}")
         body = await request.body()
         if len(body) > 16 * 1024**2:
             raise AlloyError("audit request too large")
@@ -1282,7 +1285,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         return resp
 
     @app.post("/auth/logout", include_in_schema=False)
-    def logout(request: Request):
+    def logout(request: Request, csrf: str = Form("")):
+        if request.cookies.get(SESSION_COOKIE):
+            personal.check_csrf(request.cookies.get(SESSION_COOKIE), csrf)
         accounts.end_session(request.cookies.get(SESSION_COOKIE))
         resp = RedirectResponse("/", status_code=303)
         resp.delete_cookie(SESSION_COOKIE, path="/")
@@ -1356,7 +1361,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             raise Forbidden("SSH keys belong to people: use a personal token (alloyctl login)")
         if p.read_only:
             raise Forbidden("a read-only token can't manage SSH keys")
-        r = repo.db.connect().execute("SELECT * FROM users WHERE username=? AND disabled=0", (p.user,)).fetchone()
+        r = repo.db.connect().execute("SELECT * FROM users WHERE id=? AND disabled=0", (p.user_id,)).fetchone()
         if r is None:
             raise Forbidden("account not found or disabled")
         return User.from_row(r)
