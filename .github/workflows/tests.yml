@@ -34,8 +34,18 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
           cache: pip
-          cache-dependency-path: pyproject.toml
-      - run: python -m pip install -e ".[dev,s3]"
+          cache-dependency-path: |
+            pyproject.toml
+            deploy/requirements.lock
+      # 3.10 gets the pinned versions the server is installed with (deploy/requirements.lock), so the lock is tested;
+      # the newer Pythons get the newest versions, so that a breaking release shows up here first.
+      - if: matrix.python == '3.10'
+        run: |
+          python -m pip install --require-hashes -r deploy/requirements.lock
+          python -m pip install --no-deps -e .
+          python -m pip install "pytest>=8"
+      - if: matrix.python != '3.10'
+        run: python -m pip install -e ".[dev,s3]"
       - run: python -m pytest -rs
       # Skipped above because apt-get needs root.
       - name: Test with the real apt-get
