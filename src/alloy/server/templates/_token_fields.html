@@ -23,5 +23,5 @@ dists · delete = remove versions (repository owners and admins only)</p></field
 <label class="field">Packages (name or glob; the token can't touch any others)
   <input type="text" name="pattern" value="{{ f.pattern or '*' }}" placeholder="*" spellcheck="false"></label>
 <label class="field">Expires
-  <select name="days">{% for d in expiry_choices %}<option value="{{ d }}" {% if (f.days or default_expiry) == d %}selected{% endif %}>
-    {% if d %}in {{ d }} days{% else %}never{% endif %}</option>{% endfor %}</select></label>
+  <select name="days">{% for value, (label, _) in expiry_choices.items() %}
+    <option value="{{ value }}" {% if (f.days or default_expiry) == value %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>

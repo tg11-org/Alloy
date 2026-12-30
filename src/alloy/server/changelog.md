@@ -1,3 +1,8 @@
+## 0.29.2 — 2026-12-30
+
+**Short-lived tokens.** A personal token can now expire after 1 hour, 1 day or 7 days, for tests and one-offs, both on the
+account page and when approving `alloyctl login`. Token lists show the time a token expires (UTC), not only the date.
+
 ## 0.29.1 — 2026-12-30
 
 **Tables stay inside their boxes.** On the account page a token for many repositories pushed the table and its Revoke buttons

@@ -763,7 +763,7 @@ def cmd_token_list(args):
         if r["repositories"]:
             where = " in " + ",".join(repos.get(i, f"#{i}") for i in json.loads(r["repositories"]))
         print(f"{r['id']:4}  {r['name']:24} {state:8} {owner:16} {r['scopes']}{where}"
-              f"  expires {(r['expires'] or 'never')[:10]}  last used {r['last_used'] or 'never'}")
+              f"  expires {r['expires'] or 'never'}  last used {r['last_used'] or 'never'}")
 
 
 def cmd_token_revoke(args):

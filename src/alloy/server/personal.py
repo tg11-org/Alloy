@@ -29,8 +29,17 @@ from .auth import ACTIONS
 from .browse import group_members
 from .service import AlloyError, Forbidden, NotFound
 
-EXPIRY_CHOICES = (30, 90, 365, 0)        # days; 0 = never
-DEFAULT_EXPIRY = 90
+# What the forms send as `days` -> (label, lifetime). Days are plain numbers; "0" is never.
+EXPIRY_CHOICES: dict[str, tuple[str, dt.timedelta | None]] = {
+    "1h": ("in 1 hour", dt.timedelta(hours=1)),
+    "1": ("in 1 day", dt.timedelta(days=1)),
+    "7": ("in 7 days", dt.timedelta(days=7)),
+    "30": ("in 30 days", dt.timedelta(days=30)),
+    "90": ("in 90 days", dt.timedelta(days=90)),
+    "365": ("in 365 days", dt.timedelta(days=365)),
+    "0": ("never", None),
+}
+DEFAULT_EXPIRY = "90"
 LOGIN_TTL = 600                          # seconds a `alloyctl login` code stays valid
 POLL_INTERVAL = 3
 USER_CODE_ALPHABET = "BCDFGHJKLMNPQRSTVWXZ"  # no vowels (no words), no look-alikes
@@ -95,7 +104,7 @@ def with_members(conn, user: User, repo_ids: list[int]) -> list[int]:
 
 
 def _validate(conn, user: User, name: str, actions: list[str], pattern: str, repo_ids: list[int],
-              days: int) -> tuple[list[str], list[int], str | None]:
+              days: str) -> tuple[list[str], list[int], str | None]:
     name = (name or "").strip()
     if not NAME_RE.match(name):
         raise AlloyError("give the token a name: letters, digits, spaces and . _ @ : + - (up to 64)")
@@ -119,13 +128,14 @@ def _validate(conn, user: User, name: str, actions: list[str], pattern: str, rep
         raise Forbidden("you can only make tokens for repositories you own or may write to"
                         + ("; for the others make a token that only has read" if set(repo_ids) <= allowed | readable else ""))
     if days not in EXPIRY_CHOICES:
-        raise AlloyError(f"expiry must be one of {', '.join(str(d) for d in EXPIRY_CHOICES)} days (0 = never)")
-    expires = md.iso(md.utcnow() + dt.timedelta(days=days)) if days else None
+        raise AlloyError(f"expiry must be one of: {', '.join(label for label, _ in EXPIRY_CHOICES.values())}")
+    lifetime = EXPIRY_CHOICES[days][1]
+    expires = md.iso(md.utcnow() + lifetime) if lifetime else None
     return [f"{a}:{pattern}" for a in actions], repo_ids, expires
 
 
 def create(conn, user: User, name: str, actions: list[str], pattern: str, repo_ids: list[int],
-           days: int = DEFAULT_EXPIRY, ip: str | None = None) -> tuple[str, dict]:
+           days: str = DEFAULT_EXPIRY, ip: str | None = None) -> tuple[str, dict]:
     """Make a personal token now (Account page). Returns (token, info); the token is shown once."""
     scopes, repo_ids, expires = _validate(conn, user, name, actions, pattern, repo_ids, days)
     token = auth.create_token(conn, name.strip(), scopes, user.id, repo_ids, expires)
@@ -204,7 +214,7 @@ def pending(conn, user_code: str) -> dict | None:
 
 
 def decide(conn, user: User, user_code: str, approve: bool, name: str = "", actions: list[str] = (),
-           pattern: str = "*", repo_ids: list[int] = (), days: int = DEFAULT_EXPIRY, ip: str | None = None) -> dict:
+           pattern: str = "*", repo_ids: list[int] = (), days: str = DEFAULT_EXPIRY, ip: str | None = None) -> dict:
     row = pending(conn, user_code)
     if row is None:
         raise NotFound("that code is unknown or expired; run alloyctl login again")
