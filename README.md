@@ -67,7 +67,7 @@ match the SHA-256 digest GitHub publishes; `releases/latest/download/...`, tag s
 of the GitHub API work too.
 
 **Linux ISOs** ([docs/iso.md](docs/iso.md)): `/iso/<repo>/ubuntu/desktop/latest.iso` is the newest Ubuntu image, checked
-against the distribution's SHA-256 and kept for the next machine. Debian, Fedora, Arch, Linux Mint and Alpine too.
+against the distribution's own signature and kept for the next machine. Debian, Fedora, Arch, Linux Mint and Alpine too.
 
 **Admin panel, organizations, group repositories** ([docs/admin.md](docs/admin.md)): `/admin` for site admins,
 organizations that own repositories together, and group repositories that put several apt, Python or Hugging Face

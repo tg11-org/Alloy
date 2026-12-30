@@ -9,14 +9,18 @@ import pytest
 from fastapi.testclient import TestClient
 
 from alloy.config import from_dict
+from alloy.openpgp import SigningKey
 from alloy.server import iso as iso_mod
 from alloy.server.app import create_app
 from alloy.server.apt import AptProxy
 from alloy.server.iso import parse_range
-from alloy.server.iso_sources import SOURCES, dirs, sums
+from alloy.server.iso_sources import SOURCES, Listing, dirs, sums
+from alloy.server.pgp_verify import load_keys
 from alloy.server.service import AlloyError
 
 ISO = os.urandom(300_000)
+KEY, OTHER = SigningKey.generate("Test distribution"), SigningKey.generate("Somebody else")
+SIGNATURES = (".gpg", ".sign", ".sig", ".asc")
 
 
 def sha(b):
@@ -39,6 +43,7 @@ class Upstream:
         self.down = False
         self.cut_after = []      # for the next downloads: how many bytes arrive before the connection breaks
         self.resumes = True
+        self.signer = KEY        # signs every file whose signature is asked for; None: there are no signatures
         self.gate = None         # an asyncio.Event a download waits for halfway
 
     def handler(self, request):
@@ -48,6 +53,9 @@ class Upstream:
             raise httpx.ConnectError("down")
         if url in self.gone:
             return httpx.Response(403, content=b"<h1>Forbidden</h1>")
+        signed, ext = os.path.splitext(url)
+        if url not in self.files and ext in SIGNATURES and signed in self.files and self.signer:
+            return httpx.Response(200, text=self.signer.detached(self.files[signed]))
         if url not in self.files:
             return httpx.Response(404)
         body = self.files[url]
@@ -101,6 +109,9 @@ def ubuntu(up):
 @pytest.fixture
 def iso(env, monkeypatch):
     monkeypatch.setattr(iso_mod, "RETRY_SECONDS", 0)
+    for src in SOURCES.values():
+        monkeypatch.setattr(src, "signers", {KEY.fingerprint: "Test distribution"})
+        monkeypatch.setitem(src.__dict__, "keys", load_keys(KEY.armored_certificate(), src.signers))
     env.up = Upstream()
     ubuntu(env.up)
     env.cfg.iso.min_free_bytes = 0
@@ -125,7 +136,8 @@ def test_newest_by_version_not_by_list_order(iso):
     assert j == {"distro": "ubuntu", "edition": "desktop", "arch": "amd64", "version": "24.04.5.1",
                  "file": "ubuntu-24.04.5.1-desktop-amd64.iso", "size": len(ISO), "sha256": sha(ISO),
                  "url": "http://testserver" + NOBLE, "cached": False,
-                 "upstream_url": "https://releases.ubuntu.com/24.04/ubuntu-24.04.5.1-desktop-amd64.iso"}
+                 "upstream_url": "https://releases.ubuntu.com/24.04/ubuntu-24.04.5.1-desktop-amd64.iso",
+                 "signature": {"status": "verified", "signs": "checksums", "key": KEY.fingerprint, "signer": "Test distribution"}}
     r = iso.tc.get("/iso/iso/ubuntu/desktop/latest.iso.sha256?release=24.04")
     assert r.text == f"{sha(ISO)}  ubuntu-24.04.5.1-desktop-amd64.iso\n"
     assert iso.up.downloads() == []
@@ -422,7 +434,143 @@ def test_private_repository_and_read_tokens(iso):
     assert iso.tc.get(latest, headers={"Authorization": f"Bearer {good}"}).status_code == 200
 
 
+# --- signatures ------------------------------------------------------------------------------------
+
+LATEST = "/iso/iso/ubuntu/desktop/latest.json?release=24.04"
+SUMS = "releases.ubuntu.com/24.04/SHA256SUMS"
+ALPINE = "dl-cdn.alpinelinux.org/alpine"
+VIRT = "/iso/iso/alpine/alpine-virt-3.25.1-x86_64.iso"
+
+
+def alpine(up, body=ISO):
+    file = "alpine-virt-3.25.1-x86_64.iso"
+    up.files[f"{ALPINE}/latest-stable/releases/x86_64/latest-releases.yaml"] = up.files[
+        f"{ALPINE}/v3.25/releases/x86_64/latest-releases.yaml"] = (
+        f"---\n-\n  branch: v3.25\n  file: {file}\n  sha256: {sha(body)}\n").encode()
+    up.files[f"{ALPINE}/v3.25/releases/x86_64/{file}"] = body
+
+
+def everything_expires(iso):
+    with iso.repo.db.connect() as conn:
+        conn.execute("UPDATE proxy_cache SET fetched='2020-01-01T00:00:00Z'")
+
+
+@pytest.mark.parametrize("signer, why", [(None, "has no signature"), (OTHER, "doesn't know")])
+def test_unsigned_lists_give_no_image(iso, signer, why):
+    iso.up.signer = signer
+    for path in (LATEST, NOBLE, NOBLE + ".sha256", LATEST.replace(".json", ".iso")):
+        r = iso.tc.get(path, follow_redirects=False)
+        assert r.status_code == 502 and why in r.json()["error"] and "Ubuntu" in r.json()["error"], path
+    assert iso.up.downloads() == []
+    iso.cfg.iso.require_signatures = False  # then it is there, and says so
+    j = iso.tc.get(LATEST).json()["signature"]
+    assert j["status"] == "unverified" and j["key"] is None and why in j["problem"]
+    for _ in ("miss", "hit"):
+        r = iso.tc.get(NOBLE)
+        assert r.content == ISO and r.headers["x-alloy-signature"] == "unverified"
+    assert "Not verified" in iso.tc.get("/iso/iso/").text
+    iso.cfg.iso.require_signatures = True   # what was kept unverified doesn't count any more
+    assert iso.tc.get(NOBLE).status_code == 502
+
+
+@pytest.mark.parametrize("require", [True, False])
+def test_changed_lists_are_always_refused(iso, require):
+    iso.cfg.iso.require_signatures = require
+    evil = b"evil" * 1000
+    iso.up.files[SUMS + ".gpg"] = KEY.detached(iso.up.files[SUMS]).encode()
+    iso.up.files[SUMS] = iso.up.files[SUMS].replace(sha(ISO).encode(), sha(evil).encode())
+    iso.up.files["releases.ubuntu.com/24.04/ubuntu-24.04.5.1-desktop-amd64.iso"] = evil
+    for _ in range(3):
+        for path in (LATEST, NOBLE):
+            r = iso.tc.get(path, follow_redirects=False)
+            assert r.status_code == 502 and "does not match" in r.json()["error"]
+    assert iso.up.downloads() == []
+    assert len([h for h in iso.up.hits if h[1] == SUMS]) == 2  # asked for once more, but not for every request
+
+
+def test_list_that_is_newer_than_the_kept_signature(iso):
+    assert iso.tc.get(LATEST).status_code == 200
+    iso.up.files[SUMS] += f"{sha(b'new')} *ubuntu-24.04.6-desktop-amd64.iso\n".encode()
+    iso.up.files["releases.ubuntu.com/24.04/ubuntu-24.04.6-desktop-amd64.iso"] = b"new"
+    with iso.repo.db.connect() as conn:  # only the list is due for another look
+        conn.execute("UPDATE proxy_cache SET fetched='2020-01-01T00:00:00Z' WHERE path LIKE '%SHA256SUMS'")
+    assert iso.tc.get(LATEST).json()["version"] == "24.04.6"
+
+
+def test_a_verified_image_stays_when_the_list_goes_bad(iso):
+    iso.tc.get(NOBLE)
+    iso.up.signer = None
+    everything_expires(iso)
+    j = iso.tc.get(LATEST).json()
+    assert j["cached"] and j["signature"]["status"] == "verified"
+    r = iso.tc.get(NOBLE)
+    assert r.content == ISO and r.headers["x-alloy-signature"] == "verified" and len(iso.up.downloads()) == 1
+    assert "Test distribution" in iso.tc.get("/iso/iso/").text
+
+
+def test_images_kept_before_signatures_were_checked(iso):
+    alpine(iso.up)
+    iso.tc.get(NOBLE), iso.tc.get(VIRT)
+    with iso.repo.db.connect() as conn:
+        conn.execute("UPDATE proxy_cache SET headers=NULL")
+    assert iso.tc.get(NOBLE).headers["x-alloy-cache"] == "hit"   # on a signed list: that settles it
+    assert iso.tc.get(VIRT).headers["x-alloy-cache"] == "miss"   # its own signature was never checked
+    assert iso.tc.get(VIRT).headers["x-alloy-cache"] == "hit"
+    iso.up.files[SUMS] = b""
+    everything_expires(iso)
+    assert iso.tc.get(NOBLE).content == ISO                      # and it is remembered
+
+
+def test_image_with_its_own_signature(iso):
+    alpine(iso.up)
+    sig = "https://" + ALPINE + "/v3.25/releases/x86_64/alpine-virt-3.25.1-x86_64.iso.asc"
+    j = iso.tc.get("/iso/iso/alpine/virt/latest.json").json()
+    assert j["signature"] == {"status": "pending", "signs": "image", "key": None, "url": sig}
+    assert iso.tc.get(VIRT + ".sha256").headers["x-alloy-signature"] == "pending"  # that hash isn't signed
+    assert iso.tc.get(NOBLE + ".sha256").headers["x-alloy-signature"] == "verified"
+    iso.up.cut_after = [70_000]
+    r = iso.tc.get(VIRT)
+    assert r.content == ISO and r.headers["x-alloy-signature"] == "pending"
+    assert iso.tc.get(VIRT).headers["x-alloy-signature"] == "verified"
+    assert iso.tc.get("/iso/iso/alpine/virt/latest.json").json()["signature"]["key"] == KEY.fingerprint
+
+
+def test_image_with_a_wrong_signature_never_completes(iso):
+    alpine(iso.up)
+    iso.up.files[f"{ALPINE}/v3.25/releases/x86_64/alpine-virt-3.25.1-x86_64.iso.asc"] = KEY.detached(b"the real one").encode()
+    iso.cfg.iso.require_signatures = False  # refused all the same
+    got = b""
+    with pytest.raises(Exception):
+        with iso.tc.stream("GET", VIRT) as r:
+            for c in r.iter_raw():
+                got += c
+    assert len(got) < len(ISO)
+    r = iso.tc.get(VIRT)
+    assert r.status_code == 502 and "signature" in r.json()["error"] and len(iso.up.downloads()) == 1
+    assert not list((iso.cfg.cache_dir / "iso" / ".partial").iterdir())
+
+
+@pytest.mark.parametrize("signer", [None, OTHER])
+def test_image_without_a_signature(iso, signer):
+    alpine(iso.up)
+    iso.up.signer = signer
+    assert iso.tc.get(VIRT).status_code == 502 and iso.up.downloads() == []
+    iso.cfg.iso.require_signatures = False
+    for _ in ("miss", "hit"):
+        r = iso.tc.get(VIRT)
+        assert r.content == ISO and r.headers["x-alloy-signature"] == "unverified"
+
+
+def test_redirect_to_an_image_with_its_own_signature_is_not_verified(iso):
+    alpine(iso.up)
+    iso.cfg.iso.max_file_bytes = 1000
+    r = iso.tc.get(VIRT, follow_redirects=False)
+    assert r.status_code == 302 and r.headers["x-alloy-signature"] == "unverified"
+    assert iso.tc.get(NOBLE, follow_redirects=False).headers["x-alloy-signature"] == "verified"
+
+
 def test_config():
+    assert from_dict({}).iso.require_signatures is True and from_dict({"iso": {"require_signatures": False}}).iso.require_signatures is False
     cfg = from_dict({"iso": {"max_cache_bytes": 5, "max_downloads": 1}})
     assert (cfg.iso.max_cache_bytes, cfg.iso.max_downloads, cfg.iso.max_file_bytes) == (5, 1, 8 * 1024**3)
 
@@ -431,8 +579,9 @@ def test_config():
 
 def newest(distro, edition, files, arch="amd64", release=None):
     async def go():
-        async def get(url):
-            return files.get(url)
+        async def get(url, sig_url=None):
+            text = files.get(url)
+            return Listing(text, "FPR") if sig_url and text is not None else text
 
         return [i async for i in SOURCES[distro].images(get, SOURCES[distro].upstreams, edition, arch, release)]
 
@@ -469,15 +618,29 @@ def test_fedora():
             e("45", "45/Fedora-Workstation-Live-45-1.5.aarch64.iso", H[3]), e("45", "45/Fedora-Server-dvd-x86_64-45-1.5.iso", H[4]),
             e("42", "42/Fedora-Workstation-Live-x86_64-42-1.1.iso", H[5]), "junk", {}]
     files = {"https://fedoraproject.org/releases.json": json.dumps(data)}
-    assert [(i.version, i.sha256) for i in newest("fedora", "workstation", files)] == [("45", H[2]), ("44", H[1]), ("42", H[5])]
+
+    def signed(where, name, *images):
+        files[f"{mirror}/{where}/{name}-CHECKSUM"] = "".join(f"# {f}: 5 bytes\nSHA256 ({f}) = {h}\n" for f, h in images)
+
+    signed("44", "Fedora-Workstation-44-1.7-x86_64", ("Fedora-Workstation-Live-44-1.7.x86_64.iso", H[1]))
+    signed("45", "Fedora-Workstation-45-1.5-x86_64", ("Fedora-Workstation-Live-45-1.5.x86_64.iso", H[2]))
+    signed("45", "Fedora-Workstation-45-1.5-aarch64", ("Fedora-Workstation-Live-45-1.5.aarch64.iso", H[3]))
+    signed("45", "Fedora-Server-45-1.5-x86_64", ("Fedora-Server-dvd-x86_64-45-1.5.iso", H[4]))
+    signed("42", "Fedora-Workstation-42-1.1-x86_64", ("Fedora-Workstation-Live-x86_64-42-1.1.iso", H[0]))  # not the JSON's hash
+    assert [(i.version, i.sha256) for i in newest("fedora", "workstation", files)] == [("45", H[2]), ("44", H[1]), ("42", H[0])]
     assert [i.sha256 for i in newest("fedora", "workstation", files, "arm64")] == [H[3]]
     assert [i.file for i in newest("fedora", "server", files, release="45")] == ["Fedora-Server-dvd-x86_64-45-1.5.iso"]
+    assert {i.signer for i in newest("fedora", "workstation", files)} == {"FPR"}
+    del files[f"{mirror}/45/Fedora-Workstation-45-1.5-x86_64-CHECKSUM"]
+    signed("44", "Fedora-Workstation-44-1.7-x86_64", ("another.iso", H[1]))
+    assert [(i.signer, bool(i.problem)) for i in newest("fedora", "workstation", files)] == [(None, True), (None, True), ("FPR", False)]
 
 
 def test_arch_mint_alpine():
     files = {"https://geo.mirror.pkgbuild.com/iso/latest/sha256sums.txt":
              f"{H[0]}  archlinux-2026.12.01-x86_64.iso\n{H[0]}  archlinux-x86_64.iso\n{H[1]}  archlinux-bootstrap-2026.12.01-x86_64.tar.zst\n"}
-    assert [i.file for i in newest("arch", "base", files)] == ["archlinux-2026.12.01-x86_64.iso"]
+    assert [(i.file, i.signer, i.sig_url) for i in newest("arch", "base", files)] == [
+        ("archlinux-2026.12.01-x86_64.iso", None, "https://geo.mirror.pkgbuild.com/iso/latest/archlinux-2026.12.01-x86_64.iso.sig")]
     m = "https://mirrors.edge.kernel.org/linuxmint/stable"
     files = {m + "/": listing("20", "22.3", "27").decode(), m + "/27/sha256sum.txt": f"{H[0]} *linuxmint-27-xfce-64bit.iso\n",
              m + "/22.3/sha256sum.txt": f"{H[1]} *linuxmint-22.3-xfce-64bit.iso\n"}
@@ -488,6 +651,7 @@ def test_arch_mint_alpine():
         f'  iso: alpine-{t}-3.25.1-x86_64.{x}\n  sha256: {h}\n  sha512: ff\n'
         for t, x, h in (("minirootfs", "tar.gz", H[0]), ("standard", "iso", H[1]), ("virt", "iso", H[2])))
     got = newest("alpine", "virt", {a + "/latest-stable/releases/x86_64/latest-releases.yaml": text})
+    assert got[0].sig_url == got[0].url + ".asc" and got[0].signer is None
     assert [(i.url, i.sha256) for i in got] == [(a + "/v3.25/releases/x86_64/alpine-virt-3.25.1-x86_64.iso", H[2])]
 
 

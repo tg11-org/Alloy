@@ -7,6 +7,15 @@ next to each other, so the last columns are no longer out of sight.
 
 No database change.
 
+## 0.30.0 — 2026-12-30
+
+**Linux ISOs: the distribution's signature is checked.** Alloy now comes with the OpenPGP keys of Ubuntu, Debian, Fedora, Arch,
+Linux Mint and Alpine, and hands out an image only if the distribution signed it: the list of checksums, or for Arch and Alpine
+the image itself, before the last piece is sent. The page of an ISO proxy shows who signed each image that is kept, `latest.json`
+has a `signature`, and downloads carry `X-Alloy-Signature`. An image that can't be verified is an error with the reason;
+`[iso] require_signatures = false` hands it out marked as unverified instead. The "Linux ISOs" guide lists the keys and where
+their fingerprints come from. No database change.
+
 ## 0.29.6 — 2026-12-30
 
 **A tighter service and pinned dependencies.** For people who run their own server; Alloy itself behaves the same.

@@ -100,6 +100,7 @@ max_cache_bytes = 21474836480     # 20 GiB, least recently used images go first
 max_file_bytes = 8589934592       # 8 GiB
 min_free_bytes = 10737418240      # 10 GiB of the disk always stay free
 max_downloads = 2                 # images fetched at the same time
+require_signatures = true         # no image without a valid signature by its distribution; false marks it "unverified"
 
 [ratelimit]
 # Token buckets per client IP and per API token, in memory. Off until enabled. Check first that the client IP is
