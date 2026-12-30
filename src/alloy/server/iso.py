@@ -16,6 +16,9 @@ Images are gigabytes, so they are handled differently from the other proxies' fi
   on the next request, after a server restart.
 * The last piece is held back until the whole file matches the distribution's SHA-256, so a bad file ends in a broken
   download, never in a finished one.
+* The SHA-256 has to be the distribution's own: it comes from a list signed with the distribution's OpenPGP key, or else
+  the image itself is signed (alloy.server.iso_sources). Without a valid signature there is no image, unless
+  [iso] require_signatures is off; then it is marked as not verified. A signature that is wrong is refused either way.
 * They have a size limit of their own ([iso] max_cache_bytes), apart from the other caches', so one ISO can't push out
   thousands of packages. Room is made before a download starts. What doesn't fit is a redirect to the distribution.
 """
@@ -24,6 +27,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import logging
 import os
 import re
@@ -33,8 +37,9 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from .apt import UpstreamError
-from .iso_sources import ARCH_ALIASES, MIRRORS, SOURCES, VERSION_RE, Image, Source, vkey
+from .iso_sources import ARCH_ALIASES, MIRRORS, SOURCES, VERSION_RE, Image, Listing, Problem, Source, vkey
 from .netguard import AllowList, refused_url
+from .pgp_verify import OpenPGPError, Signature, UnknownKey, read_signature, verify_clearsigned, verify_detached
 from .proxycache import CachedProxy, safe_key
 from .service import AlloyError, NotFound
 
@@ -71,7 +76,9 @@ def parse_range(header: str | None, size: int) -> tuple[int, int] | None:
 class Download:
     """One image on its way into the cache."""
 
-    def __init__(self, proxy: IsoProxy, r, key: str, img: Image, size: int, partial: Path):
+    def __init__(self, proxy: IsoProxy, r, key: str, img: Image, size: int, partial: Path,
+                 signature: Signature | None = None):
+        self.signature = signature  # of the image itself, still to be checked
         self.proxy, self.r, self.key, self.img, self.size, self.partial = proxy, r, key, img, size, partial
         self.have = 0               # bytes on disk that have been hashed
         # What an interrupted download left. It takes seconds to hash, so its readers are better off waiting.
@@ -108,6 +115,7 @@ class Download:
 
     async def fetch(self) -> None:
         digest = hashlib.sha256()
+        signed = self.signature.hasher() if self.signature else None
         self.partial.parent.mkdir(parents=True, exist_ok=True)
         with open(self.partial, "a+b", buffering=0) as f:
             os.chmod(self.partial, 0o640)
@@ -116,6 +124,8 @@ class Download:
             f.seek(0)
             while piece := await asyncio.to_thread(f.read, PIECE):  # left over from an interrupted download
                 await asyncio.to_thread(digest.update, piece)
+                if signed:
+                    await asyncio.to_thread(signed.update, piece)
                 self.have += len(piece)
                 self.answered.set()
                 self.step()
@@ -125,6 +135,8 @@ class Download:
                 while view:
                     view = view[f.write(view):]
                 digest.update(data)
+                if signed:
+                    signed.update(data)
 
             idle = 0
             while self.have < self.size:
@@ -144,7 +156,16 @@ class Download:
             self.partial.unlink(missing_ok=True)
             self.proxy.bad[self.img.sha256] = time.monotonic()
             raise UpstreamError(f"{self.img.file} does not match the SHA-256 its distribution publishes")
+        signer = self.img.signer
+        if self.signature:
+            try:
+                signer = self.signature.check(signed)
+            except OpenPGPError as e:
+                self.partial.unlink(missing_ok=True)
+                self.proxy.bad[self.img.sha256] = time.monotonic()
+                raise UpstreamError(f"{self.img.file} is not what its distribution signed: {e}") from None
         self.proxy.store_file(self.r, self.key, str(self.partial), self.size, "sha256:" + self.img.sha256, MEDIA_TYPE)
+        self.proxy.record_signer(self.r, self.key, self.img.sha256, signer)
 
     async def connection(self, write) -> None:
         """Fetch from self.have on, until the file is complete or the connection ends."""
@@ -230,6 +251,7 @@ class IsoProxy(CachedProxy):
         super().__init__(repo, transport)
         self.downloads: dict[tuple[int, str], Download] = {}
         self.bad: dict[str, float] = {}                              # sha256 -> when it failed its check
+        self.distrusted: dict[str, float] = {}                       # url of a list -> when its signature was wrong
         self.probes: dict[str, tuple[float, int, int | None]] = {}   # url -> when, status, size
 
     async def close(self):
@@ -260,7 +282,7 @@ class IsoProxy(CachedProxy):
 
     # --- finding images ------------------------------------------------------------------------
 
-    async def text(self, r, url: str) -> str | None:
+    async def data(self, r, url: str, fresh: bool = False) -> bytes | None:
         """A small upstream file, cached; None if the upstream has none. An old copy beats an unreachable upstream."""
         import httpx
 
@@ -270,11 +292,11 @@ class IsoProxy(CachedProxy):
             raise UpstreamError(f"cannot cache {url}")
         row = self.cached(r, key)
 
-        def load(fetched: bool = False) -> str:
+        def load(fetched: bool = False) -> bytes:
             self.touch(r, key, row, fetched=fetched)
-            return self.local(r, key).read_text("utf-8", "replace")
+            return self.local(r, key).read_bytes()
 
-        if row is not None and self.age(row) < self.settings(r)["ttl"]:
+        if not fresh and row is not None and self.age(row) < self.settings(r)["ttl"]:
             return load()
         headers = {"If-None-Match": row["etag"]} if row is not None and row["etag"] else {}
         try:
@@ -282,7 +304,10 @@ class IsoProxy(CachedProxy):
         except httpx.HTTPError as e:
             if row is not None:
                 return load()
-            raise UpstreamError(f"{u.hostname} unreachable: {e.__class__.__name__}") from None
+            try:  # as in probe(): the next mirror may be up
+                resp = await self.client().get(url)
+            except httpx.HTTPError:
+                raise UpstreamError(f"{u.hostname} unreachable: {e.__class__.__name__}") from None
         if resp.status_code == 304 and row is not None:
             return load(True)
         if resp.status_code in GONE:
@@ -293,7 +318,78 @@ class IsoProxy(CachedProxy):
                 return load()
             raise UpstreamError(f"{u.hostname} answered HTTP {resp.status_code}")
         self.store_bytes(r, key, resp.content, resp.headers.get("etag"), "text/plain")
-        return resp.content.decode("utf-8", "replace")
+        return resp.content
+
+    async def text(self, r, url: str) -> str | None:
+        body = await self.data(r, url)
+        return None if body is None else body.decode("utf-8", "replace")
+
+    async def listing(self, r, src: Source, url: str, sig_url: str) -> Listing | None:
+        """A checksum file and who signed it; None if the upstream has none. sig_url == url: it carries its signature."""
+        out = None
+        for fresh in (False, True):
+            body = await self.data(r, url, fresh)
+            if body is None:
+                return None
+            sig = body if sig_url == url else await self.data(r, sig_url, fresh)
+            try:
+                if sig is None:
+                    return Listing(body.decode("utf-8", "replace"), None, Problem(f"{host(url)} has no signature for it"))
+                if sig_url == url:
+                    return Listing(*verify_clearsigned(body.decode("utf-8", "replace"), src.keys))
+                return Listing(body.decode("utf-8", "replace"), verify_detached(body, sig, src.keys))
+            except UnknownKey as e:
+                return Listing(body.decode("utf-8", "replace"), None, Problem(str(e)))
+            except OpenPGPError as e:
+                out = Listing(body.decode("utf-8", "replace"), None, Problem(str(e), forged=True))
+            # The list and its signature are two files, and one of the copies here may be older than the other: ask once more.
+            if time.monotonic() - self.distrusted.get(url, -BAD_SECONDS) < BAD_SECONDS:
+                break
+        else:
+            self.distrusted[url] = time.monotonic()
+            log.warning("%s: wrong signature: %s", url, out.problem.why)
+        return out
+
+    def getter(self, r, src: Source):
+        """The `get` that src.images() takes."""
+        async def get(url: str, sig_url: str | None = None):
+            return await (self.listing(r, src, url, sig_url) if sig_url else self.text(r, url))
+
+        return get
+
+    async def image_signature(self, r, img: Image) -> Signature | None:
+        """The signature over the image itself, to be checked when it has arrived. UpstreamError if there has to be one."""
+        if not img.sig_url:
+            return None
+        body = await self.data(r, img.sig_url)
+        try:
+            if body is None:
+                raise UnknownKey(f"{host(img.sig_url)} has no signature for it")
+            return read_signature(body, SOURCES[img.distro].keys)
+        except OpenPGPError as e:
+            if refusal := self.refusal(img, Problem(str(e), forged=not isinstance(e, UnknownKey))):
+                raise refusal from None
+            return None
+
+    def refusal(self, img: Image, problem: Problem | None) -> UpstreamError | None:
+        """The error to answer with instead of an image that has this problem, None if it may be used."""
+        if problem and (problem.forged or self.cfg.iso.require_signatures):
+            return UpstreamError(f"can't verify that {SOURCES[img.distro].title} published {img.file}: {problem.why}")
+        return None
+
+    def record_signer(self, r, key: str, sha256: str, signer: str | None) -> None:
+        """Remember which key vouched for a kept image. With its hash, so that it can't be taken for another file's."""
+        note = json.dumps({"sha256": sha256, "signer": signer}) if signer else None
+        with self.repo.db.connect() as conn:
+            conn.execute("UPDATE proxy_cache SET headers=? WHERE repository_id=? AND path=?", (note, r["id"], key))
+
+    @staticmethod
+    def recorded_signer(row) -> str | None:
+        """The key that vouched for a kept image, if it still counts as the distribution's."""
+        note = json.loads(row["headers"] or "{}")
+        distro = row["path"].partition("/")[0]
+        ok = row["etag"] == f"sha256:{note.get('sha256')}" and distro in SOURCES and note.get("signer") in SOURCES[distro].signers
+        return note["signer"] if ok else None
 
     async def probe(self, url: str) -> tuple[int, int | None]:
         """(status, size) of an image upstream, remembered for a few minutes. UpstreamError if there's no telling."""
@@ -318,7 +414,25 @@ class IsoProxy(CachedProxy):
     def cached_image(self, r, img: Image):
         """The cache row of exactly this image (a rebuilt one with the same name doesn't count)."""
         row = self.cached(r, f"{img.distro}/{img.file}")
-        return row if row is not None and row["etag"] == "sha256:" + img.sha256 else None
+        if row is None or row["etag"] != "sha256:" + img.sha256:
+            return None
+        # Kept since before Alloy checked signatures, and not on a signed list: fetched again, this time with the check.
+        trusted = img.signer or self.recorded_signer(row) or not self.cfg.iso.require_signatures
+        return row if trusted else None
+
+    def signature(self, r, img: Image) -> dict:
+        """What is known about an image's signature, for clients and pages."""
+        src, row = SOURCES[img.distro], self.cached_image(r, img)
+        signer = img.signer or (self.recorded_signer(row) if row is not None else None)
+        out = {"status": "verified" if signer else "pending" if img.sig_url and row is None else "unverified",
+               "signs": src.signs, "key": signer}
+        if signer:
+            out["signer"] = src.signers[signer]
+        if img.sig_url:
+            out["url"] = img.sig_url
+        if img.problem and not signer:
+            out["problem"] = img.problem.why
+        return out
 
     def _args(self, src: Source, edition: str, arch: str | None, release: str | None) -> tuple[str, str, str | None]:
         if edition not in src.editions:
@@ -336,9 +450,10 @@ class IsoProxy(CachedProxy):
         src = self.source(r, distro)
         edition, arch, release = self._args(src, edition, arch, release)
         problem = None
-        async for img in src.images(lambda url: self.text(r, url), self.upstreams(r), edition, arch, release):
+        async for img in src.images(self.getter(r, src), self.upstreams(r), edition, arch, release):
             if self.cached_image(r, img) is not None:
                 return img
+            problem = problem or self.refusal(img, img.problem)
             if problem is None:  # after a hiccup only a cached image will do: an older one isn't the newest
                 try:
                     status, _ = await self.probe(img.url)
@@ -360,13 +475,18 @@ class IsoProxy(CachedProxy):
         row = self.cached(r, f"{distro}/{file}")
         problem = None
         try:
-            async for img in src.images(lambda url: self.text(r, url), self.upstreams(r), edition, arch, version):
+            async for img in src.images(self.getter(r, src), self.upstreams(r), edition, arch, version):
                 if img.file == file:
-                    return img
+                    problem = None if self.cached_image(r, img) is not None else self.refusal(img, img.problem)
+                    if problem is None:
+                        return img
+                    break
         except UpstreamError as e:
             problem = e
         if row is not None:  # no longer listed, or the upstream is down
-            return Image(distro, edition, arch, version, file, "", row["etag"].removeprefix("sha256:"))
+            signer = self.recorded_signer(row)
+            if signer or not self.cfg.iso.require_signatures:
+                return Image(distro, edition, arch, version, file, "", row["etag"].removeprefix("sha256:"), signer)
         raise problem or NotFound(f"{src.title} doesn't list {file}; try {edition}/latest.iso")
 
     # --- downloads -------------------------------------------------------------------------
@@ -420,24 +540,32 @@ class IsoProxy(CachedProxy):
         from fastapi.responses import FileResponse, Response, StreamingResponse
 
         key = f"{img.distro}/{img.file}"
-        base = {"ETag": f'"{img.sha256}"', "X-Alloy-SHA256": img.sha256, "Accept-Ranges": "bytes"}
+        base = {"ETag": f'"{img.sha256}"', "X-Alloy-SHA256": img.sha256, "Accept-Ranges": "bytes",
+                "X-Alloy-Signature": self.signature(r, img)["status"]}
         row = self.cached_image(r, img)
         if row is not None:
             self.touch(r, key, row)
+            if img.signer and not self.recorded_signer(row):  # kept since before Alloy checked signatures
+                self.record_signer(r, key, img.sha256, img.signer)
             return FileResponse(self.local(r, key), media_type=MEDIA_TYPE, filename=img.file,
                                 headers={**base, "X-Alloy-Cache": "hit", "Cache-Control": "public, max-age=86400"})
         # Until the copy here is complete, nothing on the way may keep one either.
         base["Cache-Control"] = "no-store"
 
         def upstream():
+            # A signature over the image itself can't be checked for an image that doesn't pass through here.
             return Response(status_code=302, headers={"Location": img.url, "X-Alloy-Cache": "redirect",
-                                                      "X-Alloy-SHA256": img.sha256, "Cache-Control": "no-store"})
+                                                      "X-Alloy-SHA256": img.sha256, "Cache-Control": "no-store",
+                                                      "X-Alloy-Signature": "verified" if img.signer else "unverified"})
 
         if time.monotonic() - self.bad.get(img.sha256, -BAD_SECONDS) < BAD_SECONDS:
-            raise UpstreamError(f"{img.file} from {host(img.url)} did not match its published SHA-256")
+            raise UpstreamError(f"{img.file} from {host(img.url)} did not match its published SHA-256 or signature")
         where = (r["id"], key)
         d = self.downloads.get(where)
         if d is None:
+            signature = await self.image_signature(r, img)
+            if signature is None and not img.signer:
+                base["X-Alloy-Signature"] = "unverified"
             status, size = await self.probe(img.url)
             if status != 200:
                 raise NotFound(f"{host(img.url)} no longer has {img.file}; try {img.edition}/latest.iso")
@@ -451,7 +579,7 @@ class IsoProxy(CachedProxy):
             if len(self.downloads) >= self.cfg.iso.max_downloads or not self.make_room(size, own):
                 log.info("no room for %s right now; redirecting", img.file)
                 return upstream()
-            d = self.downloads[where] = Download(self, r, key, img, size, own)
+            d = self.downloads[where] = Download(self, r, key, img, size, own, signature)
             d.task = asyncio.create_task(d.run())
         size = d.size if d else size
         span = None
@@ -483,18 +611,20 @@ class IsoProxy(CachedProxy):
         row = self.cached_image(r, img)
         size = row["size"] if row is not None else self.probes.get(img.url, (0, 0, None))[2]
         return {"distro": img.distro, "edition": img.edition, "arch": img.arch, "version": img.version, "file": img.file,
-                "size": size, "sha256": img.sha256, "url": base, "upstream_url": img.url or None, "cached": row is not None}
+                "size": size, "sha256": img.sha256, "url": base, "upstream_url": img.url or None, "cached": row is not None,
+                "signature": self.signature(r, img)}
 
     def cached_images(self, r) -> list[dict]:
         out = []
         for c in self.repo.db.connect().execute(
-                "SELECT path, size, etag, last_access FROM proxy_cache WHERE repository_id=? AND path NOT LIKE 'meta/%'",
+                "SELECT path, size, etag, last_access, headers FROM proxy_cache WHERE repository_id=? AND path NOT LIKE 'meta/%'",
                 (r["id"],)):
             distro, _, file = c["path"].partition("/")
             p = SOURCES[distro].parse(file) if distro in SOURCES else None
             if p:
                 out.append({"distro": distro, "title": SOURCES[distro].title, "version": p[2], "file": file,
                             "size": c["size"], "sha256": (c["etag"] or "").removeprefix("sha256:"),
+                            "signer": SOURCES[distro].signers.get(self.recorded_signer(c)),
                             "last_access": c["last_access"], "href": browse_href(r, c["path"])})
         return sorted(sorted(out, key=lambda x: vkey(x["version"]), reverse=True), key=lambda x: x["title"])
 

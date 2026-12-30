@@ -100,6 +100,7 @@ class IsoConfig:
     max_file_bytes: int = 8 * 1024**3     # bigger images are a redirect to the distribution
     min_free_bytes: int = 10 * 1024**3    # never fill the disk beyond this
     max_downloads: int = 2                # images fetched at once; clients of further ones are redirected
+    require_signatures: bool = True       # no image without a valid signature by its distribution
 
 
 @dataclass
@@ -280,7 +281,7 @@ def from_dict(raw: dict) -> Config:
             setattr(cfg, "docker_" + k, int(docker[k]))
     for k in IsoConfig.__dataclass_fields__:
         if k in raw.get("iso", {}):
-            setattr(cfg.iso, k, int(raw["iso"][k]))
+            setattr(cfg.iso, k, type(getattr(cfg.iso, k))(raw["iso"][k]))
     export = raw.get("export", {})
     if export.get("dir"):
         cfg.export_dir = Path(export["dir"])

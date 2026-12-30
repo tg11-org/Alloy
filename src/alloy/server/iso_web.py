@@ -22,6 +22,10 @@ def register(app: FastAPI, templates, cfg, proxy: IsoProxy, find_repo, access) -
     # "Newest" changes: no-store, so that neither Cloudflare nor a browser keeps an old answer.
     FRESH = {"Cache-Control": "no-store"}
 
+    def checksum(r, img) -> Response:
+        return PlainTextResponse(f"{img.sha256}  {img.file}\n",
+                                 headers={**FRESH, "X-Alloy-Signature": proxy.signature(r, img)["status"]})
+
     @app.get("/iso/{repository}/", response_class=HTMLResponse)
     @app.get("/iso/{repository}", response_class=HTMLResponse)
     def iso_page(request: Request, repository: str):
@@ -29,7 +33,8 @@ def register(app: FastAPI, templates, cfg, proxy: IsoProxy, find_repo, access) -
         s = proxy.settings(r)
         return templates.TemplateResponse(request, "iso.html", {
             "r": dict(r), "sources": [SOURCES[d] for d in s["distros"]], "max_file_bytes": s["max_file"],
-            "max_cache_bytes": cfg.iso.max_cache_bytes, "images": proxy.cached_images(r), "running": proxy.in_progress(r)})
+            "max_cache_bytes": cfg.iso.max_cache_bytes, "images": proxy.cached_images(r), "running": proxy.in_progress(r),
+            "require_signatures": cfg.iso.require_signatures})
 
     @app.get("/iso/{repository}/{distro}/{edition}/latest.json")
     async def iso_latest_json(request: Request, repository: str, distro: str, edition: str,
@@ -43,19 +48,20 @@ def register(app: FastAPI, templates, cfg, proxy: IsoProxy, find_repo, access) -
         r = iso_repo(request, repository, distro)
         img = await proxy.latest(r, distro, edition, arch, release)
         return Response(status_code=302, headers={
-            **FRESH, "Location": f"/iso/{quote(r['name'])}/{distro}/{quote(img.file)}", "X-Alloy-SHA256": img.sha256})
+            **FRESH, "Location": f"/iso/{quote(r['name'])}/{distro}/{quote(img.file)}", "X-Alloy-SHA256": img.sha256,
+            "X-Alloy-Signature": proxy.signature(r, img)["status"]})
 
     @app.get("/iso/{repository}/{distro}/{edition}/latest.iso.sha256")
     async def iso_latest_sum(request: Request, repository: str, distro: str, edition: str,
                              arch: str | None = None, release: str | None = None):
         r = iso_repo(request, repository, distro)
         img = await proxy.latest(r, distro, edition, arch, release)
-        return PlainTextResponse(f"{img.sha256}  {img.file}\n", headers=FRESH)
+        return checksum(r, img)
 
     @app.get("/iso/{repository}/{distro}/{file}")
     async def iso_file(request: Request, repository: str, distro: str, file: str):
         r = iso_repo(request, repository, distro)
         img = await proxy.find(r, distro, file.removesuffix(".sha256"))
         if file.endswith(".sha256"):
-            return PlainTextResponse(f"{img.sha256}  {img.file}\n", headers=FRESH)
+            return checksum(r, img)
         return await proxy.serve(request, r, img)
