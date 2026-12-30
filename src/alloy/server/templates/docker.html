@@ -41,8 +41,8 @@ location = "{{ base }}"{% endfilter %}
 <h2>Pulled so far</h2>
 <div class="panel"><table>
   <tr><th>Image</th><th>Tags</th></tr>
-  {% for i in images %}<tr><td><strong>{{ i.name }}</strong></td>
-    <td>{% for t in i.tags %}<span class="pill">{{ t }}</span> {% endfor %}</td></tr>
+  {% for i in images %}<tr><td class="name"><strong>{{ i.name }}</strong></td>
+    <td class="list">{% for t in i.tags %}<span class="pill">{{ t }}</span> {% endfor %}</td></tr>
   {% else %}<tr><td colspan="2" class="muted">Nothing pulled through this repository yet.</td></tr>{% endfor %}
 </table></div>
 <p class="muted"><a href="/browse/{{ r.name | urlencode }}/">All cached files</a></p>

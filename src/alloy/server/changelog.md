@@ -1,3 +1,12 @@
+## 0.30.1 — 2026-12-30
+
+**Pages fit your screen.** Long names, versions, links and hashes now wrap instead of pushing a page wider than a phone.
+On phones, the package lists, a version's downloads and the file listings show each name on its own line with the details
+under it. On larger screens, SHA-256 sums, descriptions and the token, audit and repository tables of the admin pages fit
+next to each other, so the last columns are no longer out of sight.
+
+No database change.
+
 ## 0.30.0 — 2026-12-30
 
 **Linux ISOs: the distribution's signature is checked.** Alloy now comes with the OpenPGP keys of Ubuntu, Debian, Fedora, Arch,

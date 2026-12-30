@@ -1,7 +1,7 @@
-<div class="panel"><table class="tight">
+<div class="panel"><table class="wide">
   <tr><th>When (UTC)</th><th>Who</th><th>What</th><th>Target</th><th>Detail</th><th>IP</th></tr>
   {% for a in (rows if rows is defined else recent) %}<tr>
-    <td class="muted">{{ a.ts[:19] | replace("T", " ") }}</td><td><code>{{ a.actor }}</code></td><td>{{ a.action }}</td>
-    <td>{{ a.target }}</td><td class="hash">{{ '' if a.detail == '{}' else a.detail }}</td><td class="muted">{{ a.ip or '' }}</td>
+    <td class="muted">{{ a.ts[:19] | replace("T", " ") }}</td><td class="name"><code>{{ a.actor }}</code></td><td>{{ a.action }}</td>
+    <td class="name">{{ a.target }}</td><td class="list hash">{{ '' if a.detail == '{}' else a.detail }}</td><td class="name muted">{{ a.ip or '' }}</td>
   </tr>{% else %}<tr><td colspan="6" class="muted">Nothing yet.</td></tr>{% endfor %}
 </table></div>

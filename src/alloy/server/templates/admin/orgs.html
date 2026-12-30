@@ -6,8 +6,8 @@ of its repositories, <b>maintainers</b> can publish and promote there, <b>member
 <div class="panel"><table>
   <tr><th>Organization</th><th>Owners</th><th>Members</th><th>Repositories</th><th>Created</th></tr>
   {% for o in orgs %}<tr>
-    <td><a href="/orgs/{{ o.name }}"><strong>{{ o.name }}</strong></a>{% if o.display_name %} <span class="muted">{{ o.display_name }}</span>{% endif %}</td>
-    <td class="muted">{{ o.owners or '-' }}</td><td class="muted">{{ o.members }}</td><td class="muted">{{ o.repos }}</td>
+    <td class="name"><a href="/orgs/{{ o.name }}"><strong>{{ o.name }}</strong></a>{% if o.display_name %} <span class="muted">{{ o.display_name }}</span>{% endif %}</td>
+    <td class="list muted">{{ o.owners or '-' }}</td><td class="muted">{{ o.members }}</td><td class="muted">{{ o.repos }}</td>
     <td class="muted">{{ o.created[:10] }}</td></tr>
   {% else %}<tr><td colspan="5" class="muted">None yet.</td></tr>{% endfor %}
 </table></div>

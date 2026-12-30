@@ -5,11 +5,11 @@
 <div class="secret" style="margin:10px 0">{{ new_token }}</div></div>{% endif %}
 <p class="muted">Server tokens (for build machines and CI) have only their scopes. Personal tokens belong to a user and also
 need that user's current rights in the repository. {% if show_all %}<a href="/admin/tokens">Only active</a>{% else %}<a href="/admin/tokens?all=1">Show revoked and expired too</a>{% endif %}</p>
-<div class="panel"><table>
+<div class="panel"><table class="wide">
   <tr><th>Name</th><th>Owner</th><th>Scopes</th><th>Repositories</th><th>Expires (UTC)</th><th>Last used (UTC)</th><th></th></tr>
   {% for t in tokens %}<tr>
-    <td>{{ t.name }}{% if t.state != 'active' %} <span class="pill test">{{ t.state }}</span>{% endif %}</td>
-    <td>{% if t.owner %}<a href="/admin/users/{{ t.owner }}">{{ t.owner }}</a>{% else %}<span class="muted">server</span>{% endif %}</td>
+    <td class="name">{{ t.name }}{% if t.state != 'active' %} <span class="pill test">{{ t.state }}</span>{% endif %}</td>
+    <td class="name">{% if t.owner %}<a href="/admin/users/{{ t.owner }}">{{ t.owner }}</a>{% else %}<span class="muted">server</span>{% endif %}</td>
     <td class="scopes">{% for s in t.scopes %}<span>{{ s }}</span> {% endfor %}</td><td class="list muted">{{ t.repositories | join(', ') if t.owner else 'any' }}</td>
     <td class="muted">{{ (t.expires or 'never')[:16] | replace('T', ' ') }}</td><td class="muted">{{ (t.last_used or 'never')[:16] | replace('T', ' ') }}</td>
     <td>{% if t.state == 'active' %}<form method="post" action="/admin/tokens/{{ t.id }}/revoke" style="margin:0" onsubmit="return confirm('Revoke {{ t.name }}?')">

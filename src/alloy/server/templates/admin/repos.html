@@ -4,9 +4,9 @@
 <div class="panel"><table>
   <tr><th>Name</th><th>Kind</th><th>Owner</th><th>Upstream / members</th><th>Packages</th></tr>
   {% for r in repos %}<tr>
-    <td><a href="/admin/repos/{{ r.name }}"><strong>{{ r.name }}</strong></a>{% if r.visibility != 'public' %} <span class="pill test">private</span>{% endif %}</td>
+    <td class="name"><a href="/admin/repos/{{ r.name }}"><strong>{{ r.name }}</strong></a>{% if r.visibility != 'public' %} <span class="pill test">private</span>{% endif %}</td>
     <td><span class="pill {{ 'test' if r.type != 'hosted' }}">{{ r.type }} {{ r.format }}</span></td>
-    <td class="muted">{{ r.owner }}</td><td class="hash">{{ r.detail }}</td>
+    <td class="name muted">{{ r.owner }}</td><td class="list hash">{{ r.detail }}</td>
     <td class="muted">{{ r.packages if r.format == 'raw' else '' }}</td></tr>
   {% endfor %}
 </table></div>

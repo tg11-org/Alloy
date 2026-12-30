@@ -20,21 +20,21 @@
 </div>
 
 <h2>Organizations</h2>
-<div class="panel">{% if orgs %}<table>{% for o in orgs %}<tr><td><a href="/orgs/{{ o.name }}">{{ o.name }}</a></td><td><span class="pill test">{{ o.role }}</span></td></tr>{% endfor %}</table>
+<div class="panel">{% if orgs %}<table>{% for o in orgs %}<tr><td class="name"><a href="/orgs/{{ o.name }}">{{ o.name }}</a></td><td><span class="pill test">{{ o.role }}</span></td></tr>{% endfor %}</table>
 {% else %}<p class="muted">Not in any organization. Add them from an organization's page.</p>{% endif %}</div>
 
 <h2>Repositories</h2>
 <div class="panel">{% if owned or member %}<table>
-  {% for r in owned %}<tr><td><a href="/admin/repos/{{ r.name }}">{{ r.name }}</a></td><td class="muted">{{ r.type }} {{ r.format }}</td><td><span class="pill">owner</span></td></tr>{% endfor %}
-  {% for r in member %}<tr><td><a href="/admin/repos/{{ r.name }}">{{ r.name }}</a></td><td class="muted">{{ r.type }} {{ r.format }}</td><td><span class="pill test">{{ r.role }}</span></td></tr>{% endfor %}
+  {% for r in owned %}<tr><td class="name"><a href="/admin/repos/{{ r.name }}">{{ r.name }}</a></td><td class="muted">{{ r.type }} {{ r.format }}</td><td><span class="pill">owner</span></td></tr>{% endfor %}
+  {% for r in member %}<tr><td class="name"><a href="/admin/repos/{{ r.name }}">{{ r.name }}</a></td><td class="muted">{{ r.type }} {{ r.format }}</td><td><span class="pill test">{{ r.role }}</span></td></tr>{% endfor %}
 </table>{% else %}<p class="muted">No repositories of their own and no direct memberships. Give them one from
 <a href="/admin/repos">Repositories</a>.</p>{% endif %}</div>
 
 <h2>Personal tokens</h2>
-<div class="panel">{% if tokens %}<table>
+<div class="panel">{% if tokens %}<table class="wide">
   <tr><th>Name</th><th>Repositories</th><th>Scopes</th><th>Expires (UTC)</th><th>Last used (UTC)</th><th></th></tr>
   {% for x in tokens %}<tr>
-    <td>{{ x.name }}{% if x.state != 'active' %} <span class="pill test">{{ x.state }}</span>{% endif %}</td>
+    <td class="name">{{ x.name }}{% if x.state != 'active' %} <span class="pill test">{{ x.state }}</span>{% endif %}</td>
     <td class="list">{{ x.repositories | join(', ') }}</td><td class="scopes">{% for s in x.scopes %}<span>{{ s }}</span> {% endfor %}</td>
     <td class="muted">{{ (x.expires or 'never')[:16] | replace('T', ' ') }}</td><td class="muted">{{ (x.last_used or 'never')[:16] | replace('T', ' ') }}</td>
     <td>{% if x.state == 'active' %}<form method="post" action="/admin/tokens/{{ x.id }}/revoke" style="margin:0">{% include "admin/_csrf.html" %}

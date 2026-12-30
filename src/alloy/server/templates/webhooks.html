@@ -13,7 +13,7 @@ Check <code>X-Alloy-Signature-256</code> against it (HMAC-SHA256 of the body, li
 <div class="secret" style="margin:10px 0">{{ created.secret }}</div></div>{% endif %}
 
 {% for h in hooks %}
-<div class="panel" id="hook-{{ h.id }}">
+<div class="panel" id="hook-{{ h.id }}" style="margin-bottom:12px">
   <h3 style="margin-top:0">{{ h.name or {"discord": "Discord", "slack": "Slack", "json": "JSON"}[h.kind] }}
     <span class="pill {{ 'ok' if h.active else 'bad' }}">{{ 'active' if h.active else 'disabled' }}</span>
     <span class="pill test">{{ h.kind }}</span>
@@ -22,7 +22,7 @@ Check <code>X-Alloy-Signature-256</code> against it (HMAC-SHA256 of the body, li
   {% if h.disabled_reason %}<br><strong>Disabled:</strong> {{ h.disabled_reason }}{% endif %}</p>
   <form class="inline-form" method="post" action="/repos/{{ r.name }}/webhooks/{{ h.id }}">{% include "admin/_csrf.html" %}
     <input type="hidden" name="action" value="save">
-    {% for e in events %}<label><input type="checkbox" name="events" value="{{ e }}" {% if e in h.events %}checked{% endif %}> {{ e }}</label>{% endfor %}
+    <div class="checks">{% for e in events %}<label><input type="checkbox" name="events" value="{{ e }}" {% if e in h.events %}checked{% endif %}> {{ e }}</label>{% endfor %}</div>
     <input type="text" name="packages" value="{{ h.packages }}" placeholder="all packages" spellcheck="false" title="package glob, e.g. misery-*">
     <button class="btn small" type="submit">Save</button></form>
   <div class="inline-form" style="margin-top:8px">
@@ -36,7 +36,7 @@ Check <code>X-Alloy-Signature-256</code> against it (HMAC-SHA256 of the body, li
     <tr><th>When</th><th>Event</th><th>Status</th><th>Answer</th><th></th></tr>
     {% for d in h.deliveries %}<tr>
       <td class="muted">{{ d.created[:16] | replace("T", " ") }}</td>
-      <td>{{ d.summary }}</td>
+      <td class="list">{{ d.summary }}</td>
       <td><span class="pill {{ 'ok' if d.status == 'delivered' else 'bad' if d.status == 'failed' else 'test' }}">{{ d.status }}</span>
         {% if d.attempts > 1 %}<span class="muted small">{{ d.attempts }} tries</span>{% endif %}</td>
       <td class="list muted small">{{ d.response_status or '' }} {{ (d.error or '')[:120] }}</td>
@@ -58,7 +58,7 @@ Check <code>X-Alloy-Signature-256</code> against it (HMAC-SHA256 of the body, li
   <label>Name (optional) <input type="text" name="label" value="{{ form.label if form else '' }}" placeholder="#releases" maxlength="64"></label>
   <label>Kind <select name="kind"><option value="">pick from the URL</option>
     {% for k in kinds %}<option {% if form and form.kind == k %}selected{% endif %}>{{ k }}</option>{% endfor %}</select></label>
-  <div>Events:
+  <div class="checks">Events:
     {% for e in events %}<label><input type="checkbox" name="events" value="{{ e }}"
       {% if (form and e in form.events) or (not form and e in default_events) %}checked{% endif %}> {{ e }}</label>{% endfor %}</div>
   <p class="muted small" style="margin:0">publish = a new version · promote = a channel, dist-tag or apt distribution moved to a version ·
