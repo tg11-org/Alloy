@@ -32,19 +32,19 @@ Check <code>X-Alloy-Signature-256</code> against it (HMAC-SHA256 of the body, li
     {% endfor %}
   </div>
   {% if h.deliveries %}<details style="margin-top:10px"><summary class="muted small">Recent deliveries</summary>
-  <table>
+  <div class="table-scroll"><table>
     <tr><th>When</th><th>Event</th><th>Status</th><th>Answer</th><th></th></tr>
     {% for d in h.deliveries %}<tr>
       <td class="muted">{{ d.created[:16] | replace("T", " ") }}</td>
       <td>{{ d.summary }}</td>
       <td><span class="pill {{ 'ok' if d.status == 'delivered' else 'bad' if d.status == 'failed' else 'test' }}">{{ d.status }}</span>
         {% if d.attempts > 1 %}<span class="muted small">{{ d.attempts }} tries</span>{% endif %}</td>
-      <td class="muted small">{{ d.response_status or '' }} {{ (d.error or '')[:120] }}</td>
+      <td class="list muted small">{{ d.response_status or '' }} {{ (d.error or '')[:120] }}</td>
       <td>{% if d.status != 'pending' %}<form method="post" action="/repos/{{ r.name }}/webhooks/{{ h.id }}" style="margin:0">{% include "admin/_csrf.html" %}
         <input type="hidden" name="action" value="redeliver"><input type="hidden" name="delivery" value="{{ d.id }}">
         <button class="linkish" type="submit">redeliver</button></form>{% endif %}</td>
     </tr>{% endfor %}
-  </table></details>{% endif %}
+  </table></div></details>{% endif %}
 </div>
 {% endfor %}
 

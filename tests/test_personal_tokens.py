@@ -69,7 +69,7 @@ def test_account_page_token_publishes_only_where_allowed(owner):
     assert "user:gage/token:laptop" in actors
 
     listed = owner.web.get("/account").text
-    assert "laptop" in listed and "publish:* promote:*" in listed
+    assert "laptop" in listed and "<span>publish:*</span> <span>promote:*</span>" in listed
     tid = row["id"]
     assert owner.web.post(f"/account/tokens/{tid}/revoke", data={"csrf": "nope"}).status_code == 403
     assert owner.web.post(f"/account/tokens/{tid}/revoke", data={"csrf": csrf(owner.web)}).status_code == 303

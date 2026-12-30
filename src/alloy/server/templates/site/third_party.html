@@ -24,12 +24,12 @@ username, display name and email). {{ site_name }} never sees your TG11 password
 IP address is not passed on, except for Hugging Face model weights, described below, and files too big to keep here
 (or, for Linux ISOs, without room at the moment): for those you get a redirect to the upstream and download from it.</p>
 {% if upstreams %}
-<table class="panel tight">
+<div class="table-scroll"><table class="panel tight">
   <tr><th>Repository</th><th>Kind</th><th>Upstream</th></tr>
   {% for u in upstreams %}
   <tr><td><code>{{ u.name }}</code></td><td>{{ u.format }}</td><td>{{ u.host }}</td></tr>
   {% endfor %}
-</table>
+</table></div>
 {% else %}
 <p class="muted">No public proxy repositories are configured on this server right now.</p>
 {% endif %}

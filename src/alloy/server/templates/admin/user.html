@@ -35,7 +35,7 @@
   <tr><th>Name</th><th>Repositories</th><th>Scopes</th><th>Expires</th><th>Last used</th><th></th></tr>
   {% for x in tokens %}<tr>
     <td>{{ x.name }}{% if x.state != 'active' %} <span class="pill test">{{ x.state }}</span>{% endif %}</td>
-    <td>{{ x.repositories | join(', ') }}</td><td class="hash">{{ x.scopes | join(' ') }}</td>
+    <td class="list">{{ x.repositories | join(', ') }}</td><td class="scopes">{% for s in x.scopes %}<span>{{ s }}</span> {% endfor %}</td>
     <td class="muted">{{ (x.expires or 'never')[:10] }}</td><td class="muted">{{ (x.last_used or 'never')[:16] | replace('T', ' ') }}</td>
     <td>{% if x.state == 'active' %}<form method="post" action="/admin/tokens/{{ x.id }}/revoke" style="margin:0">{% include "admin/_csrf.html" %}
       <input type="hidden" name="next" value="/admin/users/{{ t.username | urlencode }}"><button class="danger" type="submit">Revoke</button></form>{% endif %}</td>
