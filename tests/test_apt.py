@@ -2,6 +2,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -308,6 +309,21 @@ def proxy(env):
     env.ptc = TestClient(app)
     env.up = up
     return env
+
+
+@pytest.mark.parametrize("name, upstream, suites, components, keyring", [
+    ("debian", "http://deb.debian.org/debian", "trixie trixie-updates",
+     "main contrib non-free non-free-firmware", "debian"),
+    ("debian-security", "http://deb.debian.org/debian-security/", "trixie-security",
+     "main contrib non-free non-free-firmware", "debian"),
+    ("ubuntu", "http://archive.example/ubuntu", "noble noble-updates noble-backports",
+     "main restricted universe multiverse", "ubuntu"),
+])
+def test_proxy_page_example_fits_the_distribution(env, name, upstream, suites, components, keyring):
+    env.repo.create_repository(name, "proxy", "apt", config={"upstream": upstream})
+    page = re.sub(r"<[^>]+>", "", env.tc.get(f"/apt/{name}/").text)
+    assert (f"URIs: http://testserver/apt/{name}\nSuites: {suites}\nComponents: {components}\n"
+            f"Signed-By: /usr/share/keyrings/{keyring}-archive-keyring.gpg\nEnabled: yes") in page
 
 
 def test_proxy_caches_pool_files(proxy):

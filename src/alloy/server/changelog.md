@@ -1,3 +1,8 @@
+## 0.29.4 — 2026-12-30
+
+**Debian proxies show a Debian example.** The page of an apt proxy for Debian or Debian's security updates now shows Debian's
+own suites, components and keyring, where it used to show Ubuntu's.
+
 ## 0.29.3 — 2026-12-30
 
 **Tidier answers for files, and leaner caches.** Files that Alloy stores or proxies are now always sent as files: text is

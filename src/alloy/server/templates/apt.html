@@ -51,19 +51,22 @@ sudo apt update{% endfilter %}
 <p class="muted">Already added the PPA the usual way? Keep its key and change only the <code>URIs</code> line in
 <code>/etc/apt/sources.list.d/{{ ppa.slug }}-*.sources</code> to <code>{{ public_url }}/apt/{{ r.name }}</code>.</p>
 {% elif r.type == "proxy" %}
+{% set mirror = rc.upstream.rsplit("/", 1)[-1] %}
+{% set debian = mirror in ("debian", "debian-security") %}
 <p class="muted">Caching proxy for <code>{{ rc.upstream }}</code>. Packages keep their upstream signatures, so apt checks them
 against the distribution's own keyring exactly as before.</p>
 <h2>Use it</h2>
 <p class="muted">In your existing <code>.sources</code> (or <code>sources.list</code>) entry, replace the mirror URL with:</p>
 {% filter code("") %}{{ public_url }}/apt/{{ r.name }}{% endfilter %}
-<p class="muted">Keep <code>Suites</code>, <code>Components</code> and <code>Signed-By</code> as they are. Example for Ubuntu
+<p class="muted">Keep <code>Suites</code>, <code>Components</code> and <code>Signed-By</code> as they are. Example for {{ "Debian 13" if debian else "Ubuntu" }}
 (set <code>Enabled: no</code> to switch an entry off without deleting the file):</p>
 {% filter code("sources") %}Types: deb
 URIs: {{ public_url }}/apt/{{ r.name }}
-Suites: noble noble-updates noble-backports
-Components: main restricted universe multiverse
-Signed-By: /usr/share/keyrings/ubuntu-archive-keyring.gpg
+Suites: {% if mirror == "debian-security" %}trixie-security{% elif debian %}trixie trixie-updates{% else %}noble noble-updates noble-backports{% endif %}
+Components: {% if debian %}main contrib non-free non-free-firmware{% else %}main restricted universe multiverse{% endif %}
+Signed-By: /usr/share/keyrings/{{ "debian" if debian else "ubuntu" }}-archive-keyring.gpg
 Enabled: yes{% endfilter %}
+{% if debian %}<p class="muted small">Swap <code>trixie</code> for your release, such as <code>bookworm</code> for Debian 12.</p>{% endif %}
 {% else %}
 <p class="muted">Hosted by Alloy. Indexes are signed with the Alloy apt key{% if fingerprints|length > 1 %}s
 {% for f in fingerprints %}<code>{{ f }}</code>{% if not loop.last %} and {% endif %}{% endfor %} (a key rollover is
