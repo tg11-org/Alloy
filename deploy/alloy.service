@@ -19,10 +19,33 @@ MemoryMax=512M
 OOMPolicy=continue
 NoNewPrivileges=true
 PrivateTmp=true
+# "full" keeps /usr, /boot and /etc read-only. "strict" would do that for everything but ReadWritePaths; to use it, add
+# every path Alloy writes outside /var/lib/alloy first ([export] dir, ssh_authorized_keys, a cache dir elsewhere).
 ProtectSystem=full
 ProtectHome=true
 ReadWritePaths=/var/lib/alloy
 UMask=0027
+# Alloy is a web service that reads and writes files and makes outbound connections. It needs no capabilities, devices,
+# kernel settings or other processes' details, so take them away. None of these change what Alloy itself does.
+CapabilityBoundingSet=
+AmbientCapabilities=
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+ProtectProc=invisible
+RestrictSUIDSGID=true
+RestrictRealtime=true
+RestrictNamespaces=true
+LockPersonality=true
+# IPv4 and IPv6 for the listener and upstreams, unix sockets for logging, netlink for name lookups.
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
 
 [Install]
 WantedBy=multi-user.target
