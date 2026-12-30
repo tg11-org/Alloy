@@ -33,18 +33,18 @@ Save it for alloyctl (paste the token when asked):
 <p class="muted" style="margin-top:0">Like GitHub's personal access tokens: for <code>alloyctl publish</code>, <code>promote</code>,
 <code>apt-upload</code> and tools that wrap it, or, with only <code>read</code>, for a machine that installs from your private
 repositories. A token works only in the repositories you pick, and only while your account still has that access there. Quickest from a terminal: <code>alloyctl login</code>.</p>
-{% if tokens %}<table>
+{% if tokens %}<div class="table-scroll"><table>
   <tr><th>Name</th><th>Repositories</th><th>Scopes</th><th>Expires</th><th>Last used</th><th></th></tr>
   {% for t in tokens %}<tr>
     <td>{{ t.name }}{% if t.state != 'active' %} <span class="pill test">{{ t.state }}</span>{% endif %}</td>
-    <td>{{ t.repositories|join(', ') }}</td>
-    <td class="hash">{{ t.scopes|join(' ') }}</td>
+    <td class="list">{{ t.repositories|join(', ') }}</td>
+    <td class="scopes">{% for s in t.scopes %}<span>{{ s }}</span> {% endfor %}</td>
     <td class="muted">{{ (t.expires or 'never')[:10] }}</td>
     <td class="muted">{{ (t.last_used or 'never')[:16]|replace('T', ' ') }}</td>
     <td>{% if t.state == 'active' %}<form method="post" action="/account/tokens/{{ t.id }}/revoke" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Revoke</button></form>{% endif %}</td>
   </tr>{% endfor %}
-</table>{% endif %}
+</table></div>{% endif %}
 {% if writable or read_only %}
 <details {% if error or not tokens %}open{% endif %} style="margin-top:14px"><summary style="cursor:pointer">New token</summary>
 <form class="stack" method="post" action="/account/tokens" style="margin-top:12px">
@@ -67,7 +67,7 @@ key; Alloy never sees or hands out private keys. Easiest: <code>alloyctl ssh set
 writes an SSH config with the server's verified host key.
 {% if ssh_service %}Server: <code>{{ ssh_service.user }}@{{ ssh_service.host }}</code>, host key
 <code>{{ ssh_service.host_key_fingerprints[0] }}</code>.{% else %}The rsync service is not switched on yet.{% endif %}</p>
-{% if ssh_keys %}<table>
+{% if ssh_keys %}<div class="table-scroll"><table>
   <tr><th>Name</th><th>Fingerprint</th><th>Expires</th><th></th></tr>
   {% for k in ssh_keys %}<tr>
     <td>{{ k.name }}{% if k.state != 'active' %} <span class="pill test">{{ k.state }}</span>{% endif %}</td>
@@ -76,7 +76,7 @@ writes an SSH config with the server's verified host key.
     <td>{% if k.state == 'active' %}<form method="post" action="/account/ssh-keys/{{ k.id }}/revoke" style="margin:0">
       <input type="hidden" name="csrf" value="{{ csrf }}"><button class="danger" type="submit">Revoke</button></form>{% endif %}</td>
   </tr>{% endfor %}
-</table>{% endif %}
+</table></div>{% endif %}
 <details {% if ssh_error %}open{% endif %} style="margin-top:14px"><summary style="cursor:pointer">Add an SSH key</summary>
 <form class="stack" method="post" action="/account/ssh-keys" style="margin-top:12px">
   <input type="hidden" name="csrf" value="{{ csrf }}">

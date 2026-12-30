@@ -1,3 +1,9 @@
+## 0.29.1 — 2026-12-30
+
+**Tables stay inside their boxes.** On the account page a token for many repositories pushed the table and its Revoke buttons
+past the edge and broke scopes mid-word. Repository lists now wrap and each scope stays whole, there and on the admin pages.
+On a narrow screen a wide table scrolls inside its box, and the top menu wraps, so pages no longer scroll sideways.
+
 ## 0.29.0 — 2026-12-30
 
 **Your own Docker images.** `docker push alloy.tg11.org/<repo>/<image>:<tag>` stores an image on Alloy, and `docker pull` gets it
