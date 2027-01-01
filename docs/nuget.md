@@ -100,8 +100,11 @@ best a [read-only one](accounts.md#read-only-tokens).
     dotnet nuget update source alloy --username alloy --password alloy_... --store-password-in-clear-text
     choco source add -n=alloy -s="https://alloy.tg11.org/nuget/win/v2/" -u=alloy -p=alloy_...
 
-(`--store-password-in-clear-text` is needed on Linux and macOS, where NuGet can't encrypt it.) For pushing, the API key
-is enough.
+(`--store-password-in-clear-text` is needed on Linux and macOS, where NuGet can't encrypt it.)
+
+For pushing to a private repository, `choco push` needs only the API key. `dotnet nuget push` first reads the V3 feed, which
+needs the login too: push to a source that has one stored (`--source alloy --api-key alloy_...`), or to the V2 address,
+`https://alloy.tg11.org/nuget/win/v2/`, where the key is enough.
 
 A group with a private member always asks for a token, and answers only to one that may read every member. Otherwise
 someone without access would silently get a public package of the same id. If a member can't be reached, installing

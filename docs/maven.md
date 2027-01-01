@@ -86,6 +86,7 @@ maven("https://alloy.tg11.org/maven/central/") {
 | Files of a release (`.pom`, `.jar`, `.module`, `.asc`...) | Kept until pruned: a released version never changes |
 | `maven-metadata.xml` (the list of versions), files of a `-SNAPSHOT` version | Kept for `metadata_ttl` (300 s), and served stale if the upstream is down. Their checksum files are worked out from Alloy's copy, so they always fit it |
 | Files over `max_file_bytes` (512 MiB) | **Not stored**: a redirect to the upstream |
+| Files that a release doesn't have (`404`) | Asked for again each time, but still "not found" while the upstream is down, if the release's `.pom` is kept: Gradle looks for a jar with every plugin and would stop at an error |
 | Directory listings, search indexes (`.index/`) | Not served |
 
 Maven Central sends each file's SHA-1 with it. Alloy checks that while the file passes through; if it is wrong, the
