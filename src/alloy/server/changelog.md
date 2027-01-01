@@ -1,6 +1,6 @@
 ## 0.31.0 — 2027-01-01
 
-**A stats page.** [/stats](/stats) shows downloads per day, how much of what the proxies were asked for came from the cache, how
+**A stats page.** `/stats` shows downloads per day, how much of what the proxies were asked for came from the cache, how
 much each repository keeps, and what was published lately, for the last 7, 30 or 90 days. You see the repositories you can read.
 Site admins also see the server: free disk space, each cache against its limit, memory, and the latest errors, such as an
 upstream that doesn't answer.
