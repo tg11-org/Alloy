@@ -101,6 +101,11 @@ signatures, which Alloy passes through.
 Maven Central limits how much one address may download. When it refuses with `429`, Alloy answers `503`, never "not
 found", and keeps serving what it has.
 
+A Gradle build that lists several repositories can still fail while an upstream is down. Gradle asks them in order, and for a
+package that is only in a later one, Alloy can't say "not found" for the earlier one without its upstream. List the
+repository that has most of your packages first, or use Gradle's
+[content filters](https://docs.gradle.org/current/userguide/filtering_repository_content.html) to say what is where.
+
 ## Config
 
 | `alloy.toml` | Default | |
