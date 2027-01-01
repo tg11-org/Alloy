@@ -151,6 +151,42 @@ def test_rate_limited_upstream(mvn):
     assert mvn.get(f"{DIR}/9/demo-9.jar").status_code == 404
 
 
+def test_missing_files_stay_missing_while_the_upstream_is_down(mvn):
+    """Gradle asks for the jar of a plugin marker, which has only a POM: a 502 there stops a build that is all cached."""
+    pom, jar = "com/example/plug/plug.gradle.plugin/1.0/plug.gradle.plugin-1.0.pom", \
+        "com/example/plug/plug.gradle.plugin/1.0/plug.gradle.plugin-1.0.jar"
+    mvn.up.files[pom] = b"<project/>"
+    assert mvn.get(pom).status_code == 200
+    for path in (jar, pom + ".asc"):
+        assert mvn.tc.head("/maven/central/" + path).status_code == 404
+    for mvn.up.down, mvn.up.status in ((True, None), (False, 500), (False, 429)):
+        assert mvn.get(pom).headers["x-alloy-cache"] == "hit"
+        assert mvn.tc.head("/maven/central/" + jar).status_code == mvn.get(pom + ".asc").status_code == 404
+        assert mvn.get(jar.replace(".jar", "-sources.jar")).status_code in (502, 503)  # never asked: not known
+    mvn.up.down, mvn.up.status = False, None
+    mvn.up.files[jar] = BODY  # the upstream is asked again as soon as it answers
+    assert mvn.get(jar).content == BODY
+
+
+def test_missing_releases_are_not_remembered(mvn):
+    """Without its POM, a release may not be out yet; a snapshot can still get the file."""
+    new, snap = f"{DIR}/9/demo-9.jar", SNAP.replace(".jar", "-sources.jar")
+    mvn.up.files[SNAP.replace(".jar", ".pom")] = b"<project/>"
+    assert mvn.get(SNAP.replace(".jar", ".pom")).status_code == 200
+    assert mvn.get(new).status_code == mvn.get(snap).status_code == 404
+    mvn.up.down = True
+    assert mvn.get(new).status_code == mvn.get(snap).status_code == 502
+
+
+def test_remembered_names_are_limited(mvn, monkeypatch):
+    monkeypatch.setattr("alloy.server.maven.MAX_MISSING", 2)
+    mvn.get(f"{DIR}/1.0/demo-1.0.pom")
+    for x in "abc":
+        assert mvn.get(f"{DIR}/1.0/demo-1.0-{x}.jar").status_code == 404
+    mvn.up.down = True
+    assert [mvn.get(f"{DIR}/1.0/demo-1.0-{x}.jar").status_code for x in "abc"] == [404, 404, 502]
+
+
 def test_big_files_redirect(mvn):
     mvn.cfg.maven_max_file_bytes = 100
     r = mvn.get(JAR)
