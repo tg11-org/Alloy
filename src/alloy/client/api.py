@@ -556,7 +556,7 @@ class Client:
         arch = arch or snap_arch()
         q = urllib.parse.urlencode({"channel": channel, "arch": arch})
         status, body = self.t.request("GET", f"/snap/{urllib.parse.quote(repository)}/resolve/"
-                                             f"{urllib.parse.quote(name)}?{q}")
+                                             f"{urllib.parse.quote(name)}?{q}", None, self._read_auth())
         info = self._check(status, body)
         for k in ("file", "assert_file"):  # they become file names in dest: plain names only
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,200}", str(info.get(k, ""))):
@@ -573,7 +573,7 @@ class Client:
         fd, tmp = tempfile.mkstemp(dir=dest, prefix=".alloy-")
         try:
             with os.fdopen(fd, "wb") as f:
-                status = self.t.download(snap_path, f)
+                status = self.download_file(snap_path, f)
             if status != 200:
                 raise HTTPError(status, f"download of {info['file']} failed")
             h = hashlib.sha3_384()
@@ -586,7 +586,7 @@ class Client:
         finally:
             if os.path.exists(tmp):
                 os.unlink(tmp)
-        status, body = self.t.request("GET", f"{base}/assertions/{info['sha3_384']}.assert")
+        status, body = self.t.request("GET", f"{base}/assertions/{info['sha3_384']}.assert", None, self._read_auth())
         if status != 200:
             raise HTTPError(status, f"assertions for {info['file']}: {body[:200].decode(errors='replace')}")
         if b"type: snap-revision" not in body:

@@ -122,14 +122,21 @@ class HfProxy:
         return self.repo.db.connect().execute(
             "SELECT * FROM proxy_cache WHERE repository_id=? AND path=?", (r["id"], key)).fetchone()
 
-    def _touch(self, r, key, row, fetched: bool = False) -> None:
+    def _touch(self, r, key, row) -> None:
         now = md.utcnow()
-        if not fetched and row is not None and now - md.parse_iso(row["last_access"]) < dt.timedelta(hours=1):
+        if row is not None and now - md.parse_iso(row["last_access"]) < dt.timedelta(hours=1):
             return
-        cols = "last_access=?, fetched=?" if fetched else "last_access=?"
-        args = (md.iso(now), md.iso(now)) if fetched else (md.iso(now),)
         with self.repo.db.connect() as conn:
-            conn.execute(f"UPDATE proxy_cache SET {cols} WHERE repository_id=? AND path=?", (*args, r["id"], key))
+            conn.execute("UPDATE proxy_cache SET last_access=? WHERE repository_id=? AND path=?",
+                         (md.iso(now), r["id"], key))
+
+    def _confirm(self, r, key: str, headers: dict):
+        """Upstream still has the file kept here: note when, and the headers it sends now. Returns the new row."""
+        now = md.iso(md.utcnow())
+        with self.repo.db.connect() as conn:
+            conn.execute("UPDATE proxy_cache SET last_access=?, fetched=?, headers=? WHERE repository_id=? AND path=?",
+                         (now, now, json.dumps(headers, sort_keys=True), r["id"], key))
+        return self._row(r, key)
 
     def _store(self, r, key: str, tmp: str, size: int, headers: dict) -> None:
         local = cache_file(self.root, r["name"], key)
@@ -258,7 +265,9 @@ class HfProxy:
 
         etag = meta.headers.get("x-linked-etag") or meta.headers.get("etag")
         if have and etag and etag == row["etag"]:
-            self._touch(r, key, row, fetched=True)
+            # The file is the same, but the commit that the branch points at may be a new one, and clients file the
+            # download under the commit they are told.
+            row = self._confirm(r, key, self._out_headers(r, upstream, meta.headers, drop_xet=True))
             return serve_local("revalidated")
 
         size_s = meta.headers.get("x-linked-size") or (None if meta.is_redirect else meta.headers.get("content-length"))

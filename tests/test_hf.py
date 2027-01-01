@@ -19,6 +19,7 @@ class Hub:
         self.hits = []
         self.down = False
         self.config_etag = '"cfg1"'
+        self.commit = SHA
 
     def handler(self, request: httpx.Request) -> httpx.Response:
         path = request.url.path
@@ -39,7 +40,7 @@ class Hub:
         if path == "/api/models/org/tiny/xet-read-token/main":
             return httpx.Response(200, json={"accessToken": "t", "casUrl": "https://cas.example"})
         if path in ("/org/tiny/resolve/main/config.json", f"/org/tiny/resolve/{SHA}/config.json"):
-            h = {"X-Repo-Commit": SHA, "ETag": self.config_etag, "Content-Length": str(len(CONFIG)),
+            h = {"X-Repo-Commit": self.commit, "ETag": self.config_etag, "Content-Length": str(len(CONFIG)),
                  "Content-Type": "application/json"}
             return httpx.Response(200, stream=httpx.ByteStream(b"" if request.method == "HEAD" else CONFIG), headers=h)
         if path == "/org/tiny/resolve/main/tokenizer.json":
@@ -205,3 +206,17 @@ def test_page_and_prune(hub):
     assert n == 2 and not [p for p in files if p.exists()]
     stats = {s["name"]: s for s in AptProxy(hub.repo).stats()}
     assert stats["huggingface"]["files"] == 0 and stats["huggingface"]["format"] == "hf"
+
+
+def test_unchanged_file_gets_the_new_commit(hub):
+    """hf_hub_download() files a download under X-Repo-Commit: an old one would leave it at the old version for good."""
+    path = "/hf/huggingface/org/tiny/resolve/main/config.json"
+    assert hub.htc.get(path).headers["x-repo-commit"] == SHA
+    with hub.repo.db.connect() as conn:
+        conn.execute("UPDATE proxy_cache SET fetched='2000-01-01T00:00:00Z'")
+    hub.up.commit = "f" * 40
+    for method, note in (("HEAD", "revalidated"), ("HEAD", "hit"), ("GET", "hit")):
+        r = hub.htc.request(method, path)
+        assert r.headers["x-alloy-cache"] == note and r.headers["x-repo-commit"] == "f" * 40
+        assert r.headers["content-length"] == str(len(CONFIG)) and r.headers["etag"] == '"cfg1"'
+    assert r.content == CONFIG
