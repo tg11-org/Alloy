@@ -16,9 +16,28 @@ with the admin's name and IP.
 | Tokens | every server and personal token; revoke; make a server token (shown once) |
 | Audit log | newest first, filter by actor, action or target |
 | Support | messages from `/support`; close or reopen |
+| Stats | the public [stats page](#stats), with every repository and the server's own figures |
 
 You can't remove your own admin or disable yourself in the panel (so the last admin can't lock everyone out);
 another admin or `alloy user set` on the server can. Deleting repositories is not in the panel.
+
+## Stats
+
+`/stats` shows the last 7, 30 or 90 days: downloads per day, how many proxy requests came from the cache, what each
+repository keeps, and the latest publishes. Everyone can open it, and everyone sees only the repositories they can
+read; totals and charts leave the others out. Site admins also see free disk space, each cache against its limit, memory,
+the database's size and the latest errors (an upstream that doesn't answer, an upstream's rate limit, an internal error).
+
+- A download is a package's file sent in full: a `.deb`, a wheel, a crate, a container image's layer. Indexes, checksums
+  and metadata are requests, not downloads. A file that is too big to keep, and so is a redirect to its source, counts
+  as a download but not as data sent.
+- A download through a group counts for the member that answered. Groups have no row of their own.
+- What a cache in front of Alloy (Cloudflare) answers by itself never reaches Alloy, so it isn't counted. Public files
+  that are downloaded often are therefore undercounted.
+- Stored per repository and day, in UTC, for 400 days. No IP addresses, accounts, tokens or file names. Error messages can
+  hold the name of an upstream or an image; the last 100 different ones are kept, and only site admins see them.
+- The counts are kept in memory and saved about once a minute and at shutdown. After a crash, the last minute is missing.
+- Days before version 0.31.0 only have the downloads of raw packages, which Alloy already counted.
 
 ## Organizations
 

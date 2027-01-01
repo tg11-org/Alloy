@@ -11,7 +11,7 @@ from urllib.parse import quote
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
-from . import browse
+from . import browse, traffic
 from .cachecontrol import allow_shared, is_shareable
 from .cargo import CargoProxy, check_name, check_version, index_name, is_index_path, PublishError
 from .service import AlloyError, Forbidden, NotFound
@@ -41,6 +41,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, access, toke
         r, ids = find(name), access(request).ids
         if r is not None and r["id"] in ids and (r["type"] != "group" or all(m["id"] in ids for m in members(r))):
             allow_shared(request, is_shareable(repo.db.connect(), r))
+            traffic.answering(r)
             return r
         # The same answer for a private repository and one that doesn't exist. 401 also for a valid token without
         # access: cargo then says the token was rejected and lets `cargo login` replace it (after a 404 it can't).
@@ -62,6 +63,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, access, toke
     async def answering(request: Request, r, name: str):
         """The repository that has the crate (r, or the member of a group), if the request may read the crate there."""
         m = await owner(r, name) if r["type"] == "group" else r
+        traffic.answering(m)
         access(request).check(m, name, f"no crate {name} in {m['name']}")
         return m
 
@@ -80,6 +82,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, access, toke
         """The group member that answers for a crate. A member that can't be reached stops the search: going on
         could hand out another member's crate of the same name."""
         for m in members(r):
+            traffic.answering(m)
             if m["type"] == "hosted":
                 if await asyncio.to_thread(repo.cargo.claims, m, name):
                     return m
@@ -146,6 +149,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: CargoProxy, access, toke
         parts = path.split("/")
         if len(parts) == 4 and parts[0] == "crates" and parts[3] == "download":
             name, version = check_name(parts[1]), check_version(parts[2])
+            traffic.downloading()
             m = await answering(request, r, name)
             cc = f"{scope}, max-age=31536000, immutable"
             if m["type"] == "proxy":

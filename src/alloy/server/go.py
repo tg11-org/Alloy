@@ -27,6 +27,7 @@ from .cachecontrol import is_shareable
 from .nuget_web import AuthNeeded  # answered with a 401 that asks for Basic credentials
 from .proxycache import CachedProxy
 from .service import NotFound
+from .traffic import downloading
 
 DEFAULT_UPSTREAM = "https://proxy.golang.org"
 SUMDBS = {"sum.golang.org": "https://sum.golang.org"}
@@ -96,6 +97,7 @@ class GoProxy(CachedProxy):
         if not fixed and kind != "info":
             raise NotFound(f"{unescape(version)} is not a full version; ask for its .info first")
         if kind == "zip":
+            downloading()
             return await self.file(r, path, url, None, TYPES[kind], s["max_file"], f"{scope}, max-age=31536000, immutable")
         return await self._small(r, path, url, None if fixed else s["ttl"], TYPES[kind], scope)
 

@@ -1,0 +1,86 @@
+{% extends "base.html" %}
+{% from "_bars.html" import bars %}
+{% block title %}Stats · {{ site_name }}{% endblock %}
+{% macro rate(p) %}{% if p is none %}<span class="muted">–</span>{% else %}{{ '%.0f' | format(p) }}%{% endif %}{% endmacro %}
+{% macro meter(p, low=False) %}<div class="meter{{ ' low' if low }}"><i style="width:{{ '%.1f' | format(p) }}%"></i></div>{% endmacro %}
+{% block body %}
+<h1>Stats</h1>
+<p class="muted">{% if server %}All repositories, and the server itself. Only site admins see the server's figures.
+{% elif viewer %}The repositories you can read{{ ', private ones included' if private }}.{% else %}The public repositories.{% endif %}</p>
+<nav class="ranges" aria-label="Period">{% for n in ranges %}<a href="/stats?days={{ n }}"{% if n == days %} class="on" aria-current="page"{% endif %}>{{ n }} days</a>{% endfor %}</nav>
+
+{% if server and server.root_warning %}<div class="notice error">{{ server.root_warning }}</div>{% endif %}
+{% if server and server.disk.low %}<div class="notice error">The disk is almost full: {{ server.disk.free | filesize }} of {{ server.disk.total | filesize }} left.</div>{% endif %}
+<div class="stat-grid">
+  <div class="stat"><b>{{ total.downloads | short }}</b><span>downloads</span><small>in {{ days }} days</small></div>
+  <div class="stat"><b>{{ total.bytes | filesize }}</b><span>sent</span><small>in {{ days }} days</small></div>
+  <div class="stat"><b>{{ rate(total.hit_rate) }}</b><span>from the cache</span><small>of what proxies were asked for</small></div>
+  <div class="stat"><b>{{ total.size | filesize }}</b><span>kept</span><small>{{ '{:,}'.format(total.files) }} file{{ 's' if total.files != 1 }}</small></div>
+  {% if server %}<div class="stat"><b>{{ server.disk.free | filesize }}</b><span>disk free</span><small>of {{ server.disk.total | filesize }}</small></div>
+  <div class="stat"><b>{{ total.errors | short }}</b><span>errors</span><small>in {{ days }} days</small></div>{% endif %}
+</div>
+
+<div class="panel">{{ bars(downloads, "Downloads", "package files per day (UTC)") }}</div>
+<div class="panel chart-panel">{{ bars(cache, "Proxy requests", "per day (UTC)") }}</div>
+<details class="panel chart-panel"><summary>The same numbers as a table</summary>
+<div class="table-scroll"><table>
+  <tr><th>Day</th><th>Downloads</th><th>Requests</th><th>Sent</th><th>From cache</th><th>From upstream</th>{% if server %}<th>Errors</th>{% endif %}</tr>
+  {% for d in daily %}<tr><td>{{ d.day }}</td><td>{{ '{:,}'.format(d.downloads) }}</td><td>{{ '{:,}'.format(d.requests) }}</td><td>{{ d.bytes | filesize }}</td>
+    <td>{{ '{:,}'.format(d.cached) }}</td><td>{{ '{:,}'.format(d.fetched) }}</td>{% if server %}<td>{{ '{:,}'.format(d.errors) }}</td>{% endif %}</tr>{% endfor %}
+</table></div></details>
+
+{% if server %}
+<h2>Server</h2>
+<div class="grid2 server-grid">
+  <div class="panel"><h3>Disk and caches</h3>
+    <div class="meter-row"><div><strong>Disk</strong> <span class="muted">{{ server.disk.used | filesize }} used, {{ server.disk.free | filesize }} free</span></div>{{ meter(server.disk.percent, server.disk.low) }}</div>
+    {% for c in server.caches %}<div class="meter-row"><div><strong>{{ c.name }}</strong> <span class="muted">{{ c.size | filesize }} of {{ c.limit | filesize }}, {{ c.note }}</span></div>{{ meter(c.percent) }}</div>{% endfor %}
+    <p class="muted small">A full cache is fine: Alloy drops what was unused for longest.</p>
+  </div>
+  <div class="panel"><h3>Alloy itself</h3>
+    <dl class="facts">
+      <dt>Version</dt><dd>{{ alloy_version }}</dd>
+      <dt>Running since</dt><dd>{{ server.started }} UTC ({{ server.up }})</dd>
+      {% if server.memory %}<dt>Memory</dt><dd>{{ server.memory | filesize }}</dd>{% endif %}
+      <dt>Database</dt><dd>{{ server.db | filesize }}</dd>
+      <dt>Published files</dt><dd>{{ server.hosted | filesize }}{{ ', in the bucket' if server.bucket }}</dd>
+    </dl>
+  </div>
+</div>
+<h2>Recent errors</h2>
+<div class="panel"><table class="stacks">
+  <tr><th>Last (UTC)</th><th>Repository</th><th>What happened</th><th>Times</th></tr>
+  {% for e in server.errors %}<tr><td class="muted">{{ e.last[:16] | replace("T", " ") }}</td>
+    <td class="name">{% if e.repo %}<a href="{{ e.repo.href }}">{{ e.repo.name }}</a>{% else %}<span class="muted">none in particular</span>{% endif %}</td>
+    <td class="list">{{ e.message }}</td><td data-label="times">{{ '{:,}'.format(e.count) }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">None.</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+
+<h2>Repositories</h2>
+<div class="panel"><table class="stacks">
+  <tr><th>Repository</th><th>Kept</th><th>Files</th><th>Downloads</th><th>Sent</th><th>From cache</th>{% if server %}<th>Errors</th>{% endif %}</tr>
+  {% for r in repos %}<tr>
+    <td class="name"><a href="{{ r.href }}"><strong>{{ r.name }}</strong></a>{% if r.visibility == 'private' %} <span class="pill test">private</span>{% endif %}<br><span class="muted small">{{ r.format }} {{ r.type }}</span></td>
+    <td data-label="kept">{{ r.size | filesize }}<div class="meter thin"><i style="width:{{ '%.1f' | format(r.share) }}%"></i></div></td>
+    <td class="muted" data-label="files">{{ '{:,}'.format(r.files) }}</td>
+    <td data-label="downloads">{{ '{:,}'.format(r.downloads) }}</td>
+    <td class="muted" data-label="sent">{{ r.bytes | filesize }}</td>
+    <td data-label="from cache">{{ rate(r.hit_rate) }}</td>
+    {% if server %}<td class="muted" data-label="errors">{{ '{:,}'.format(r.errors) }}</td>{% endif %}
+  </tr>{% else %}<tr><td colspan="7" class="muted">No repositories you can read.</td></tr>{% endfor %}
+</table></div>
+
+<h2>Recently published</h2>
+<div class="panel"><table class="stacks">
+  <tr><th>Package</th><th>Version</th><th>Repository</th><th>When (UTC)</th></tr>
+  {% for p in published %}<tr><td class="name"><a href="{{ '/packages/' + p.name if p.repo.format == 'raw' else p.repo.href }}">{{ p.name }}</a></td>
+    <td class="name">{{ p.version }}</td><td class="name muted">{{ p.repo.name }}</td><td class="muted">{{ p.at[:16] | replace("T", " ") }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">Nothing published yet.</td></tr>{% endfor %}
+</table></div>
+
+<p class="muted small stats-notes">Counted per repository and day, without IP addresses or who asked. Downloads that a cache in front of Alloy
+(Cloudflare, for example) answers by itself don't reach it and are missing here. A group repository's downloads count for the
+member that answered. Files too big to keep are a redirect to their source: they count as downloads, but not as sent. Sizes are at
+most a minute old.</p>
+{% endblock %}

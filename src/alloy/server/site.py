@@ -23,8 +23,8 @@ log = logging.getLogger("alloy")
 HERE = Path(__file__).parent
 
 # The policy pages carry this version and date; bump both (and note it in the changelog) when the text changes.
-POLICY_VERSION = "1.0"
-POLICY_DATE = "2026-12-08"
+POLICY_VERSION = "1.1"
+POLICY_DATE = "2027-01-01"
 
 SUPPORT_CATEGORIES = [
     ("bug", "Something is broken"),

@@ -14,7 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 
 from .. import metadata as md
-from . import browse
+from . import browse, traffic
 from . import nuget_feed as feed
 from .apt import UpstreamError
 from .cachecontrol import allow_shared, is_shareable
@@ -67,6 +67,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, access, toke
         r, ids = find(name), access(request).ids
         if r is not None and r["id"] in ids and (r["type"] != "group" or all(m["id"] in ids for m in members(r))):
             allow_shared(request, is_shareable(repo.db.connect(), r))
+            traffic.answering(r)
             return r
         # The same answer for a private repository and one that doesn't exist.
         raise AuthNeeded(f"no NuGet repository {name} that you may read; a private one needs an Alloy token as password")
@@ -108,6 +109,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, access, toke
         if r["type"] != "group":
             return r
         for m in members(r):
+            traffic.answering(m)
             if m["type"] == "hosted":
                 if await asyncio.to_thread(repo.nuget.claims, m, name):
                     return m
@@ -130,6 +132,7 @@ def register(app: FastAPI, templates, repo, cfg, proxy: NugetProxy, access, toke
         return feed.flag(entries), note
 
     async def download(a, r, name: str, version: str) -> Response:
+        traffic.downloading()
         name, version = check_id(name), check_version(version)
         m = await owner(a, r, name)
         cc = f"{'private' if private(r) else 'public'}, max-age=31536000, immutable"

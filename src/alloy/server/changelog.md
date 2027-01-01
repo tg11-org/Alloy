@@ -1,3 +1,17 @@
+## 0.31.0 — 2027-01-01
+
+**A stats page.** `/stats` shows downloads per day, how much of what the proxies were asked for came from the cache, how
+much each repository keeps, and what was published lately, for the last 7, 30 or 90 days. You see the repositories you can read.
+Site admins also see the server: free disk space, each cache against its limit, memory, and the latest errors, such as an
+upstream that doesn't answer.
+
+Alloy now counts downloads for every kind of repository, not only its own packages. It counts per repository and day, without IP
+addresses or who asked. Downloads that Cloudflare answers by itself don't reach Alloy and aren't counted. The privacy policy
+says so too (version 1.1).
+
+Database: two new tables (schema 15), filled with the download counts that were already there. Going back to an older version
+works; it ignores them.
+
 ## 0.30.3 — 2027-01-01
 
 Fixes from trying more package tools against Alloy.
