@@ -35,6 +35,7 @@ from .cachecontrol import is_shareable
 from .nuget_web import AuthNeeded  # answered with a 401 that asks for Basic credentials
 from .proxycache import CachedProxy, refused
 from .service import NotFound
+from .traffic import downloading
 
 log = logging.getLogger("alloy.conda")
 
@@ -502,5 +503,6 @@ def register(app: FastAPI, templates, repo, proxy: CondaProxy, access, find_repo
         w = Wanted(path)
         if w.package:  # indexes and shards describe every package of the channel, like an apt index
             access(request).check(r, w.package)
+            downloading()
         scope = "public" if is_shareable(repo.db.connect(), r) else "private"
         return await proxy.get(r, w, scope, request.headers, request.method == "HEAD")

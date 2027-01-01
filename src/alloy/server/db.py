@@ -406,6 +406,30 @@ CREATE TABLE IF NOT EXISTS webhook_deliveries (
 );
 CREATE INDEX IF NOT EXISTS webhook_deliveries_due ON webhook_deliveries (status, next_attempt);
 CREATE INDEX IF NOT EXISTS webhook_deliveries_hook ON webhook_deliveries (webhook_id, id);
+-- What each repository served per day (alloy.server.traffic). Nothing about who asked.
+CREATE TABLE IF NOT EXISTS repository_traffic (
+  day TEXT NOT NULL,           -- UTC
+  repository_id INTEGER NOT NULL,
+  requests INTEGER NOT NULL DEFAULT 0,
+  downloads INTEGER NOT NULL DEFAULT 0,  -- package files, without indexes and metadata
+  bytes INTEGER NOT NULL DEFAULT 0,      -- sent by this server
+  hits INTEGER NOT NULL DEFAULT 0,       -- answered from the proxy cache
+  misses INTEGER NOT NULL DEFAULT 0,     -- fetched from the upstream
+  redirects INTEGER NOT NULL DEFAULT 0,  -- too big or not cacheable: left to the upstream
+  stale INTEGER NOT NULL DEFAULT 0,      -- an old copy, because the upstream didn't answer
+  errors INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, repository_id)
+);
+-- The last different error messages, for site admins. repository_id 0: none in particular.
+CREATE TABLE IF NOT EXISTS recent_errors (
+  id INTEGER PRIMARY KEY,
+  repository_id INTEGER NOT NULL,
+  message TEXT NOT NULL,
+  count INTEGER NOT NULL,
+  first TEXT NOT NULL,
+  last TEXT NOT NULL,
+  UNIQUE (repository_id, message)
+);
 """
 
 # Columns added to existing tables, by schema version.
@@ -427,8 +451,9 @@ MIGRATIONS = {
     ],
 }
 
-SCHEMA_VERSION = 14  # 8: pypi_files, 9: ssh_keys, 10: npm_versions + npm_tags, 11: webhooks + webhook_deliveries
+SCHEMA_VERSION = 15  # 8: pypi_files, 9: ssh_keys, 10: npm_versions + npm_tags, 11: webhooks + webhook_deliveries
 # 12: cargo_versions, 13: nuget_versions, 14: docker_blobs/_manifests/_refs/_tags (new tables, no column changes)
+# 15: repository_traffic + recent_errors (new tables; raw repositories start with their download counts)
 
 
 class Database:
@@ -446,7 +471,12 @@ class Database:
                         c.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
             if c.execute("SELECT count(*) FROM schema_version").fetchone()[0] == 0:
                 c.execute("INSERT INTO schema_version VALUES (?)", (SCHEMA_VERSION,))
-            else:  # new tables come from the script above, new columns from MIGRATIONS
+            else:
+                if c.execute("SELECT max(version) FROM schema_version").fetchone()[0] < 15:
+                    c.execute("INSERT OR IGNORE INTO repository_traffic (day, repository_id, requests, downloads)"
+                              " SELECT d.day, p.repository_id, sum(d.count), sum(d.count) FROM downloads d"
+                              " JOIN packages p ON p.id=d.package_id GROUP BY d.day, p.repository_id")
+                # new tables come from the script above, new columns from MIGRATIONS
                 c.execute("UPDATE schema_version SET version = max(version, ?)", (SCHEMA_VERSION,))
 
     def connect(self) -> sqlite3.Connection:

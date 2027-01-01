@@ -30,7 +30,7 @@ def test_pages_render_with_footer_links(env, path):
 def test_policy_pages_carry_version_and_contact(env):
     for path in ("/terms", "/privacy", "/guidelines"):
         r = env.tc.get(path)
-        assert "Version 1.0" in r.text and "support@tg11.org" in r.text
+        assert "Version 1.1" in r.text and "support@tg11.org" in r.text
 
 
 def test_faq_shows_root_v1_fingerprint(env):

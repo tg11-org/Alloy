@@ -4,7 +4,7 @@
 <nav class="admin-nav">
   {% for key, label, href in [("home", "Overview", "/admin"), ("users", "Users", "/admin/users"), ("orgs", "Organizations", "/admin/orgs"),
     ("repos", "Repositories", "/admin/repos"), ("tokens", "Tokens", "/admin/tokens"), ("audit", "Audit log", "/admin/audit"),
-    ("support", "Support", "/admin/support")] %}
+    ("support", "Support", "/admin/support"), ("stats", "Stats", "/stats")] %}
   <a href="{{ href }}" class="{{ 'on' if section == key or (key == 'users' and section == 'user') or (key == 'repos' and section == 'repo') }}">{{ label }}</a>
   {% endfor %}
 </nav>

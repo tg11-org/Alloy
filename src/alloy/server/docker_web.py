@@ -21,6 +21,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 from starlette.requests import ClientDisconnect
 
+from . import traffic
 from .docker import FOREVER, MAX_MANIFEST_BYTES, BlobUnknown, DockerProxy
 from .docker_hosted import OCI_INDEX, TooBig, UploadInvalid, UploadUnknown, check_image
 from .ratelimit import token_in
@@ -127,6 +128,8 @@ def register(app: FastAPI, templates, repo, cfg, proxy: DockerProxy, access, fin
         m = PATH_RE.fullmatch(path)
         if m:
             r, image = find(request, m[1], m[2])
+            if m[3] == "blobs":
+                traffic.downloading()
             if r["type"] == "hosted":
                 return await asyncio.to_thread(hosted_get, request, r, image, m[3], m[4], head)
             if m[3] == "referrers":
