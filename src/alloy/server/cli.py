@@ -383,6 +383,10 @@ def cmd_repo_create(args):
     if args.format == "maven":
         cfg = config_mod.load(args.config)
         print(f"  how to point Maven and Gradle at it: {cfg.public_url}/maven/{args.name}/")
+    if args.format == "conda":
+        cfg = config_mod.load(args.config)
+        print(f"  conda create -n test --override-channels -c {cfg.public_url}/conda/{args.name} python")
+        print(f"  how to make it the default: {cfg.public_url}/conda/{args.name}/")
     if args.format == "docker":
         host = config_mod.load(args.config).public_url.partition("://")[2]
         print(f"  docker pull {host}/{args.name}/<image>:<tag>")
@@ -1210,18 +1214,18 @@ def build_parser() -> argparse.ArgumentParser:
     p = repo.add_parser("create", help="e.g. `repo create ubuntu --type proxy --format apt --upstream http://archive.ubuntu.com/ubuntu`")
     p.add_argument("name")
     p.add_argument("--type", default="hosted", choices=("hosted", "proxy", "group"))
-    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm", "cargo", "nuget", "docker", "go", "maven", "iso"),
+    p.add_argument("--format", default="raw", choices=("raw", "apt", "hf", "pypi", "snap", "github", "npm", "cargo", "nuget", "docker", "go", "maven", "conda", "iso"),
                    help="hf = Hugging Face Hub proxy; pypi = Python packages (pip index); snap = Snap Store proxy;"
                         " github = GitHub Releases proxy; npm = npm registry; cargo = Rust crates;"
                         " nuget = NuGet and Chocolatey packages; docker = container images;"
-                        " go = Go module proxy; maven = Maven repository proxy (Maven, Gradle);"
+                        " go = Go module proxy; maven = Maven repository proxy (Maven, Gradle); conda = Conda channel proxy (conda, mamba, pixi);"
                         " iso = Linux install images")
     p.add_argument("--upstream", help="proxy: upstream base URL, or ppa:OWNER/NAME for a Launchpad PPA (apt)")
     p.add_argument("--arch", action="append", help="hosted apt: architectures always indexed (default amd64, arm64)")
     p.add_argument("--origin")
     p.add_argument("--label")
     p.add_argument("--description")
-    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm/cargo/nuget/docker/go/maven/iso proxy: cache files up to this size (default 512; iso 8192); bigger ones redirect upstream")
+    p.add_argument("--max-file-mb", type=float, help="hf/pypi/github/npm/cargo/nuget/docker/go/maven/conda/iso proxy: cache files up to this size (default 512; iso 8192); bigger ones redirect upstream")
     p.add_argument("--files-upstream", help="pypi proxy: where the index's files live (default https://files.pythonhosted.org)")
     p.add_argument("--allow", action="append",
                    help="github/docker proxy: only mirror these projects or images (OWNER/NAME, shell-style globs allowed);"

@@ -34,7 +34,7 @@ log = logging.getLogger("alloy.ratelimit")
 
 SIGNIN_PATHS = {("GET", "/auth/login"), ("GET", "/auth/callback"), ("POST", "/support"), ("POST", "/v1/cli/login")}
 BUILD_FACTOR = 4  # reads under these prefixes get this many times the read limit and burst
-BUILD_PREFIXES = ("/cargo/", "/nuget/", "/go/", "/maven/")
+BUILD_PREFIXES = ("/cargo/", "/nuget/", "/go/", "/maven/", "/conda/")
 EXEMPT_PREFIXES = ("/static/", "/healthz")
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
 
@@ -150,8 +150,8 @@ class RateLimiter:
         if path.startswith(BUILD_PREFIXES):
             # A cargo build fetches one small index file and one small .crate per dependency, all at once, and gives
             # up after three 429s; a big project has over a thousand. `dotnet restore`, go,
-            # Maven and Gradle do much the same. So these reads
-            # have their own, larger bucket.
+            # Maven, Gradle and conda (a file per package name) do much the same. So these reads have their own,
+            # larger bucket.
             return self.buckets.take("c" + who, rate * BUILD_FACTOR, burst * BUILD_FACTOR)
         return self.buckets.take("r" + who, rate, burst)
 

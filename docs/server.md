@@ -148,7 +148,7 @@ local disk, is listed in `blobs/pending-upload`, and is uploaded on the next hou
 A queued file is never dropped from local disk before it is in the bucket. `alloy storage status` shows how many
 are waiting. With `s3_fallback = false`, a publish fails with 503 while the bucket is unreachable.
 
-The proxy caches (apt, Hugging Face, PyPI, GitHub, npm, Cargo, NuGet, Docker, Go, Maven, ISO) stay on local disk.
+The proxy caches (apt, Hugging Face, PyPI, GitHub, npm, Cargo, NuGet, Docker, Go, Maven, Conda, ISO) stay on local disk.
 
 ## Smaller updates (patches between versions)
 
@@ -235,7 +235,7 @@ that before installing an Alloy older than 0.24.
 
 `[ratelimit] enabled = true` turns on per-client limits, kept in memory by the one server process. Reads are limited
 per client IP (1,200 a minute, bursts of 600), or per API token for requests that carry a valid one (3,000 a minute);
-reads under `/cargo/`, `/nuget/`, `/go/` and `/maven/` have a separate count with four times those limits, because
+reads under `/cargo/`, `/nuget/`, `/go/`, `/maven/` and `/conda/` have a separate count with four times those limits, because
 these build tools fetch every dependency at once; writes to 60 a minute per IP or token (`docker push` with a valid token: 3,000, since each layer takes at least three); sign-in, `alloyctl login` and the support form to 10 a minute per IP. Admin
 tokens, `exempt_ips`, `/static/` and `/healthz` are never limited. Over the limit, Alloy answers
 `429 Too Many Requests` with a `Retry-After` header; pip, npm, apt and `alloyctl` all retry.

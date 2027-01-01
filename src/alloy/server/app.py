@@ -68,10 +68,11 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     from .nuget import NugetProxy
 
     nuget_proxy = NugetProxy(repo, upstream_transport)
-    from . import go, maven
+    from . import conda, go, maven
 
     go_proxy = go.GoProxy(repo, upstream_transport)
     maven_proxy = maven.MavenProxy(repo, upstream_transport)
+    conda_proxy = conda.CondaProxy(repo, upstream_transport)
     from .docker import DockerProxy
 
     docker_proxy = DockerProxy(repo, upstream_transport)
@@ -140,6 +141,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         await nuget_proxy.close()
         await go_proxy.close()
         await maven_proxy.close()
+        await conda_proxy.close()
         await docker_proxy.close()
         await iso_proxy.close()
 
@@ -1160,6 +1162,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     nuget_web.register(app, templates, repo, cfg, nuget_proxy, access, token_from, serve_blob, client_ip)
     go.register(app, templates, repo, go_proxy, access, find_repo)
     maven.register(app, templates, repo, maven_proxy, access, find_repo)
+    conda.register(app, templates, repo, conda_proxy, access, find_repo)
     docker_web.register(app, templates, repo, cfg, docker_proxy, access, find_repo, token_from, serve_blob,
                         client_ip)
 
@@ -1194,7 +1197,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         ).fetchall()
         rows = [r for r in rows if r["repo_id"] in readable]
         apt_repos = [dict(r) for r in conn.execute(
-            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github', 'npm', 'cargo', 'nuget', 'docker', 'go', 'maven', 'iso')"
+            "SELECT id, name, type, format, config FROM repositories WHERE format IN ('apt', 'hf', 'pypi', 'snap', 'github', 'npm', 'cargo', 'nuget', 'docker', 'go', 'maven', 'conda', 'iso')"
             " ORDER BY format, type, name")
             if r["id"] in readable]
         for a in apt_repos:

@@ -57,6 +57,9 @@ database. Set `GOPROXY` to it; `go.mod` and `go.sum` don't change.
 **Maven and Gradle** ([docs/maven.md](docs/maven.md)): `/maven/<repo>/` caches Maven Central, or another Maven repository
 such as the Gradle Plugin Portal.
 
+**Conda** ([docs/conda.md](docs/conda.md)): `/conda/<repo>/` caches conda-forge or another channel for conda, mamba,
+micromamba and pixi.
+
 **Docker images** ([docs/docker.md](docs/docker.md)): `docker pull alloy.tg11.org/<repo>/<image>` pulls through Alloy from
 Docker Hub, ghcr.io or another registry and keeps the layers, so the next pull is quick and doesn't count against Docker
 Hub's limit. A hosted repository takes your own images with `docker push`. Works with Docker, Podman and containerd.

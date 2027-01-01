@@ -23,6 +23,7 @@ from alloy.server.github import GithubProxy
 from alloy.server.go import GoProxy
 from alloy.server.iso import IsoProxy
 from alloy.server.hf import HfProxy
+from alloy.server.conda import CondaProxy
 from alloy.server.maven import MavenProxy
 from alloy.server.netguard import AllowList, GuardedBackend, is_internal
 from alloy.server.npm import NpmProxy
@@ -168,7 +169,7 @@ def test_ways_to_write_loopback(host):
     assert inner.calls == []
 
 
-PROXIES = {"apt": AptProxy, "hf": HfProxy, "pypi": PypiProxy, "github": GithubProxy, "npm": NpmProxy, "cargo": CargoProxy, "docker": DockerProxy, "go": GoProxy, "maven": MavenProxy,
+PROXIES = {"apt": AptProxy, "hf": HfProxy, "pypi": PypiProxy, "github": GithubProxy, "npm": NpmProxy, "cargo": CargoProxy, "docker": DockerProxy, "go": GoProxy, "maven": MavenProxy, "conda": CondaProxy,
            "iso": IsoProxy,
            "snap": lambda repo: SnapProxy(repo, None)}
 
