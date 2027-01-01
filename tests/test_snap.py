@@ -6,8 +6,9 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from alloy.client.api import Client
+from alloy.client.api import Client, HTTPError
 from alloy.client.trust import TrustError
+from alloy.server import auth
 from alloy.server.app import create_app
 from alloy.server.service import AlloyError
 from alloy.server.snap import parse_channel, pick, split_assertions
@@ -176,3 +177,17 @@ def test_alloyctl_snap_download(snap, tmp_path):
 def test_snap_repo_kinds(env):
     with pytest.raises(AlloyError):
         env.repo.create_repository("snaps", "hosted", "snap")
+
+
+def test_alloyctl_snap_download_from_a_private_repository(snap, tmp_path):
+    with snap.repo.db.connect() as conn:
+        conn.execute("UPDATE repositories SET visibility='private' WHERE name='snapcraft'")
+        token = auth.create_token(conn, "reader", ["read:librepcb"])
+
+    def client(**kw):
+        return Client("http://testserver", state_dir=tmp_path / "state", transport=TestTransport(snap.stc), **kw)
+
+    client(token=token).snap_download("librepcb", arch="amd64", dest=tmp_path / "out")
+    assert (tmp_path / "out" / "librepcb_77.snap").read_bytes() == SNAP
+    with pytest.raises(HTTPError):
+        client(token="alloy_wrong").snap_download("librepcb", arch="amd64", dest=tmp_path / "none")

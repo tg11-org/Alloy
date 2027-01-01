@@ -192,7 +192,7 @@ class Registry:
         if path == "/demo-pkg":  # a public package with the same name as a private one
             return httpx.Response(200, json={"name": "demo-pkg", "dist-tags": {"latest": "99.0.0"}, "versions": {
                 "99.0.0": {"dist": {"tarball": "https://reg.example/demo-pkg/-/demo-pkg-99.0.0.tgz"}}}})
-        if path == "/left-pad/-/left-pad-1.3.0.tgz":
+        if path in ("/left-pad/-/left-pad-1.3.0.tgz", "/demo-pkg/-/demo-pkg-99.0.0.tgz"):
             return httpx.Response(200, stream=httpx.ByteStream(LP), headers={"Content-Length": str(len(LP))})
         if path == "/huge/-/huge-1.0.0.tgz":
             return httpx.Response(200, stream=httpx.ByteStream(b""), headers={"Content-Length": str(5 * 1024**3)})
@@ -271,3 +271,53 @@ def test_group_first_member_wins(proxied):
     assert tc.get("/npm/npm/").status_code == 200
     # publishing to a group is refused
     assert tc.put("/npm/npm/demo-pkg", json=publish_doc(version="5.0.0"), headers=bearer(proxied.demo)).status_code == 400
+
+
+def make_private(env, *names):
+    with env.repo.db.connect() as conn:
+        for n in names:
+            conn.execute("UPDATE repositories SET visibility='private' WHERE name=?", (n,))
+
+
+def test_private_repo_login_and_publish_only_token(hosted):
+    tc = hosted.tc
+    make_private(hosted, "js")
+    with hosted.repo.db.connect() as conn:
+        reader = auth.create_token(conn, "reader", ["read:demo-*"])
+        remover = auth.create_token(conn, "remover", ["delete:demo-*"])
+
+    def login(repo, password):
+        return tc.put(f"/npm/{repo}/-/user/org.couchdb.user:me", json={"name": "me", "password": password}).status_code
+
+    # npm login has the token only in its body
+    assert login("js", hosted.demo) == 201 and login("js", reader) == 201
+    assert login("js", "alloy_wrong") == 401 == login("nope", "alloy_wrong")
+    assert login("js", remover) == 404 == login("nope", hosted.demo)
+    # publishing needs no right to read, as with twine; reading still does
+    assert tc.put("/npm/js/demo-pkg", json=publish_doc(), headers=bearer(hosted.demo)).status_code == 200
+    assert tc.get("/npm/js/demo-pkg", headers=bearer(hosted.demo)).status_code == 404
+    assert tc.get("/npm/js/demo-pkg", headers=bearer(reader)).status_code == 200
+    assert tc.put("/npm/js/other", json=publish_doc("other"), headers=bearer(hosted.demo)).status_code == 403
+    assert tc.put("/npm/js/demo-pkg", json=publish_doc(version="2.0.0"), headers=bearer(reader)).status_code == 403
+    for h in ({}, bearer(remover)):
+        assert tc.put("/npm/js/demo-pkg", json=publish_doc(version="2.0.0"), headers=h).status_code == 404
+
+
+def test_group_tarballs_are_at_the_group(proxied):
+    """Yarn 1 sends the token only to addresses under the registry it is set for."""
+    tc = proxied.tc
+    tc.put("/npm/js/demo-pkg", json=publish_doc(), headers=bearer(proxied.demo))
+    for name, version in (("demo-pkg", "1.0.0"), ("left-pad", "1.3.0")):
+        for h in ({}, {"Accept": "application/vnd.npm.install-v1+json"}):
+            url = tc.get(f"/npm/npm/{name}", headers=h).json()["versions"][version]["dist"]["tarball"]
+            assert url == f"http://testserver/npm/npm/{name}/-/{name}-{version}.tgz"
+            assert tc.get(url).status_code == 200
+    assert "/npm/js/" in tc.get("/npm/js/demo-pkg").json()["versions"]["1.0.0"]["dist"]["tarball"]
+
+
+def test_group_tarball_never_comes_from_a_later_member(proxied):
+    """The hosted package lost a version: a public package of the same name must not fill the gap."""
+    tc = proxied.tc
+    tc.put("/npm/js/demo-pkg", json=publish_doc(), headers=bearer(proxied.demo))
+    assert tc.get("/npm/npmjs/demo-pkg/-/demo-pkg-99.0.0.tgz").status_code == 200
+    assert tc.get("/npm/npm/demo-pkg/-/demo-pkg-99.0.0.tgz").status_code == 404
