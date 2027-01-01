@@ -12,6 +12,16 @@ says so too (version 1.1).
 Database: two new tables (schema 15), filled with the download counts that were already there. Going back to an older version
 works; it ignores them.
 
+## 0.30.2 — 2027-01-01
+
+**Gradle builds keep working while the upstream is down.** Gradle looks for a jar with every plugin, and most plugins are
+only a pointer to another package without one. Alloy passed an unreachable upstream on as an error, so a build stopped even
+with everything it needed in Alloy's cache. Alloy now remembers which files a release doesn't have and keeps answering "not
+found". The guides also have corrected token instructions for Yarn 2+, `dotnet nuget push` to a private repository, and
+Maven tokens limited to some packages.
+
+No database change.
+
 ## 0.30.1 — 2026-12-30
 
 **Pages fit your screen.** Long names, versions, links and hashes now wrap instead of pushing a page wider than a phone.

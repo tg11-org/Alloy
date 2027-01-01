@@ -52,7 +52,7 @@ PyPI. A group answers each project from the **first** member that has it, and ne
 ## Upload to a hosted repository
 
 With an Alloy token that may publish the project (a personal token from the Account page, or
-`alloy token create ci --scope 'publish:tg11-*'` on the server):
+`alloy token create --name ci --scope 'publish:tg11-*'` on the server):
 
 ```console
 $ python -m build

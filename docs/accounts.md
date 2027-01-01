@@ -149,7 +149,7 @@ What a package is called in the glob:
 | npm | with its scope: `@tg11/*` |
 | cargo, NuGet | the name in lower case |
 | Go | the module path in lower case: `github.com/tg11-org/*` |
-| Maven | `group/artifact` in lower case: `org.tg11/*` |
+| Maven | `group/artifact` in lower case: `org.tg11/*`. Builds also read parent POMs, which are often in another group (Guava's is `org.sonatype.oss/oss-parent`), so a proxy of Maven Central usually needs `read:*` |
 | Hugging Face, GitHub | `owner/name` in lower case |
 | Docker | the image name without the Alloy repository; Docker Hub's official images are `library/nginx` |
 | Linux ISOs | the distribution: `ubuntu` |
