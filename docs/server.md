@@ -253,7 +253,7 @@ A request without a valid token may send at most 1 MiB as a form and 16 MiB othe
 ## Rate limits
 
 `[ratelimit] enabled = true` turns on per-client limits, kept in memory by the one server process. Reads are limited
-per client IP (1,200 a minute, bursts of 600), or per API token for requests that carry a valid one (3,000 a minute);
+per client IP (1,200 a minute, bursts of 600; an IPv6 /64 network counts as one client), or per API token for requests that carry a valid one (3,000 a minute);
 reads under `/cargo/`, `/nuget/`, `/go/` and `/maven/` have a separate count with four times those limits, because
 these build tools fetch every dependency at once; writes to 60 a minute per IP or token (`docker push` with a valid token: 3,000, since each layer takes at least three); sign-in, `alloyctl login` and the support form to 10 a minute per IP. Admin
 tokens, `exempt_ips`, `/static/` and `/healthz` are never limited. Over the limit, Alloy answers
