@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from alloy.config import RateLimitConfig, from_dict
 from alloy.server import auth
 from alloy.server.app import create_app
-from alloy.server.ratelimit import Buckets, RateLimiter, token_in
+from alloy.server.ratelimit import Buckets, RateLimiter, token_in, visitor
 
 
 class Clock:
@@ -116,3 +116,12 @@ def test_config_parse():
                                    "exempt_ips": ["10.0.0.0/8"]}})
     assert cfg.ratelimit.enabled and cfg.ratelimit.requests_per_minute == 100.0 and cfg.ratelimit.burst == 50
     assert cfg.ratelimit.exempt_ips == ["10.0.0.0/8"] and cfg.ratelimit.writes_per_minute == 60
+
+
+def test_an_ipv6_network_is_one_visitor():
+    assert visitor("2001:db8:1:2:3:4:5:6") == visitor("2001:db8:1:2::9") == "2001:db8:1:2::/64"
+    assert visitor("2001:db8:1:3::9") != visitor("2001:db8:1:2::9")
+    assert visitor("::ffff:192.0.2.1") == visitor("192.0.2.1") == "192.0.2.1"
+    assert visitor("testclient") == "testclient" and visitor(None) is None
+    lim = RateLimiter(RateLimitConfig(enabled=True, requests_per_minute=1, burst=2), lambda t: None, [], Clock())
+    assert [lim.check("GET", "/", f"2001:db8::{i}", {}) > 0 for i in range(4)] == [False, False, True, True]

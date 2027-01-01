@@ -16,6 +16,7 @@ from ..keys import HybridKey
 from .auth import Principal
 from .db import Database
 from .netguard import AllowList, refused_url
+from .room import CacheRoom
 from .storage import make_storage
 
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")
@@ -81,6 +82,7 @@ class Repository:
         self.cfg = cfg
         self.db = Database(cfg.db_path)
         self.storage = make_storage(cfg)
+        self.room = CacheRoom(cfg)
         self._sign_lock = threading.RLock()
         self._timestamps: dict[tuple, bytes] = {}  # timestamp_with(): (version, names) -> signed body
         self._keys: dict[str, tuple[tuple, HybridKey]] = {}

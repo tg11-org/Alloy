@@ -116,6 +116,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                         log.exception("blob cache prune failed")
                     try:
                         iso_proxy.interrupted()  # deletes what's left of day-old downloads
+                        await asyncio.to_thread(repo.room.clean)
                         n, freed = await asyncio.to_thread(proxy.prune)
                         if n:
                             log.info("proxy cache: dropped %d files (%d bytes)", n, freed)
@@ -216,9 +217,11 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     app.state.traffic = traffic.Traffic(repo.db)
     app.add_middleware(traffic.TrafficMiddleware, traffic=app.state.traffic)
 
+    from .bodylimit import BodyLimitMiddleware
     from .ratelimit import RateLimiter, RateLimitMiddleware
 
     app.state.limiter = RateLimiter(cfg.ratelimit, token_lookup, trusted)
+    app.add_middleware(BodyLimitMiddleware, lookup=token_lookup)
     app.add_middleware(RateLimitMiddleware, limiter=app.state.limiter, client_ip=ip_from)
 
     from .cachecontrol import CacheControlMiddleware, allow_shared, is_shareable

@@ -17,6 +17,7 @@ from fastapi.templating import Jinja2Templates
 from .. import __version__
 from .. import metadata as md
 from ..config import Config
+from .ratelimit import visitor
 from .service import DEFAULT_UPSTREAMS, Repository
 
 log = logging.getLogger("alloy")
@@ -200,7 +201,8 @@ def register(app: FastAPI, templates: Jinja2Templates, repo: Repository, cfg: Co
         ip = client_ip(request)
         conn = repo.db.connect()
         since = md.iso(md.utcnow() - dt.timedelta(hours=1))
-        recent = conn.execute("SELECT count(*) FROM support_messages WHERE ip IS ? AND created >= ?", (ip, since)).fetchone()[0]
+        recent = sum(visitor(x["ip"]) == visitor(ip) for x in
+                     conn.execute("SELECT ip FROM support_messages WHERE created >= ?", (since,)))
         if recent >= SUPPORT_PER_HOUR:
             return support_page(request, 429, error=f"Too many messages from here in the last hour. "
                                                     f"Please email {cfg.support_email} instead.", **keep)

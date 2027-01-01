@@ -13,6 +13,8 @@ bucket answers 429 with Retry-After. Tokens with the `admin` scope, `exempt_ips`
 never limited. A request whose client IP is one of the trusted proxies themselves (the forwarded header was
 missing, so every visitor would share one IP) is not limited either; Alloy logs it once.
 
+An IPv6 visitor's IP is their /64 network, see visitor().
+
 One process keeps its own buckets, which suits Alloy's single uvicorn worker. Behind Cloudflare the client IP
 comes from CF-Connecting-IP, which only trusted proxies may set (`[server] trusted_proxies`).
 """
@@ -37,6 +39,18 @@ BUILD_FACTOR = 4  # reads under these prefixes get this many times the read limi
 BUILD_PREFIXES = ("/cargo/", "/nuget/", "/go/", "/maven/")
 EXEMPT_PREFIXES = ("/static/", "/healthz")
 WRITE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def visitor(ip: str | None) -> str | None:
+    """What counts as one visitor: an IPv4 address, or the /64 network of an IPv6 address. An IPv6 connection comes with
+    a network of its own, and devices keep changing their address in it."""
+    try:
+        a = ipaddress.ip_address(ip or "")
+    except ValueError:
+        return ip
+    if a.version == 4:
+        return str(a)
+    return str(a.ipv4_mapped or ipaddress.ip_network((int(a) >> 64 << 64, 64)))
 
 
 class Buckets:
@@ -132,6 +146,7 @@ class RateLimiter:
                 log.warning("rate limits skipped for requests that arrive from a trusted proxy without a client IP "
                             "header (CF-Connecting-IP / X-Forwarded-For); check [server] trusted_proxies")
             return 0.0
+        ip = visitor(ip)
         if (method, path) in SIGNIN_PATHS:
             return self.buckets.take(f"signin:{ip}", c.signin_per_minute, max(1, c.signin_per_minute))
         tok = token_in(headers)

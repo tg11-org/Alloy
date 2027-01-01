@@ -235,6 +235,21 @@ of Debian and Ubuntu does; Pythons built with zlib-ng don't. After changing Pyth
 **Going back.** Turning the option off only stops new packing. `alloy storage unpack` makes every file whole again. Do
 that before installing an Alloy older than 0.24.
 
+(cache-room)=
+## Disk space of the proxies
+
+All proxies together keep up to `[proxy] max_cache_bytes` (40 GiB) in up to `max_files` (200,000) files, and the files unused
+for longest go first. ISO images have limits of their own ({doc}`iso`).
+
+The proxies also leave `min_free_bytes` (15 GiB) of the disk free, or a tenth of the disk if that is less. Downloads that are
+still running count with their full size. While less is free, downloads work as always, but no copy of them is kept, and
+each small document that a proxy needs to work takes the place of files that weren't used lately. The log says so once an
+hour: `the disk is short of space`. Once there is room again, the proxies go on keeping copies by themselves.
+
+What a download left behind when the server was stopped is deleted within two hours of the next start.
+
+A request without a valid token may send at most 1 MiB as a form and 16 MiB otherwise; more is answered with `413`.
+
 ## Rate limits
 
 `[ratelimit] enabled = true` turns on per-client limits, kept in memory by the one server process. Reads are limited

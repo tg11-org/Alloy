@@ -1,3 +1,17 @@
+## 0.33.0 — 2027-01-01
+
+**The proxies leave room on the disk.**
+
+- Proxies keep `[proxy] min_free_bytes` (15 GiB, or a tenth of a small disk) free. With less, downloads still work, but no
+  copy of them is kept until there is room again. Running downloads count too.
+- New limits: `[proxy] max_files` (200,000 cached files), and `[proxy] max_file_bytes` (2 GiB) for apt and snap. Bigger files
+  are passed on without keeping a copy.
+- Unfinished files of downloads that a restart cut off are deleted.
+- Rate limits and the support form's hourly limit treat an IPv6 /64 network as one visitor.
+- Requests without a valid token can send at most 1 MiB as a form and 16 MiB otherwise (`413`).
+
+The new settings have defaults, so no configuration change is needed. No database change.
+
 ## 0.31.0 — 2027-01-01
 
 **A stats page.** `/stats` shows downloads per day, how much of what the proxies were asked for came from the cache, how

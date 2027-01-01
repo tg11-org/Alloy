@@ -22,7 +22,6 @@ import logging
 import os
 import re
 import tarfile
-import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,6 +29,7 @@ from .. import metadata as md
 from ..openpgp import SigningKey, armored_keyring, clearsign, detached
 from .auth import Principal
 from .contentguard import passive_type
+from .room import Incoming, content_length
 from .service import AlloyError, Conflict, Forbidden, NotFound, NotReady, Upload, check_name
 from .traffic import FromUpstream
 
@@ -47,6 +47,7 @@ LAUNCHPAD_API = "https://api.launchpad.net/1.0"
 KEYSERVER = "https://keyserver.ubuntu.com"
 MAX_CONTROL_BYTES = 16 * 1024 * 1024
 APT_KEY_UID = "Alloy apt signing key (alloy.tg11.org)"
+MAKE_ROOM = 64 * 1024**2   # how much the proxies' caches give up at once while the disk is short of space
 _DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 _MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 
@@ -673,24 +674,23 @@ class AptProxy:
         if resp.headers.get("content-length"):
             out_headers["Content-Length"] = resp.headers["content-length"]
         ctype = passive_type(media_type or resp.headers.get("content-type"))
-        return StreamingResponse(self._tee(r, path, resp, ctype), media_type=ctype, headers=out_headers)
+        limit = int(cfg.get("max_file_bytes", 0)) or self.cfg.proxy_max_file_bytes
+        return StreamingResponse(self._tee(r, path, resp, ctype, limit), media_type=ctype, headers=out_headers)
 
-    async def _tee(self, r, path: str, resp, ctype: str):
-        """Stream upstream bytes to the client while writing them to the cache; keep only complete files."""
+    async def _tee(self, r, path: str, resp, ctype: str, limit: int):
+        """Stream upstream bytes to the client while writing them to the cache; keep only complete files up to `limit`."""
         tmpdir = self.root / ".tmp"
         tmpdir.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=tmpdir)
+        copy = Incoming(self.repo.room, tmpdir, content_length(resp.headers), limit)
         size = 0
-        ok = False
         try:
-            with os.fdopen(fd, "wb") as out:
-                async for chunk in resp.aiter_raw():
-                    out.write(chunk)
-                    size += len(chunk)
-                    yield chunk
+            async for chunk in resp.aiter_raw():
+                copy.write(chunk)
+                size += len(chunk)
+                yield chunk
             expected = resp.headers.get("content-length")
-            ok = expected is None or int(expected) == size
-            if ok:
+            tmp = copy.finish()
+            if tmp is not None and (expected is None or int(expected) == size):
                 local = self.local_path(r, path)
                 local.parent.mkdir(parents=True, exist_ok=True)
                 os.chmod(tmp, 0o640)
@@ -706,9 +706,8 @@ class AptProxy:
                          ctype))
                 keep_within_limit(self.repo)
         finally:
+            copy.discard()
             await resp.aclose()
-            if not ok and os.path.exists(tmp):
-                os.unlink(tmp)
 
     # PPA signing keys
     #
@@ -768,14 +767,18 @@ class AptProxy:
         return fpr, key
 
     # retention
-    def prune(self, max_bytes: int | None = None, unused_days: int | None = None) -> tuple[int, int]:
-        """Drop cached files unused for `unused_days`, then least recently used until under `max_bytes`.
+    def prune(self, max_bytes: int | None = None, unused_days: int | None = None, max_files: int | None = None,
+              free: int = 0) -> tuple[int, int]:
+        """Drop cached files unused for `unused_days`, then least recently used until under `max_bytes` and `max_files`.
+        `free` more bytes go to give the disk room, but no file that was used in the last ten minutes for that.
 
         ISO images have a limit of their own ([iso] max_cache_bytes; a smaller max_bytes given here counts for them
         too): a few of them would otherwise push out every package."""
         iso_bytes = self.cfg.iso.max_cache_bytes if max_bytes is None else min(max_bytes, self.cfg.iso.max_cache_bytes)
         max_bytes = self.cfg.proxy_max_cache_bytes if max_bytes is None else max_bytes
         unused_days = self.cfg.proxy_unused_days if unused_days is None else unused_days
+        max_files = self.cfg.proxy_max_files if max_files is None else max_files
+        recent = md.iso(md.utcnow() - dt.timedelta(minutes=10))
         cutoff = md.iso(md.utcnow() - dt.timedelta(days=unused_days))
         conn = self.repo.db.connect()
         rows = conn.execute(
@@ -784,13 +787,18 @@ class AptProxy:
         total = {True: 0, False: 0}  # is it for an ISO proxy?
         for x in rows:
             total[x["format"] == "iso"] += x["size"]
+        files = sum(x["format"] != "iso" for x in rows)
         limit = {True: iso_bytes, False: max_bytes}
         drop = []
         for x in rows:
             iso = x["format"] == "iso"
-            if x["last_access"] < cutoff or total[iso] > limit[iso]:
+            if x["last_access"] < cutoff or total[iso] > limit[iso] or not iso and (
+                    files > max_files or free > 0 and x["last_access"] < recent):
                 drop.append(x)
                 total[iso] -= x["size"]
+                if not iso:
+                    files -= 1
+                    free -= x["size"]
         freed = 0
         with conn:
             for x in drop:
@@ -809,13 +817,17 @@ class AptProxy:
 
 def keep_within_limit(repo) -> None:
     """After a file was added to a proxy's cache: make room at once if the caches are over `[proxy] max_cache_bytes`
-    now, rather than at the hourly pass, so that many downloads in a row can't fill the disk in between."""
-    total = repo.db.connect().execute(
-        "SELECT coalesce(sum(c.size), 0) FROM proxy_cache c JOIN repositories r ON r.id=c.repository_id"
-        " WHERE r.format != 'iso'").fetchone()[0]
-    if total > repo.cfg.proxy_max_cache_bytes:
-        n, freed = AptProxy(repo).prune()
-        log.info("proxy cache over its limit: dropped %d files (%d bytes)", n, freed)
+    now, or hold more than `max_files`, rather than at the hourly pass, so that many downloads in a row can't fill the
+    disk in between. While the disk is short of space (alloy.server.room), the caches shrink with every file added."""
+    total, files = repo.db.connect().execute(
+        "SELECT coalesce(sum(c.size), 0), count(*) FROM proxy_cache c JOIN repositories r ON r.id=c.repository_id"
+        " WHERE r.format != 'iso'").fetchone()
+    most, short = repo.cfg.proxy_max_files, repo.room.short(running=False)
+    if total > repo.cfg.proxy_max_cache_bytes or files > most or short:
+        # Some more than needed, since going through a cache of very many files takes a moment.
+        n, freed = AptProxy(repo).prune(max_files=most - most // 20 if files > most else most, free=MAKE_ROOM if short else 0)
+        if n:
+            log.info("proxy cache over its limit: dropped %d files (%d bytes)", n, freed)
 
 
 class UpstreamError(FromUpstream, AlloyError):

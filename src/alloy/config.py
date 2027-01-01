@@ -143,6 +143,9 @@ class Config:
     # Proxy repositories.
     proxy_metadata_ttl: int = 300           # how long a cached Release/index is served before revalidating
     proxy_max_cache_bytes: int = 40 * 1024**3
+    proxy_max_files: int = 200_000          # ISO images apart, like max_cache_bytes
+    proxy_min_free_bytes: int = 15 * 1024**3  # keep no more copies while less is free (at most a tenth of the disk)
+    proxy_max_file_bytes: int = 2 * 1024**3   # apt and snap: bigger files are passed on without keeping a copy
     proxy_unused_days: int = 90             # drop cached files nobody asked for in this long
     # Internal upstreams the proxies may connect to: addresses, CIDR ranges or host names (alloy.server.netguard).
     proxy_allow_private: list[str] = field(default_factory=list)
@@ -243,7 +246,7 @@ def from_dict(raw: dict) -> Config:
     if "release_lifetime" in apt:
         cfg.apt_release_lifetime = int(apt["release_lifetime"])
     proxy = raw.get("proxy", {})
-    for k in ("metadata_ttl", "max_cache_bytes", "unused_days"):
+    for k in ("metadata_ttl", "max_cache_bytes", "max_files", "min_free_bytes", "max_file_bytes", "unused_days"):
         if k in proxy:
             setattr(cfg, "proxy_" + k, int(proxy[k]))
     if "allow_private" in proxy:
