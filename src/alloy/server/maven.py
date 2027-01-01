@@ -9,6 +9,8 @@ Gradle, sbt and everything else that reads the Maven repository layout.
 * A file is checked against the SHA-1 the upstream sends with it (Central: `X-Checksum-SHA1`), and a wrong one ends as
   a broken download: Gradle doesn't check that itself. Upstreams without the header have a `.sha1` file next to it; a
   file that doesn't match that is passed on (some old ones are wrong) but not kept.
+* A file that a release turned out not to have is remembered with the release's POM, and is "not found" while the
+  upstream is down too: Gradle asks for the jar of every plugin marker, which has only a POM, and stops at a 502.
 
 Directory listings and search indexes (`.index/`) are not served.
 """
@@ -17,6 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import mimetypes
 import re
 from urllib.parse import quote
@@ -38,6 +41,7 @@ METADATA = "maven-metadata.xml"
 CATALOG = "archetype-catalog.xml"  # at the top, for `mvn archetype:generate`
 SUMS = ("sha1", "md5", "sha256", "sha512")
 SNAPSHOT = "-SNAPSHOT"
+MAX_MISSING = 100  # names remembered per release; anybody can ask for any name
 SHA1_RE = re.compile(r"(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])")
 TYPES = {"pom": "text/xml", "xml": "text/xml", "jar": "application/java-archive", "war": "application/java-archive",
          "aar": "application/java-archive", "module": "application/json", "asc": "text/plain",
@@ -66,12 +70,16 @@ class Coordinates:
         base = split_sum(path)[0].split("/")[-1]
         dirs = parts[:-1]
         self.metadata = base == METADATA or (base == CATALOG and not dirs)
+        self.name = parts[-1]
         self.version = None
+        self.pom = None  # of a release, where the files it doesn't have are remembered
         if self.metadata:
             if len(dirs) > 2 and dirs[-1].endswith(SNAPSHOT):
                 self.version = dirs.pop()
         elif len(dirs) >= 3:
             self.version = dirs.pop()
+            if not self.version.endswith(SNAPSHOT):
+                self.pom = f"{'/'.join(dirs)}/{self.version}/{dirs[-1]}-{self.version}.pom"
         if self.version is None and not self.metadata or base.startswith(METADATA + "."):  # its .asc would change too
             raise NotFound(f"no {path}; files are at <group>/<artifact>/<version>/<file>")
         # The metadata of a group (its plugins) reads as an artifact named like the group's last part.
@@ -97,6 +105,33 @@ class MavenProxy(CachedProxy):
         return NotFound(f"{key} is not a file") if html or resp.url.path.endswith("/") else None
 
     async def get(self, r, path: str, c: Coordinates, scope: str):
+        try:
+            return await self.fetch(r, path, c, scope)
+        except NotFound:
+            self.remember_missing(r, c)
+            raise
+        except UpstreamError:
+            if c.name in self.missing(r, c):
+                raise NotFound(f"upstream has no {path}") from None
+            raise
+
+    def missing(self, r, c: Coordinates) -> list[str]:
+        """Names the upstream said this release doesn't have. Releases don't change, so that stays true."""
+        row = self.cached(r, c.pom) if c.pom else None
+        return json.loads(row["headers"] or "{}").get("missing", []) if row is not None else []
+
+    def remember_missing(self, r, c: Coordinates) -> None:
+        """Only for releases whose POM is kept: before that, the release may just not be out yet."""
+        if c.pom is None or self.cached(r, c.pom) is None:
+            return
+        names = self.missing(r, c)
+        if c.name in names or len(names) >= MAX_MISSING:
+            return
+        with self.repo.db.connect() as conn:
+            conn.execute("UPDATE proxy_cache SET headers=? WHERE repository_id=? AND path=?",
+                         (json.dumps({"missing": [*names, c.name]}), r["id"], c.pom))
+
+    async def fetch(self, r, path: str, c: Coordinates, scope: str):
         s = self.settings(r)
         base, sum_ = split_sum(path)
         url = lambda p: f"{s['upstream']}/{quote(p)}"  # noqa: E731
