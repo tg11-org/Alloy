@@ -196,7 +196,8 @@ def test_download_is_cached_and_checked(iso):
     r = iso.tc.get("/iso/iso/ubuntu/desktop/latest.iso?release=24.04")
     assert r.status_code == 200 and r.content == ISO
     assert r.headers["x-alloy-cache"] == "miss" and r.headers["cache-control"] == "no-store"
-    assert r.headers["content-length"] == str(len(ISO)) and "ubuntu-24.04.5.1" in r.headers["content-disposition"]
+    assert r.headers["content-length"] == str(len(ISO)) and r.headers["content-disposition"] == \
+        'attachment; filename="ubuntu-24.04.5.1-desktop-amd64.iso"'  # the form curl -OJ reads
     r2 = iso.tc.get(NOBLE)
     assert r2.content == ISO and r2.headers["x-alloy-cache"] == "hit" and r2.headers["cache-control"] == "public, max-age=86400"
     assert r2.headers["etag"] == r.headers["etag"] == f'"{sha(ISO)}"'

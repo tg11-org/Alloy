@@ -25,7 +25,8 @@ or, for one project, in `.npmrc` (only a scope can go to Alloy too: `@tg11:regis
 
 pnpm and Bun read `.npmrc`; Yarn 2+ reads `npmRegistryServer: "https://alloy.tg11.org/npm/npm/"` in `.yarnrc.yml`.
 A private repository needs a token: `//alloy.tg11.org/npm/npm/:_authToken=alloy_...` in `.npmrc`,
-best a [read-only one](accounts.md#read-only-tokens). Yarn 2+ doesn't read that file; in `.yarnrc.yml` it needs both lines:
+best a [read-only one](accounts.md#read-only-tokens). Yarn 1 reads `.npmrc` too, but
+needs the line `always-auth=true` there as well, or it sends the token only for packages with a scope. Yarn 2+ doesn't read that file; in `.yarnrc.yml` it needs both lines:
 
     npmAuthToken: "alloy_..."
     npmAlwaysAuth: true          # without it, Yarn sends no token when it installs packages without a scope

@@ -27,11 +27,12 @@ import json
 import logging
 import re
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from .apt import UpstreamError
 from .proxycache import SAFE_SEG, CachedProxy
 from .service import NotFound
+from .storage import attachment
 
 log = logging.getLogger("alloy.github")
 
@@ -56,6 +57,20 @@ def check_seg(kind: str, value: str) -> str:
     if not value or len(value) > 255 or not SAFE_SEG.match(value) or value in (".", ".."):
         raise NotFound(f"not a valid {kind}: {value!r}")
     return value
+
+
+def check_tag(tag: str) -> str:
+    """Tags of repositories with several projects have slashes, such as `cli/v2.0.0`."""
+    for seg in (tag or "").split("/"):
+        check_seg("tag", seg)
+    if len(tag_key(tag)) > 240:
+        raise NotFound(f"not a valid tag: {tag!r}")
+    return tag
+
+
+def tag_key(tag: str) -> str:
+    """The tag as one part of a cache key; unquote() turns it back."""
+    return tag.replace("%", "%25").replace("/", "%2F")
 
 
 class GithubProxy(CachedProxy):
@@ -105,7 +120,7 @@ class GithubProxy(CachedProxy):
             path, params, ttl = f"/repos/{owner}/{name}/releases/latest", None, s["ttl"]
         else:
             tag = what[len("tags/"):]
-            key = f"api/repos/{o}/{n}/releases/tags/{tag}.json"
+            key = f"api/repos/{o}/{n}/releases/tags/{tag_key(tag)}.json"
             path, params, ttl = f"/repos/{owner}/{name}/releases/tags/{quote(tag, safe='')}", None, TAG_TTL
         row = self.cached(r, key)
 
@@ -145,11 +160,15 @@ class GithubProxy(CachedProxy):
     def rewrite_release(self, r, owner: str, name: str, rel: dict) -> dict:
         rel = dict(rel)
         tag = rel.get("tag_name") or ""
-        base = f"{self.cfg.public_url}/github/{quote(r['name'])}/{owner}/{name}/releases/download/{quote(tag, safe='')}/"
+        try:
+            check_tag(tag)
+        except NotFound:
+            tag = ""
+        base = f"{self.cfg.public_url}/github/{quote(r['name'])}/{owner}/{name}/releases/download/{quote(tag)}/"
         assets = []
         for a in rel.get("assets") or []:
             a = dict(a)
-            if a.get("name") and SAFE_SEG.match(tag or "-"):
+            if a.get("name") and tag:
                 a["browser_download_url"] = base + quote(a["name"], safe="")
             assets.append(a)
         rel["assets"] = assets
@@ -162,11 +181,11 @@ class GithubProxy(CachedProxy):
         import httpx
 
         check_project(owner, name)
-        check_seg("tag", tag)
+        check_tag(tag)
         check_seg("asset name", asset)
         self.allowed(r, owner, name)
         s = self.settings(r)
-        key = f"releases/{owner.lower()}/{name.lower()}/{tag}/{asset}"
+        key = f"releases/{owner.lower()}/{name.lower()}/{tag_key(tag)}/{asset}"
         row = self.cached(r, key)
         if row is not None:
             self.touch(r, key, row)
@@ -206,7 +225,7 @@ class GithubProxy(CachedProxy):
             await resp.aclose()
             return Response(status_code=302, headers={"Location": url, "X-Alloy-Cache": "redirect"})
         ctype = resp.headers.get("content-type", "application/octet-stream")
-        h = {"X-Alloy-Cache": "miss", "Content-Disposition": f"attachment; filename*=UTF-8''{quote(asset)}"}
+        h = {"X-Alloy-Cache": "miss", "Content-Disposition": attachment(asset)}
         if length and length.isdigit():
             h["Content-Length"] = length
         if digest:
@@ -222,11 +241,11 @@ class GithubProxy(CachedProxy):
         try:
             rel, _ = await self.api(r, owner, name, "latest")
             tag = rel.get("tag_name") or ""
-            check_seg("tag", tag)
+            check_tag(tag)
         except UpstreamError:  # can't tell which release is newest: let GitHub answer
             url = f"{self.settings(r)['upstream']}/{owner}/{name}/releases/latest/download/{quote(asset, safe='')}"
             return Response(status_code=302, headers={"Location": url, "X-Alloy-Cache": "redirect"})
-        loc = f"/github/{quote(r['name'])}/{owner}/{name}/releases/download/{quote(tag, safe='')}/{quote(asset, safe='')}"
+        loc = f"/github/{quote(r['name'])}/{owner}/{name}/releases/download/{quote(tag)}/{quote(asset, safe='')}"
         return Response(status_code=302, headers={"Location": loc, "Cache-Control": "public, max-age=60"})
 
     async def archive(self, r, owner: str, name: str, tag_file: str):
@@ -237,18 +256,18 @@ class GithubProxy(CachedProxy):
         ext = next((e for e in ARCHIVE_EXT if tag_file.endswith(e)), None)
         if ext is None:
             raise NotFound("source archives are <tag>.zip or <tag>.tar.gz")
-        tag = check_seg("tag", tag_file[: -len(ext)])
+        tag = check_tag(tag_file[: -len(ext)])
         self.allowed(r, owner, name)
         s = self.settings(r)
-        key = f"archive/{owner.lower()}/{name.lower()}/{tag}{ext}"
+        key = f"archive/{owner.lower()}/{name.lower()}/{tag_key(tag)}{ext}"
         ctype = "application/zip" if ext == ".zip" else "application/gzip"
-        fname = f"{name}-{tag.lstrip('v') if tag[:1] == 'v' and tag[1:2].isdigit() else tag}{ext}"
+        fname = f"{name}-{tag.lstrip('v') if tag[:1] == 'v' and tag[1:2].isdigit() else tag.replace('/', '-')}{ext}"
         row = self.cached(r, key)
         if row is not None:
             self.touch(r, key, row)
             return FileResponse(self.local(r, key), media_type=ctype, filename=fname,
                                 headers={"X-Alloy-Cache": "hit", "Cache-Control": "public, max-age=86400"})
-        url = f"{s['upstream']}/{owner}/{name}/archive/refs/tags/{quote(tag, safe='')}{ext}"
+        url = f"{s['upstream']}/{owner}/{name}/archive/refs/tags/{quote(tag)}{ext}"
         client = self.client()
         try:
             resp = await client.send(client.build_request("GET", url), stream=True)
@@ -260,7 +279,7 @@ class GithubProxy(CachedProxy):
         if resp.status_code != 200:
             await resp.aclose()
             raise UpstreamError(f"GitHub answered HTTP {resp.status_code}")
-        h = {"X-Alloy-Cache": "miss", "Content-Disposition": f"attachment; filename*=UTF-8''{quote(fname)}"}
+        h = {"X-Alloy-Cache": "miss", "Content-Disposition": attachment(fname)}
         if resp.headers.get("content-length", "").isdigit():
             h["Content-Length"] = resp.headers["content-length"]
         return StreamingResponse(self.tee(r, key, resp, ctype, s["max_file"]), media_type=ctype, headers=h)
@@ -275,10 +294,10 @@ class GithubProxy(CachedProxy):
                 " (path LIKE 'releases/%' OR path LIKE 'archive/%') ORDER BY fetched DESC", (r["id"],)):
             parts = c["path"].split("/")
             if parts[0] == "releases" and len(parts) == 5:
-                project, tag, fname = f"{parts[1]}/{parts[2]}", parts[3], parts[4]
+                project, tag, fname = f"{parts[1]}/{parts[2]}", unquote(parts[3]), parts[4]
                 href = f"/github/{quote(r['name'])}/{parts[1]}/{parts[2]}/releases/download/{quote(tag)}/{quote(fname)}"
             elif parts[0] == "archive" and len(parts) == 4:
-                project, fname = f"{parts[1]}/{parts[2]}", parts[3]
+                project, fname = f"{parts[1]}/{parts[2]}", unquote(parts[3])
                 tag = next((fname[: -len(e)] for e in ARCHIVE_EXT if fname.endswith(e)), fname)
                 href = f"/github/{quote(r['name'])}/{parts[1]}/{parts[2]}/archive/refs/tags/{quote(fname)}"
             else:
@@ -293,12 +312,12 @@ def browse_href(r, path: str) -> str:
     base = f"/github/{quote(r['name'])}/"
     parts = path.split("/")
     if parts[0] == "releases" and len(parts) == 5:
-        return base + f"{parts[1]}/{parts[2]}/releases/download/{quote(parts[3])}/{quote(parts[4])}"
+        return base + f"{parts[1]}/{parts[2]}/releases/download/{quote(unquote(parts[3]))}/{quote(parts[4])}"
     if parts[0] == "archive" and len(parts) == 4:
-        return base + f"{parts[1]}/{parts[2]}/archive/refs/tags/{quote(parts[3])}"
+        return base + f"{parts[1]}/{parts[2]}/archive/refs/tags/{quote(unquote(parts[3]))}"
     if parts[0] == "api" and len(parts) >= 6 and path.endswith(".json"):
         rest = "/".join(parts[1:])[: -len(".json")]
         if rest.endswith("/latest") or "/releases/tags/" in rest:
-            return base + "api/" + quote(rest)
+            return base + "api/" + quote(unquote(rest))
         return base + "api/" + "/".join(parts[1:5]) + "/releases"
     return base

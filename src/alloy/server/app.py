@@ -752,14 +752,18 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         the repositories it was made for; an admin server token reads every repository; a token with read:<glob>
         scopes reads only the packages they match (see alloy.server.access)."""
         if not hasattr(request.state, "access"):
-            conn = repo.db.connect()
-            found = Access(readable_repo_ids(conn, viewer(request)))
-            for h in ("authorization", "x-nuget-apikey"):  # nuget and choco push send the token in the second
-                p = token_from(request.headers.get(h))
-                if p is not None:
-                    found.add_token(p, {r["id"] for r in conn.execute("SELECT id FROM repositories")})
-            request.state.access = found
+            # nuget and choco push send the token in the second header
+            request.state.access = access_with(request, *(token_from(request.headers.get(h))
+                                                          for h in ("authorization", "x-nuget-apikey")))
         return request.state.access
+
+    def access_with(request: Request, *tokens: auth.Principal | None) -> Access:
+        conn = repo.db.connect()
+        found = Access(readable_repo_ids(conn, viewer(request)))
+        for p in tokens:
+            if p is not None:
+                found.add_token(p, {r["id"] for r in conn.execute("SELECT id FROM repositories")})
+        return found
 
     def find_repo(request: Request, name: str, fmt: str, label: str, page: bool = False):
         """The repository if this request sees it. Its pages list every package, so they need full access."""
@@ -956,17 +960,17 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                             headers={"X-Alloy-Cache": note})
 
     @app.get("/github/{repository}/api/repos/{owner}/{name}/releases/latest")
-    @app.get("/github/{repository}/api/repos/{owner}/{name}/releases/tags/{tag}")
+    @app.get("/github/{repository}/api/repos/{owner}/{name}/releases/tags/{tag:path}")
     async def github_api_one(request: Request, repository: str, owner: str, name: str, tag: str | None = None):
-        from .github import check_project, check_seg
+        from .github import check_project, check_tag
 
         r = github_repo(repository, request, owner, name)
         check_project(owner, name)
         github_proxy.allowed(r, owner, name)
-        data, note = await github_proxy.api(r, owner, name, "tags/" + check_seg("tag", tag) if tag else "latest")
+        data, note = await github_proxy.api(r, owner, name, "tags/" + check_tag(tag) if tag else "latest")
         return JSONResponse(github_proxy.rewrite_release(r, owner, name, data), headers={"X-Alloy-Cache": note})
 
-    @app.get("/github/{repository}/{owner}/{name}/releases/download/{tag}/{asset}")
+    @app.get("/github/{repository}/{owner}/{name}/releases/download/{tag:path}/{asset}")
     async def github_asset(request: Request, repository: str, owner: str, name: str, tag: str, asset: str):
         traffic.downloading()
         return await github_proxy.asset(github_repo(repository, request, owner, name), owner, name, tag, asset)
@@ -975,7 +979,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     async def github_latest(request: Request, repository: str, owner: str, name: str, asset: str):
         return await github_proxy.latest_asset(github_repo(repository, request, owner, name), owner, name, asset)
 
-    @app.get("/github/{repository}/{owner}/{name}/archive/refs/tags/{tag_file}")
+    @app.get("/github/{repository}/{owner}/{name}/archive/refs/tags/{tag_file:path}")
     async def github_archive(request: Request, repository: str, owner: str, name: str, tag_file: str):
         traffic.downloading()
         return await github_proxy.archive(github_repo(repository, request, owner, name), owner, name, tag_file)
@@ -993,6 +997,18 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     class NpmAuthNeeded(AlloyError):
         status = 401
 
+    def npm_write_repo(name: str, a: Access, who: auth.Principal | None):
+        """The repository for a write. A token that may publish there doesn't have to be able to read it (a server token
+        with only publish: scopes), as for twine and docker push. Which packages it may change is checked later."""
+        r = repo.db.connect().execute("SELECT * FROM repositories WHERE name=? AND format='npm'", (name,)).fetchone()
+        if r is not None and not a.sees(r["id"]):
+            writes = who is not None and any(s.startswith(("publish:", "promote:")) for s in who.scopes)
+            if not writes or r["type"] != "hosted" or not who.may_use_repo(r["id"], "publish"):
+                r = None
+        if r is None:
+            raise NotFound(f"no npm repository {name}")
+        return r
+
     async def npm_packument(request: Request, r, package: str, abbreviated: bool):
         """(body bytes, content type, cache note) from r, or for a group its first member that has the package."""
         traffic.answering(r)
@@ -1009,7 +1025,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         upstream_error = None
         for m in members_for(request, r):
             try:
-                return await npm_packument(request, m, package, abbreviated)
+                body, ctype, note = await npm_packument(request, m, package, abbreviated)
+                return npm_proxy.for_group(body, m, r), ctype, note
             except NotFound:
                 continue
             except UpstreamError as e:
@@ -1037,6 +1054,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             try:
                 return await npm_tarball(request, m, package, filename)
             except NotFound:
+                if m["type"] == "hosted" and repo.npm.has(m, package):
+                    raise  # a version it doesn't have must not come from a public package of the same name
                 continue
             except UpstreamError as e:
                 upstream_error = e
@@ -1122,7 +1141,11 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     async def npm_put(request: Request, repository: str, path: str):
         from . import npm as npm_mod
 
-        r = npm_repo(repository, request)
+        login = path.startswith("-/user/org.couchdb.user:")
+        who = token_from(request.headers.get("authorization"))
+        r = None if login else npm_write_repo(repository, access(request), who)
+        if login and not 0 < int(request.headers.get("content-length") or 0) <= 64 * 1024:
+            raise npm_mod.PublishError("not a login request")
         raw = await request.body()
         if len(raw) > cfg.max_upload_bytes * 4 // 3 + 1024**2:
             raise npm_mod.PublishError("request too large")
@@ -1130,11 +1153,14 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
             body = json.loads(raw or b"null")
         except ValueError:
             raise npm_mod.PublishError("body is not JSON") from None
-        if path.startswith("-/user/org.couchdb.user:"):
-            # `npm login`: any user name, the Alloy token as the password; npm keeps it as _authToken.
+        if login:
+            # `npm login`: any user name, the Alloy token as the password; npm keeps it as _authToken. The request has no
+            # token elsewhere, so this one decides whether there is such a repository.
             pw = body.get("password", "") if isinstance(body, dict) else ""
-            if token_from(f"Bearer {pw}") is None:
+            who = token_from(f"Bearer {pw}")
+            if who is None:
                 raise NpmAuthNeeded("log in with any user name and an Alloy token (alloy_...) as the password")
+            npm_write_repo(repository, access_with(request, who), who)
             return JSONResponse({"ok": True, "id": "org.couchdb.user:" + str(body.get("name", "")), "token": pw},
                                 status_code=201)
         who = npm_token(request)
@@ -1160,7 +1186,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     async def npm_delete(request: Request, repository: str, path: str):
         from . import npm as npm_mod
 
-        npm_repo(repository, request)
+        npm_write_repo(repository, access(request), token_from(request.headers.get("authorization")))
         who = npm_token(request)
         if path.startswith("-/package/") and "/dist-tags/" in path:
             name, _, tag = path[len("-/package/"):].rpartition("/dist-tags/")

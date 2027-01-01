@@ -28,6 +28,12 @@ from urllib.parse import quote
 log = logging.getLogger("alloy.storage")
 
 
+def attachment(filename: str) -> str:
+    """Content-Disposition for a download. A plain name goes into filename=, the only form `curl -OJ` understands."""
+    plain = quote(filename)
+    return f'attachment; filename="{filename}"' if plain == filename else f"attachment; filename*=UTF-8''{plain}"
+
+
 class TooLarge(Exception):
     pass
 
@@ -310,7 +316,7 @@ class S3Storage(LocalStorage):
             return f"{self.public_url}/{quote(self.key(sha256))}"
         params = {"Bucket": self.bucket, "Key": self.key(sha256)}
         if filename:
-            params["ResponseContentDisposition"] = f"attachment; filename*=UTF-8''{quote(filename)}"
+            params["ResponseContentDisposition"] = attachment(filename)
         return self.client.generate_presigned_url("get_object", Params=params, ExpiresIn=self.presign_seconds)
 
     def serve(self, sha256: str, media_type: str = "application/octet-stream", headers: dict | None = None,

@@ -12,6 +12,22 @@ says so too (version 1.1).
 Database: two new tables (schema 15), filled with the download counts that were already there. Going back to an older version
 works; it ignores them.
 
+## 0.30.3 — 2027-01-01
+
+Fixes from trying more package tools against Alloy.
+
+- **npm, scopes behind Apache:** with `deploy/apache-alloy.conf`, Apache itself answered `404` for packages with a scope
+  (`@scope/name`), because npm asks for them with `%2f`. The file now has `AllowEncodedSlashes NoDecode` and `nocanon`; an
+  installed copy needs the same two changes.
+- **npm, private repositories:** `npm login` works, and a token with only `publish:` can publish, as with twine.
+- **npm, groups:** a group's package documents give tarball addresses at the group instead of its member, so Yarn 1 can
+  install from a private group. A version that the hosted member doesn't have is never taken from a public package of the same name.
+- **Hugging Face:** when a model got a new commit that left a file as it was, Alloy kept naming the old commit for that file.
+  Clients that fetch single files then stayed at the old version.
+- **GitHub releases:** tags with a slash, such as `cli/v2.0.0`, work.
+- **ISOs, GitHub source archives:** `curl -OJ` saves the first download under its real name too, not only later ones.
+- **alloyctl:** `snap-download` sends its token, so it works with a private snap repository.
+
 ## 0.30.2 — 2027-01-01
 
 **Gradle builds keep working while the upstream is down.** Gradle looks for a jar with every plugin, and most plugins are
