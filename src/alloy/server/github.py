@@ -30,9 +30,9 @@ from pathlib import Path
 from urllib.parse import quote, unquote
 
 from .apt import UpstreamError
-from .contentguard import attachment
 from .proxycache import SAFE_SEG, CachedProxy
 from .service import NotFound
+from .storage import attachment
 
 log = logging.getLogger("alloy.github")
 

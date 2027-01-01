@@ -25,9 +25,13 @@ from pathlib import Path
 from typing import BinaryIO
 from urllib.parse import quote
 
-from .contentguard import attachment
-
 log = logging.getLogger("alloy.storage")
+
+
+def attachment(filename: str) -> str:
+    """Content-Disposition for a download. A plain name goes into filename=, the only form `curl -OJ` understands."""
+    plain = quote(filename)
+    return f'attachment; filename="{filename}"' if plain == filename else f"attachment; filename*=UTF-8''{plain}"
 
 
 class TooLarge(Exception):
