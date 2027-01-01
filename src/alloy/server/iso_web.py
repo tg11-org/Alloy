@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Res
 
 from .iso import IsoProxy
 from .iso_sources import SOURCES
+from .traffic import downloading
 
 
 def register(app: FastAPI, templates, cfg, proxy: IsoProxy, find_repo, access) -> None:
@@ -64,4 +65,5 @@ def register(app: FastAPI, templates, cfg, proxy: IsoProxy, find_repo, access) -
         img = await proxy.find(r, distro, file.removesuffix(".sha256"))
         if file.endswith(".sha256"):
             return checksum(r, img)
+        downloading()
         return await proxy.serve(request, r, img)

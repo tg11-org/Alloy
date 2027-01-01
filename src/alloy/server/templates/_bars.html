@@ -1,0 +1,19 @@
+{# A bar per day: c is made by alloy.server.stats.chart(). The same numbers are in the table under the charts. #}
+{% macro bars(c, title, note) %}
+<figure class="chart">
+  <figcaption><strong>{{ title }}</strong> <span class="muted">{{ note }}</span>
+    {% if c.series | length > 1 %}<span class="legend">{% for k, label in c.series %}<span><i class="key {{ k }}"></i>{{ label }}</span>{% endfor %}</span>{% endif %}
+  </figcaption>
+  {% if c.empty %}<p class="muted chart-empty">Nothing counted in these days yet.</p>{% else %}
+  <div class="plot">
+    <div class="ticks" aria-hidden="true">{% for t in c.ticks %}<span>{{ t }}</span>{% endfor %}</div>
+    <div class="bars{{ ' many' if c.bars | length > 31 }}" role="img" aria-label="{{ title }} {{ note }}; the numbers are in the table below">
+      {% for b in c.bars %}<div class="day{{ ' late' if loop.index0 * 2 >= c.bars | length }}">
+        {% for k, label, n, height in b.parts | reverse %}{% if n %}<i class="{{ k }}" style="height:{{ '%.2f' | format(height) }}%"></i>{% endif %}{% endfor %}
+        <span class="tip"><b>{{ b.day }}</b>{% for k, label, n, height in b.parts %}<span>{% if c.series | length > 1 %}<i class="key {{ k }}"></i>{% endif %}{{ '{:,}'.format(n) }} {{ label }}</span>{% endfor %}</span>
+      </div>{% endfor %}
+    </div>
+    <div class="dates muted" aria-hidden="true"><span>{{ c.bars[0].day[5:] }}</span><span>{{ c.bars[c.bars | length // 2].day[5:] }}</span><span>today</span></div>
+  </div>{% endif %}
+</figure>
+{% endmacro %}

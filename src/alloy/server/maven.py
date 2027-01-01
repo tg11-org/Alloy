@@ -30,6 +30,7 @@ from .cachecontrol import is_shareable
 from .nuget_web import AuthNeeded  # answered with a 401 that asks for Basic credentials; Maven waits for one
 from .proxycache import CachedProxy, safe_key
 from .service import NotFound
+from .traffic import downloading
 
 DEFAULT_UPSTREAM = "https://repo1.maven.org/maven2"
 CENTRAL = {DEFAULT_UPSTREAM, "https://repo.maven.apache.org/maven2",
@@ -179,4 +180,6 @@ def register(app: FastAPI, templates, repo, proxy: MavenProxy, access, find_repo
                              " as password") from None
         c = Coordinates(path)
         access(request).check(r, c.package)
+        if not c.metadata and split_sum(path)[1] is None and not path.endswith((".pom", ".asc", ".module")):
+            downloading()
         return await proxy.get(r, path, c, "public" if is_shareable(repo.db.connect(), r) else "private")

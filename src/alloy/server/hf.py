@@ -33,6 +33,7 @@ from .apt import keep_within_limit
 from .contentguard import passive_type
 from .ratelimit import token_in
 from .service import AlloyError, NotFound
+from .traffic import FromUpstream
 
 log = logging.getLogger("alloy.hf")
 
@@ -63,7 +64,7 @@ MAX_QUERY = 512
 _XET = ("x-xet-hash", "x-xet-refresh-route", "x-xet-cas-url", "x-xet-access-token", "x-xet-token-expiration")
 
 
-class UpstreamError(AlloyError):
+class UpstreamError(FromUpstream, AlloyError):
     status = 502
 
 

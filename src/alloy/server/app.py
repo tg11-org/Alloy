@@ -24,7 +24,8 @@ from markdown_it import MarkdownIt
 from .. import __version__, metadata as md
 from ..openpgp import armored_keyring, keyring
 from ..config import Config
-from . import admin, auth, browse, highlight, hooks_web, orgs, personal, site, sshkeys, uploads as uploads_mod, webhooks
+from . import admin, auth, browse, highlight, hooks_web, orgs, personal, site, sshkeys, stats, traffic, \
+    uploads as uploads_mod, webhooks
 from .accounts import Accounts, LoginFailed, SESSION_COOKIE, STATE_COOKIE, can_read, check_package_readable, \
     readable_repo_ids, safe_next, User
 from .access import Access
@@ -46,7 +47,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     accounts = Accounts(cfg, repo.db, oidc_transport)
     from .apt import AptProxy
 
-    from .hf import HfProxy, repo_name as hf_name
+    from .hf import HfProxy, classify as hf_kind, repo_name as hf_name
 
     from .pypi import PypiProxy
 
@@ -122,12 +123,25 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
                         log.exception("proxy cache prune failed")
                     await asyncio.sleep(resign_interval)
             task = asyncio.create_task(loop())
+        async def count_loop():
+            while True:
+                await asyncio.sleep(traffic.FLUSH_SECONDS)
+                try:
+                    await asyncio.to_thread(app.state.traffic.flush)
+                except Exception:
+                    log.exception("could not save the traffic counts; they are kept for the next try")
+        counting = asyncio.create_task(count_loop())
         if cfg.webhooks.enabled:
             repo.on_event = dispatcher.wake
             dispatcher.start()
         yield
         if task:
             task.cancel()
+        counting.cancel()
+        try:
+            await asyncio.to_thread(app.state.traffic.flush)
+        except Exception:
+            log.exception("could not save the last traffic counts")
         repo.on_event = None
         await asyncio.to_thread(dispatcher.stop)
         await proxy.close()
@@ -199,6 +213,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         with repo.db.connect() as conn:
             return auth.lookup(conn, token)
 
+    app.state.traffic = traffic.Traffic(repo.db)
+    app.add_middleware(traffic.TrafficMiddleware, traffic=app.state.traffic)
+
     from .ratelimit import RateLimiter, RateLimitMiddleware
 
     app.state.limiter = RateLimiter(cfg.ratelimit, token_lookup, trusted)
@@ -226,6 +243,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         r = conn.execute("SELECT r.* FROM packages p JOIN repositories r ON r.id=p.repository_id WHERE p.name=?",
                          (package,)).fetchone()
         allow_shared(request, r is not None and is_shareable(conn, r))
+        if r is not None:
+            traffic.answering(r)
 
     def serve_blob(sha256: str, media_type: str = "application/octet-stream", headers: dict | None = None,
                    filename: str | None = None):
@@ -245,11 +264,14 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     @app.exception_handler(StorageUnavailable)
     async def storage_error(request: Request, exc: StorageUnavailable):
         log.error("%s", exc)
+        traffic.problem(exc)
         return JSONResponse(error_body(request, "this file is unavailable right now; try again shortly"), status_code=503,
                             headers={"Retry-After": "30"})
 
     @app.exception_handler(AlloyError)
     async def alloy_error(request: Request, exc: AlloyError):
+        if isinstance(exc, traffic.FromUpstream):
+            traffic.problem(exc)
         if request.url.path.startswith("/go/"):  # go shows the user an error's text only if it is plain text
             return Response(str(exc) + "\n", status_code=exc.status, media_type="text/plain")
         body = error_body(request, str(exc))
@@ -445,6 +467,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     @app.get("/files/{package}/{version}/{name}")
     def download(request: Request, package: str, version: str, name: str, authorization: str | None = Header(None)):
         check_readable(request, package, authorization)
+        traffic.downloading()
         a, _ = repo.asset(package, version, name)
         resp = serve_blob(a["sha256"], filename=name,
                           headers={"Cache-Control": "public, max-age=31536000, immutable", "X-Alloy-SHA256": a["sha256"]})
@@ -466,6 +489,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         if path is None:
             raise NotFound("no delta from that file")
         repo.count_download(a["pid"], a["vid"])
+        traffic.downloading()
         return FileResponse(path, media_type="application/octet-stream",
                             headers={"Cache-Control": "public, max-age=86400"})  # private packages: cachecontrol
 
@@ -592,6 +616,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     async def apt_serve(request: Request, r, path: str):
         """The signed indexes name every package, and can't be cut down without breaking their signature, so a token
         for some packages still gets them; it can't get the other packages' files."""
+        traffic.answering(r)
+        if path.startswith("pool/"):
+            traffic.downloading()
         if r["type"] == "proxy":
             package = package_in_path(path)
             if package is not None and not access(request).may_read(r, package):
@@ -642,6 +669,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     @app.get("/snap/{repository}/download/{filename}")
     async def snap_download(request: Request, repository: str, filename: str):
         r = snap_repo(repository, request)
+        traffic.downloading()
         if r["id"] not in access(request).full:
             access(request).check(r, await asyncio.to_thread(snap_proxy.name_of, r, filename) or "")
         return await snap_proxy.download(r, filename)
@@ -678,12 +706,15 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         prefix = f"/hf/{repository}/"
         raw = raw[len(prefix):] if raw.startswith(prefix) else path
         a, model = access(request), hf_name(raw) or ""
+        if (hf_kind(raw) or ("",))[0] == "file":
+            traffic.downloading()
         if r["type"] != "group":
             a.check(r, model)
             return await hf_proxy.handle(r, request.method, raw, request.url.query, request.headers)
         # Group: first member that knows the model or file answers; the Hub says 401/404 for unknown repos.
         last = None
         for m in members_for(request, r):
+            traffic.answering(m)
             allowed = a.may_read(m, model)
             try:
                 answer = await hf_proxy.handle(m, request.method if allowed else "HEAD", raw, request.url.query, request.headers)
@@ -738,6 +769,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         if row is None or row["id"] not in (a.full if page else a.ids):
             raise NotFound(f"no {label} repository {name}")
         allow_shared(request, is_shareable(conn, row))
+        traffic.answering(row)
         return row
 
     def members_for(request: Request, r, page: bool = False) -> list:
@@ -796,6 +828,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     async def pypi_project(request: Request, r, project: str):
         """(repository that answered, display name, files, versions, cache note) or NotFound."""
+        traffic.answering(r)
         if r["type"] == "hosted":
             found = repo.pypi.project_files(r, project)
             if found is None:
@@ -827,6 +860,9 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     async def pypi_file(request: Request, r, kind: str, path: str):
         """kind 'packages' = hosted files (<project>/<filename>), 'files' = a proxy's upstream files."""
+        traffic.answering(r)
+        if not path.endswith(".metadata"):
+            traffic.downloading()
         a = access(request)
         if r["type"] == "proxy" and kind == "files":
             if r["id"] not in a.full and await pypi_proxy.project_of(r, path, lambda p: a.may_read(r, p)) is None:
@@ -932,6 +968,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     @app.get("/github/{repository}/{owner}/{name}/releases/download/{tag}/{asset}")
     async def github_asset(request: Request, repository: str, owner: str, name: str, tag: str, asset: str):
+        traffic.downloading()
         return await github_proxy.asset(github_repo(repository, request, owner, name), owner, name, tag, asset)
 
     @app.get("/github/{repository}/{owner}/{name}/releases/latest/download/{asset}")
@@ -940,6 +977,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     @app.get("/github/{repository}/{owner}/{name}/archive/refs/tags/{tag_file}")
     async def github_archive(request: Request, repository: str, owner: str, name: str, tag_file: str):
+        traffic.downloading()
         return await github_proxy.archive(github_repo(repository, request, owner, name), owner, name, tag_file)
 
     # --- npm ------------------------------------------------------------------------------------
@@ -957,6 +995,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
 
     async def npm_packument(request: Request, r, package: str, abbreviated: bool):
         """(body bytes, content type, cache note) from r, or for a group its first member that has the package."""
+        traffic.answering(r)
         if r["type"] == "hosted":
             doc = await asyncio.to_thread(repo.npm.packument, r, package)
             if doc is None:
@@ -978,6 +1017,8 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
         raise upstream_error or NotFound(f"no package {package} in any member of {r['name']}")
 
     async def npm_tarball(request: Request, r, package: str, filename: str):
+        traffic.answering(r)
+        traffic.downloading()
         if r["type"] == "hosted":
             row = repo.npm.tarball(r, package, filename)
             if row is None:
@@ -1242,6 +1283,7 @@ def create_app(cfg: Config, repo: Repository | None = None, resign_interval: flo
     browse.register(app, templates, repo, viewer)
     admin.register(app, templates, repo, viewer, client_ip)
     hooks_web.register(app, templates, repo, viewer, client_ip, principal, dispatcher)
+    stats.register(app, templates, repo, cfg, viewer, app.state.traffic)
 
     # --- sign-in (TG11-Accounts, OpenID Connect) -------------------------------------------------
     def set_cookie(resp: Response, name: str, value: str, max_age: int) -> None:

@@ -31,6 +31,7 @@ from ..openpgp import SigningKey, armored_keyring, clearsign, detached
 from .auth import Principal
 from .contentguard import passive_type
 from .service import AlloyError, Conflict, Forbidden, NotFound, NotReady, Upload, check_name
+from .traffic import FromUpstream
 
 log = logging.getLogger("alloy.apt")
 
@@ -817,5 +818,5 @@ def keep_within_limit(repo) -> None:
         log.info("proxy cache over its limit: dropped %d files (%d bytes)", n, freed)
 
 
-class UpstreamError(AlloyError):
+class UpstreamError(FromUpstream, AlloyError):
     status = 502
