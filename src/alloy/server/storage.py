@@ -25,6 +25,8 @@ from pathlib import Path
 from typing import BinaryIO
 from urllib.parse import quote
 
+from .contentguard import attachment
+
 log = logging.getLogger("alloy.storage")
 
 
@@ -310,7 +312,7 @@ class S3Storage(LocalStorage):
             return f"{self.public_url}/{quote(self.key(sha256))}"
         params = {"Bucket": self.bucket, "Key": self.key(sha256)}
         if filename:
-            params["ResponseContentDisposition"] = f"attachment; filename*=UTF-8''{quote(filename)}"
+            params["ResponseContentDisposition"] = attachment(filename)
         return self.client.generate_presigned_url("get_object", Params=params, ExpiresIn=self.presign_seconds)
 
     def serve(self, sha256: str, media_type: str = "application/octet-stream", headers: dict | None = None,

@@ -43,11 +43,15 @@ class GitHub:
                 return httpx.Response(200, json=release("v1.0", [("tool.zip", ZIP, None)]))
             if path.startswith("/repos/Example-Org/tool/releases?"):
                 return httpx.Response(200, json=[release("v1.0", [("tool.zip", ZIP, None)])])
+            if path == "/repos/Example-Org/tool/releases/tags/cli%2Fv2.0":
+                return httpx.Response(200, json=release("cli/v2.0", [("tool.zip", ZIP, None)]))
             return httpx.Response(404, json={"message": "Not Found"})
         if request.url.host == "gh.example":
             if path == "/Example-Org/tool/releases/download/v1.0/tool.zip":
                 return httpx.Response(302, headers={"Location": "https://objects.example/blob/1"})
-            if path == "/Example-Org/tool/archive/refs/tags/v1.0.tar.gz":
+            if path == "/Example-Org/tool/releases/download/cli%2Fv2.0/tool.zip":
+                return httpx.Response(302, headers={"Location": "https://objects.example/blob/1"})
+            if path in ("/Example-Org/tool/archive/refs/tags/v1.0.tar.gz", "/Example-Org/tool/archive/refs/tags/cli/v2.0.tar.gz"):
                 return httpx.Response(200, stream=httpx.ByteStream(b"tarball"))  # chunked: no Content-Length
             return httpx.Response(404)
         if request.url.host == "objects.example" and path == "/blob/1":
@@ -181,3 +185,28 @@ def test_create_defaults():
     from alloy.server.service import DEFAULT_UPSTREAMS
 
     assert DEFAULT_UPSTREAMS["github"] == "https://github.com"
+
+
+def test_tags_with_slashes(gh):
+    """Repositories with several projects tag them like cli/v2.0."""
+    base = "/github/github/Example-Org/tool"
+    rel = gh.tc.get("/github/github/api/repos/Example-Org/tool/releases/tags/cli%2Fv2.0").json()
+    url = rel["assets"][0]["browser_download_url"]
+    assert url == f"http://testserver{base}/releases/download/cli/v2.0/tool.zip"  # Apache refuses %2F by default
+    for u, note in ((url, "miss"), (url, "hit"), (f"{base}/releases/download/cli%2Fv2.0/tool.zip", "hit")):
+        r = gh.tc.get(u)
+        assert r.status_code == 200 and r.content == ZIP and r.headers["x-alloy-cache"] == note
+    for note in ("miss", "hit"):
+        r = gh.tc.get(f"{base}/archive/refs/tags/cli/v2.0.tar.gz")
+        assert r.content == b"tarball" and r.headers["x-alloy-cache"] == note
+        assert r.headers["content-disposition"] == 'attachment; filename="tool-cli-v2.0.tar.gz"'
+    page = gh.tc.get("/github/github/").text
+    assert "cli/v2.0" in page and "/releases/download/cli/v2.0/tool.zip" in page and "%252F" not in page
+    for tag in ("..%2Fv2.0", "cli%2F..", "cli%2F%2Fv2.0", "%2Fv2.0", "cli%2F"):
+        assert gh.tc.get(f"{base}/releases/download/{tag}/tool.zip").status_code == 404
+
+
+def test_first_download_has_the_same_file_name(gh):
+    """`curl -OJ` only reads filename=, so the first download and the next ones have to send the name that way."""
+    url = "/github/github/Example-Org/tool/archive/refs/tags/v1.0.tar.gz"
+    assert [gh.tc.get(url).headers["content-disposition"] for _ in range(2)] == ['attachment; filename="tool-1.0.tar.gz"'] * 2

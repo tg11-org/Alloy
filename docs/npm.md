@@ -24,6 +24,8 @@ or, for one project, in `.npmrc` (only a scope can go to Alloy too: `@tg11:regis
     registry=https://alloy.tg11.org/npm/npm/
 
 pnpm and Bun read `.npmrc`; Yarn 2+ reads `npmRegistryServer: "https://alloy.tg11.org/npm/npm/"` in `.yarnrc.yml`.
+Yarn 1 reads `.npmrc` too, but for a private repository it also needs the line `always-auth=true` there; without it, it sends
+the token only for packages with a scope.
 A private repository needs a token: `//alloy.tg11.org/npm/npm/:_authToken=alloy_...` in `.npmrc`,
 best a [read-only one](accounts.md#read-only-tokens).
 

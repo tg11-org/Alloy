@@ -13,6 +13,7 @@ file as one of Alloy's pages, whatever its name or the type its upstream gave it
 from __future__ import annotations
 
 import re
+from urllib.parse import quote
 
 from starlette.datastructures import MutableHeaders
 
@@ -21,6 +22,12 @@ POLICY = "sandbox; default-src 'none'; frame-ancestors 'none'"
 EXEMPT = re.compile(r"/static/.+|/api/docs(/.*)?|/openapi\.json")
 _ACTIVE = re.compile(r"text/html|application/xhtml\+xml|image/svg\+xml|(text|application)/(xml|xslt\+xml)|"
                      r"[a-z0-9.+-]+/[a-z0-9.+-]+\+xml|text/xsl|application/x-shockwave-flash|multipart/x-mixed-replace")
+
+
+def attachment(filename: str) -> str:
+    """Content-Disposition for a download. A plain name goes into filename=, the only form `curl -OJ` understands."""
+    plain = quote(filename)
+    return f'attachment; filename="{filename}"' if plain == filename else f"attachment; filename*=UTF-8''{plain}"
 
 
 def passive_type(ctype: str | None, default: str = "application/octet-stream") -> str:

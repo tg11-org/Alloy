@@ -287,6 +287,10 @@ class NpmService:
                 "license": latest.get("license"), "homepage": latest.get("homepage"),
                 "repository": latest.get("repository"), "keywords": latest.get("keywords")}
 
+    def has(self, r, package: str) -> bool:
+        return self.repo.db.connect().execute("SELECT 1 FROM npm_versions WHERE repository_id=? AND package=? LIMIT 1",
+                                              (r["id"], package)).fetchone() is not None
+
     def tarball(self, r, package: str, filename: str):
         return self.repo.db.connect().execute(
             "SELECT * FROM npm_versions WHERE repository_id=? AND package=? AND filename=?",
@@ -343,6 +347,12 @@ class NpmProxy(CachedProxy):
                 if safe_key(rest.replace("%2f", "/").replace("%2F", "/")):
                     dist["tarball"] = base + rest
         return doc
+
+    def for_group(self, body: bytes, member, group) -> bytes:
+        """A member's package document with its tarballs at the group's address: Yarn 1 sends a token only to addresses
+        under the one it was given for. (Inside a JSON string the quotes would be escaped, so only keys match.)"""
+        old, new = (f'"tarball":"{self.cfg.public_url}/npm/{quote(x["name"])}/'.encode() for x in (member, group))
+        return body.replace(old, new)
 
     async def packument(self, r, package: str, abbreviated: bool) -> tuple[bytes, str, str]:
         """(document body with tarball URLs rewritten, content type, cache note). NotFound if upstream has none."""

@@ -13,6 +13,10 @@ $ /opt/alloy/venv/bin/pip install "tg11-alloy[server]"
 The `deploy/` folder of the repository has the files TG11 uses: a systemd unit (`alloy.service`), an Apache reverse
 proxy (`apache-alloy.conf`) and `install-tg11.sh`.
 
+With your own Apache configuration, keep `AllowEncodedSlashes NoDecode` and the `nocanon` after `ProxyPass`. Without them
+Apache answers `404` to `%2F` in an address, and npm can't install packages with a scope (`@scope/name`). nginx needs
+nothing for this, as long as `proxy_pass` has no path after the port.
+
 To install the exact dependency versions Alloy is tested with, checked against their file hashes, use the lock file
 from a clone instead:
 

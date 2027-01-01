@@ -23,6 +23,9 @@ Put `https://alloy.tg11.org/github/<repo>` where a download URL says `https://gi
     # the newest release: a redirect to the tagged URL above
     curl -fLO https://alloy.tg11.org/github/github/UE4SS-RE/RE-UE4SS/releases/latest/download/UE4SS_v3.0.1.zip
 
+    # a tag with a slash, as repositories with several projects have them
+    curl -fLO https://alloy.tg11.org/github/github/someone/tools/releases/download/cli/v2.0.0/cli.zip
+
     # a tag's source archive
     curl -fLO https://alloy.tg11.org/github/github/UE4SS-RE/RE-UE4SS/archive/refs/tags/v3.0.1.tar.gz
 

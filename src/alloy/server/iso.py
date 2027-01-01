@@ -37,6 +37,7 @@ from pathlib import Path
 from urllib.parse import quote, urlsplit
 
 from .apt import UpstreamError
+from .contentguard import attachment
 from .iso_sources import ARCH_ALIASES, MIRRORS, SOURCES, VERSION_RE, Image, Listing, Problem, Source, vkey
 from .netguard import AllowList, refused_url
 from .pgp_verify import OpenPGPError, Signature, UnknownKey, read_signature, verify_clearsigned, verify_detached
@@ -590,7 +591,7 @@ class IsoProxy(CachedProxy):
                 return Response(status_code=416, headers={**base, "Content-Range": f"bytes */{size}"})
         first, last = span or (0, size - 1)
         h = {**base, "X-Alloy-Cache": "miss", "Content-Length": str(last - first + 1),
-             "Content-Disposition": f"attachment; filename*=UTF-8''{quote(img.file)}"}
+             "Content-Disposition": attachment(img.file)}
         if span:
             h["Content-Range"] = f"bytes {first}-{last}/{size}"
         code = 206 if span else 200
