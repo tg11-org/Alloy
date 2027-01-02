@@ -1,3 +1,8 @@
+## 0.33.1 — 2027-01-02
+
+- Behind Apache, a big upload with a wrong or expired token got `502` instead of Alloy's own message. It now gets `413` and
+  the reason.
+
 ## 0.33.0 — 2027-01-01
 
 **The proxies leave room on the disk.**
