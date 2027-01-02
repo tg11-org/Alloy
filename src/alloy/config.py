@@ -166,6 +166,8 @@ class Config:
     go_max_file_bytes: int = 512 * 1024**2
     # Maven proxy: files up to this size are cached; bigger ones redirect to the upstream repository.
     maven_max_file_bytes: int = 512 * 1024**2
+    # Conda proxy: packages up to this size are cached; bigger ones redirect to the upstream channel.
+    conda_max_file_bytes: int = 512 * 1024**2
     # Docker proxy: layers up to this size are cached; bigger ones redirect to the upstream registry's download host.
     docker_max_file_bytes: int = 512 * 1024**2
     docker_max_cache_bytes: int = 20 * 1024**3   # all Docker repositories together, within proxy_max_cache_bytes
@@ -278,6 +280,9 @@ def from_dict(raw: dict) -> Config:
     maven = raw.get("maven", {})
     if "max_file_bytes" in maven:
         cfg.maven_max_file_bytes = int(maven["max_file_bytes"])
+    conda = raw.get("conda", {})
+    if "max_file_bytes" in conda:
+        cfg.conda_max_file_bytes = int(conda["max_file_bytes"])
     docker = raw.get("docker", {})
     for k in ("max_file_bytes", "max_cache_bytes", "min_free_bytes"):
         if k in docker:

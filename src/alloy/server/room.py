@@ -73,15 +73,18 @@ class Incoming:
     """The copy of a file that is being downloaded. It gives up, and deletes itself, if the file turns out bigger than
     `limit` or the disk gets short of space; the download itself goes on."""
 
-    def __init__(self, room: CacheRoom, tmpdir: Path, expected: int | None, limit: int | None = None):
+    def __init__(self, room: CacheRoom, tmpdir: Path, expected: int | None, limit: int | None = None,
+                 needed: bool = False):
+        """needed: the proxy can't work without this file, so it is kept even while the disk is short of space."""
         self.room = room
         self.expected = expected or 0
         self.limit = limit
         self.size = 0
+        self.needed = needed
         self.file = None
         self.path: Path | None = None
         self._checked = 0
-        if (limit is not None and self.expected > limit) or room.short(self.expected):
+        if (limit is not None and self.expected > limit) or not needed and room.short(self.expected):
             return
         fd, name = tempfile.mkstemp(dir=tmpdir)
         self.path = Path(name)
@@ -103,7 +106,7 @@ class Incoming:
             self._checked = self.size
             self.file.flush()
             self.room.expect(self.path, max(0, self.expected - self.size))
-            if self.room.short():
+            if not self.needed and self.room.short():
                 self.discard()
 
     def finish(self) -> str | None:

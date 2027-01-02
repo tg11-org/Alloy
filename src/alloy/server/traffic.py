@@ -29,7 +29,7 @@ log = logging.getLogger("alloy.traffic")
 
 COUNTS = ("requests", "downloads", "bytes", "hits", "misses", "redirects", "stale", "errors")
 # The cache note of a response (X-Alloy-Cache) -> what it counts as.
-NOTES = {"hit": "hits", "revalidated": "hits", "miss": "misses", "redirect": "redirects", "pass": "redirects",
+NOTES = {"hit": "hits", "revalidated": "hits", "updating": "hits", "miss": "misses", "redirect": "redirects", "pass": "redirects",
          "stale": "stale"}
 FLUSH_SECONDS = 60
 KEEP_DAYS = 400

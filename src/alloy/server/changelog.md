@@ -12,6 +12,16 @@
 
 The new settings have defaults, so no configuration change is needed. No database change.
 
+## 0.32.0 — 2027-01-01
+
+**Conda, mamba and pixi.** A Conda proxy at `/conda/<repo>/` caches conda-forge, bioconda or any other channel for conda, mamba,
+micromamba and pixi. Put its address in `~/.condarc` or `pixi.toml`; the repository's page shows the lines to copy. What was
+installed through Alloy once can be installed again while the channel is down. It reads the new sharded indexes as well as
+whole ones, and works with private repositories and read-only tokens. It is a proxy only: publishing your own conda packages to
+Alloy is not possible yet. See the "Conda, mamba and pixi" guide.
+
+No database change.
+
 ## 0.31.0 — 2027-01-01
 
 **A stats page.** `/stats` shows downloads per day, how much of what the proxies were asked for came from the cache, how

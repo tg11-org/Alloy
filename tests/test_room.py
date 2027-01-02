@@ -179,3 +179,23 @@ def test_the_other_proxies_too(maven, disk):
     assert kept(maven) == []
     all_three()
     assert len(kept(maven)) == 3 and not [p for p in maven.cfg.cache_dir.glob("*/.tmp/*")]
+
+
+def test_conda(maven, disk):
+    """Packages pass through while the disk is short, also those of a channel that keeps them somewhere else."""
+    import httpx
+    from test_conda import BODY, PKG, PLAIN, ZST, Upstream, repodata
+
+    up = Upstream()
+    up.files["/cf/" + PLAIN] = repodata(base="https://files.example/x/")
+    up.files["https://files.example/x/demo-pkg-1.0-h0_0.conda"] = up.files.pop("/cf/" + PKG)
+    maven.repo.create_repository("cf", "proxy", "conda", config={"upstream": "https://conda.example/cf/"})
+    tc = TestClient(create_app(maven.cfg, maven.repo, resign_interval=0, upstream_transport=httpx.MockTransport(up.handler)))
+    disk["free"] = GIB
+    for path in (ZST, PLAIN, PKG):
+        assert tc.get("/conda/cf/" + path).status_code == 200
+    assert tc.get("/conda/cf/" + PKG).content == BODY
+    assert kept(maven) == [PLAIN]
+    disk["free"] = 100 * GIB
+    tc.get("/conda/cf/" + PKG)
+    assert kept(maven) == sorted([PLAIN, PKG])
