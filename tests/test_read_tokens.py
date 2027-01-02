@@ -68,10 +68,13 @@ def test_names_in_paths():
 
 NAMES = {"raw": "demo-raw", "python": "demo-pkg", "js": "demo-pkg", "crates": "demo-crate", "win": "demo.tool",
          "huggingface": "org/tiny", "snapcraft": "librepcb", "ubuntu": "hello", "github": "example-org/tool",
-         "golang": "example.com/example-org/tool", "central": "org.example/demo", "images": "team/demo"}
+         "golang": "example.com/example-org/tool", "central": "org.example/demo", "images": "team/demo",
+         "conda-forge": "demo-pkg"}
 # Lists and entry points: a token for other packages gets them too, without the names it may not read.
 OPEN = {"/pypi/python/simple/", "/npm/js/-/v1/search?text=demo", "/cargo/crates/config.json",
         "/cargo/crates/api/v1/crates?q=demo", "/nuget/win/v3/index.json", "/apt/ubuntu/dists/noble/InRelease"}
+# The index of a whole Conda channel, which clients need to solve an environment. Only its packages are limited.
+WHOLE = {p for n, p, _ in CONTENT if n == "conda-forge" and p.endswith(".msgpack.zst")}
 
 
 @pytest.mark.parametrize("name", sorted(NAMES))
@@ -82,7 +85,9 @@ def test_every_format(every, name):  # noqa: F811
     for path in paths:
         assert every.guest.get(path).status_code in (401, 404), path
         r = every.guest.get(path, headers=basic(wrong))
-        if path in OPEN:
+        if path in WHOLE:
+            assert r.status_code == 200, path
+        elif path in OPEN:
             assert r.status_code == 200 and "demo" not in r.text.lower().replace("text=demo", ""), path
         elif "FindPackagesById" in path:
             assert test_nuget.found(r) == []
@@ -100,7 +105,7 @@ def test_every_format(every, name):  # noqa: F811
 
 
 @pytest.mark.parametrize("page", ["/pypi/python/", "/npm/js/", "/cargo/crates/", "/nuget/win/", "/github/github/",
-                                  "/snap/snapcraft/", "/hf/huggingface/", "/apt/ubuntu/", "/go/golang/", "/maven/central/", "/docker/images/"])
+                                  "/snap/snapcraft/", "/hf/huggingface/", "/apt/ubuntu/", "/go/golang/", "/maven/central/", "/conda/conda-forge/", "/docker/images/"])
 def test_pages_list_everything_so_need_whole_access(every, page):  # noqa: F811
     set_visibility(every, "private", *NAMES)
     assert every.guest.get(page, headers=bearer(server_token(every, "read:demo-*"))).status_code == 404

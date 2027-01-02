@@ -1,7 +1,7 @@
 """Shared plumbing for pull-through caches: the proxy_cache table, files under cache/<format>/<repo>/,
 an httpx client, and a streamed download that fills the cache as it goes.
 
-Used by the GitHub Releases, npm, Cargo, NuGet, Docker, Go, Maven and ISO proxies. Cached files are pruned with the apt/hf/pypi ones
+Used by the GitHub Releases, npm, Cargo, NuGet, Docker, Go, Maven, Conda and ISO proxies. Cached files are pruned with the apt/hf/pypi ones
 (`[proxy] max_cache_bytes`, `unused_days`, `alloy cache prune`), since apt.cached_path() finds them at
 cache/<format>/<repo>/<key>.
 """
@@ -104,7 +104,8 @@ class CachedProxy:
         d.mkdir(parents=True, exist_ok=True)
         return d
 
-    def store_file(self, r, key: str, tmp: str, size: int, etag: str | None, ctype: str) -> None:
+    def store_file(self, r, key: str, tmp: str, size: int, etag: str | None, ctype: str,
+                   last_modified: str | None = None) -> None:
         local = self.local(r, key)
         local.parent.mkdir(parents=True, exist_ok=True)
         os.chmod(tmp, 0o640)
@@ -116,15 +117,15 @@ class CachedProxy:
                 " content_type) VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(repository_id, path) DO UPDATE SET"
                 " size=excluded.size, fetched=excluded.fetched, last_access=excluded.last_access,"
                 " etag=excluded.etag, last_modified=excluded.last_modified, content_type=excluded.content_type",
-                (r["id"], key, size, now, now, etag, None, ctype))
+                (r["id"], key, size, now, now, etag, last_modified, ctype))
         keep_within_limit(self.repo)
 
     def store_bytes(self, r, key: str, body: bytes, etag: str | None = None,
-                    ctype: str = "application/json") -> None:
+                    ctype: str = "application/json", last_modified: str | None = None) -> None:
         fd, tmp = tempfile.mkstemp(dir=self.tmpdir())
         with os.fdopen(fd, "wb") as f:
             f.write(body)
-        self.store_file(r, key, tmp, len(body), etag, ctype)
+        self.store_file(r, key, tmp, len(body), etag, ctype, last_modified)
 
     def drop(self, r, key: str) -> None:
         p = self.local(r, key)
@@ -134,10 +135,11 @@ class CachedProxy:
             conn.execute("DELETE FROM proxy_cache WHERE repository_id=? AND path=?", (r["id"], key))
 
     async def tee(self, r, key: str, resp, ctype: str, max_bytes: int, want_sha256: str | None = None,
-                  want_digest: tuple[str, str] | None = None, keep_if: tuple[str, str] | None = None):
+                  want_digest: tuple[str, str] | None = None, keep_if: tuple[str, str] | None = None,
+                  etag: str | None = None, last_modified: str | None = None):
         """Stream resp to the client and into the cache. The file is kept only if the download finished,
         matched Content-Length (when sent), stayed under max_bytes and matched want_sha256 (when known).
-        Its SHA-256 is kept in the cache row's etag column as "sha256:<hex>".
+        Its SHA-256 is kept in the cache row's etag column as "sha256:<hex>", or `etag` if that is given.
 
         want_digest, (algorithm, hex digest), is for clients that don't check the file themselves: the last piece is
         held back until the digest matches, so a wrong file ends in a broken download instead of being used.
@@ -180,7 +182,7 @@ class CachedProxy:
                     log.warning("%s/%s does not match the upstream's %s; not kept", r["name"], key, keep_if[0])
                     ok = False
                 if ok:
-                    self.store_file(r, key, tmp, size, "sha256:" + digest, ctype)
+                    self.store_file(r, key, tmp, size, "sha256:" + digest if etag is None else etag, ctype, last_modified)
             if held:
                 yield held
         finally:

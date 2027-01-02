@@ -85,6 +85,10 @@ max_file_bytes = 536870912        # 512 MiB
 # Maven proxies: files up to this size are cached, bigger ones redirect upstream. See docs/maven.md.
 max_file_bytes = 536870912        # 512 MiB
 
+[conda]
+# Conda proxies: packages up to this size are cached, bigger ones redirect upstream. See docs/conda.md.
+# max_file_bytes = 536870912
+
 [docker]
 # Docker image proxies: layers up to this size are cached, bigger ones redirect to the upstream registry's download host.
 # max_cache_bytes covers all Docker repositories together and is enforced after every pull. See docs/docker.md.

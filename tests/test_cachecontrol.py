@@ -10,6 +10,7 @@ from alloy.server.cachecontrol import make_private
 
 import test_apt
 import test_cargo
+import test_conda
 import test_docker_hosted
 import test_github
 import test_go
@@ -33,6 +34,7 @@ def every(env):
     ups["cdn.example"] = ups["hub.example"]
     ups["api.example"] = ups["objects.example"] = ups["gh.example"]
     ups["go.example"], ups["maven.example"] = test_go.Upstream(), test_maven.Upstream()
+    ups["conda.example"] = test_conda.Upstream()
     snap_up, apt_up = test_snap.Store(), test_apt.Upstream()
 
     def handler(request):
@@ -58,6 +60,7 @@ def every(env):
     make("github", "proxy", "github", config={"upstream": "https://gh.example", "api_upstream": "https://api.example"})
     make("golang", "proxy", "go", config={"upstream": "https://go.example"})
     make("central", "proxy", "maven", config={"upstream": "https://maven.example/m2"})
+    make("conda-forge", "proxy", "conda", config={"upstream": "https://conda.example/cf"})
     env.repo.apt.generate_key("Alloy test")
     env.app = create_app(env.cfg, env.repo, resign_interval=0, upstream_transport=httpx.MockTransport(handler),
                          oidc_transport=httpx.MockTransport(env.idp.handler))
@@ -123,6 +126,9 @@ CONTENT = [
     ("golang", f"/go/golang/{test_go.MOD}/@v/v1.1.0.zip", PUBLIC_YEAR),
     ("central", f"/maven/central/{test_maven.DIR}/maven-metadata.xml", "public, no-cache"),
     ("central", f"/maven/central/{test_maven.JAR}", PUBLIC_YEAR),
+    ("conda-forge", f"/conda/conda-forge/{test_conda.PKG}", "public, max-age=86400"),
+    ("conda-forge", f"/conda/conda-forge/{test_conda.SHARDS}", "public, no-cache"),
+    ("conda-forge", f"/conda/conda-forge/linux-64/{test_conda.SHA}.msgpack.zst", PUBLIC_YEAR),
     ("images", "/v2/images/team/demo/manifests/1.0", "public, no-cache"),
     ("images", "/v2/images/team/demo/tags/list", None),
     ("images", f"/v2/images/team/demo/blobs/{test_docker_hosted.sha(test_docker_hosted.LAYER)}", PUBLIC_YEAR),

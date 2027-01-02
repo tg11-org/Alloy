@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}Conda / {{ r.name }} · {{ site_name }}{% endblock %}
+{% block body %}
+{% set url = public_url ~ "/conda/" ~ r.name %}
+<h1>{{ r.name }} <span class="muted" style="font-weight:400">Conda proxy</span></h1>
+<p class="muted">Caching proxy for the conda channel at <code>{{ upstream }}</code>, for conda, mamba, micromamba and pixi.
+Packages are kept here after the first download; the channel's index is refreshed every few minutes, and served from the
+cache if the upstream is down. Packages over {{ (max_file_bytes / 1048576) | round | int }} MiB are a redirect to the
+upstream.</p>
+
+<h2>conda, mamba, micromamba</h2>
+<p class="muted">In <code>~/.condarc</code>. Everything then comes through Alloy, and <code>conda install</code> stays as it
+is:</p>
+{% filter code("yaml") %}channels:
+  - {{ url }}
+default_channels: []{% endfilter %}
+<p class="muted">Or for one environment:</p>
+{% filter code("sh") %}conda create -n test --override-channels -c {{ url }} python{% endfilter %}
+
+<h2>pixi</h2>
+<p class="muted">In <code>pixi.toml</code>:</p>
+{% filter code("toml") %}[workspace]
+channels = ["{{ url }}"]{% endfilter %}
+{% if needs_token %}
+<h2>Token</h2>
+<p class="muted">This repository is private. Make a token on the <a href="/account">Account page</a> and put it in
+<code>~/.netrc</code>, which all of these tools read. Nobody else may be able to read that file
+(<code>chmod 600 ~/.netrc</code>).</p>
+{% filter code("text") %}machine {{ public_url.split("://")[1].split(":")[0] }} login token password alloy_YOUR_TOKEN{% endfilter %}
+{% endif %}
+<h2>Cached so far</h2>
+<div class="panel"><table>
+  <tr><th>Package</th><th>Versions</th><th>Platforms</th><th>Size</th></tr>
+  {% for p in packages %}<tr><td class="name"><strong>{{ p.name }}</strong></td><td class="list">{{ p.versions | join(", ") }}</td><td class="list">{{ p.subdirs | join(", ") }}</td><td class="muted">{{ p.size | filesize }}</td></tr>
+  {% else %}<tr><td colspan="4" class="muted">Nothing downloaded through this repository yet.</td></tr>{% endfor %}
+</table></div>
+<p class="muted"><a href="/browse/{{ r.name | urlencode }}/">All cached files</a></p>
+{% endblock %}

@@ -87,7 +87,7 @@ def test_partial_downloads(env):
 
 # What a package manager installs from, as opposed to indexes, metadata and answers that only point elsewhere.
 FILES = ("/files/", "/packages/demo-pkg/demo_pkg-1.0.tar.gz", ".tgz", "/download", ".nupkg", "/v2/package/", "/resolve/main/",
-         ".snap", ".deb", "huge.bin", ".zip", ".jar", "/blobs/")
+         ".snap", ".deb", "huge.bin", ".zip", ".jar", ".conda", "/blobs/")
 
 
 def test_every_format(every):  # noqa: F811

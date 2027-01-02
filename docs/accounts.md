@@ -136,6 +136,7 @@ working when you lose access to the repository. Using it:
 | NuGet, Chocolatey | the password of the source, with any user name |
 | go | `~/.netrc`: `machine alloy.tg11.org login token password alloy_...` |
 | Maven, Gradle | the password of the server or repository, with any user name |
+| conda, mamba, pixi | `~/.netrc`: `machine alloy.tg11.org login token password alloy_...` |
 | Docker, Podman | `docker login alloy.tg11.org`, any user name, the token as the password |
 | Hugging Face | `HF_TOKEN` (Alloy doesn't pass its own tokens on to the Hub) |
 | Snaps, GitHub releases, Linux ISOs | `Authorization: Bearer alloy_...` |
@@ -150,6 +151,7 @@ What a package is called in the glob:
 | cargo, NuGet | the name in lower case |
 | Go | the module path in lower case: `github.com/tg11-org/*` |
 | Maven | `group/artifact` in lower case: `org.tg11/*`. Builds also read parent POMs, which are often in another group (Guava's is `org.sonatype.oss/oss-parent`), so a proxy of Maven Central usually needs `read:*` |
+| Conda | the package name in lower case |
 | Hugging Face, GitHub | `owner/name` in lower case |
 | Docker | the image name without the Alloy repository; Docker Hub's official images are `library/nginx` |
 | Linux ISOs | the distribution: `ubuntu` |
