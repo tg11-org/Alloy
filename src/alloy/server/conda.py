@@ -376,7 +376,8 @@ class CondaProxy(CachedProxy):
         if "content-length" in resp.headers:
             h["Content-Length"] = resp.headers["content-length"]
         more = {"want_digest": ("sha256", w.sha256)} if w.sha256 else {"etag": etag or "", "last_modified": modified}
-        chunks = self.tee(r, w.key, resp, ctype, limit, **more)
+        # Without an index that names another place for its packages, they couldn't be found.
+        chunks = self.tee(r, w.key, resp, ctype, limit, **more, needed=bool(base))
         if w.index:
             chunks = self.whole_index(r, w.key, chunks, {"packages": self.join(url, base)} if base else None)
         return StreamingResponse(chunks, media_type=ctype, headers=h)

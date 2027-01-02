@@ -51,6 +51,9 @@ release_lifetime = 604800         # 7 days
 # pool/ files and by-hash/ indexes never change, so they are kept until pruned.
 metadata_ttl = 300
 max_cache_bytes = 42949672960     # 40 GiB, least recently used files go first
+max_files = 200000                # how many files all proxies keep together (ISO images apart)
+min_free_bytes = 16106127360      # 15 GiB of the disk stay free (a tenth of a small disk): with less, no copies are kept
+max_file_bytes = 2147483648       # 2 GiB, apt and snap: bigger files are passed on without keeping a copy
 unused_days = 90
 # Proxies refuse to connect to private, loopback and link-local addresses. List the internal upstreams you do want,
 # as addresses, CIDR ranges or host names, e.g. ["10.0.0.5", "192.168.1.0/24", "nexus.lan"].
@@ -107,7 +110,7 @@ max_downloads = 2                 # images fetched at the same time
 require_signatures = true         # no image without a valid signature by its distribution; false marks it "unverified"
 
 [ratelimit]
-# Token buckets per client IP and per API token, in memory. Off until enabled. Check first that the client IP is
+# Token buckets per client IP (for IPv6, per /64 network) and per API token, in memory. Off until enabled. Check first that the client IP is
 # right (trusted_proxies above, CF-Connecting-IP behind Cloudflare): requests that arrive from a trusted proxy
 # without a client IP header are never limited. Admin tokens, /static/ and /healthz are never limited.
 enabled = false

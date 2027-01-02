@@ -210,7 +210,9 @@ class SnapProxy:
     def _store(self, r, path: str, body: bytes, ctype: str) -> None:
         local = self._local(r, path)
         local.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp = tempfile.mkstemp(dir=local.parent, prefix=".tmp-")
+        tmpdir = self.cfg.cache_dir / "snap" / ".tmp"
+        tmpdir.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=tmpdir)
         with os.fdopen(fd, "wb") as f:
             f.write(body)
         os.chmod(tmp, 0o640)

@@ -32,6 +32,7 @@ from .. import metadata as md
 from .apt import keep_within_limit
 from .contentguard import passive_type
 from .ratelimit import token_in
+from .room import Incoming, content_length
 from .service import AlloyError, NotFound
 from .traffic import FromUpstream
 
@@ -343,30 +344,19 @@ class HfProxy:
                                  media_type=ctype, headers=h)
 
     async def _tee(self, r, key: str, resp, headers: dict, keep: bool):
-        tmp = None
-        out = None
+        copy = Incoming(self.repo.room, self._tmpdir(), content_length(resp.headers)) if keep else None
         size = 0
-        ok = False
         try:
-            if keep:
-                fd, tmp = tempfile.mkstemp(dir=self._tmpdir())
-                out = os.fdopen(fd, "wb")
             async for chunk in resp.aiter_raw():
-                if out:
-                    out.write(chunk)
+                if copy:
+                    copy.write(chunk)
                 size += len(chunk)
                 yield chunk
             expected = resp.headers.get("content-length")
-            ok = expected is None or int(expected) == size
-            if out:
-                out.close()
-                out = None
-                if ok:
-                    self._store(r, key, tmp, size, headers)
-                    tmp = None
+            tmp = copy.finish() if copy else None
+            if tmp is not None and (expected is None or int(expected) == size):
+                self._store(r, key, tmp, size, headers)
         finally:
-            if out:
-                out.close()
+            if copy:
+                copy.discard()
             await resp.aclose()
-            if tmp and os.path.exists(tmp):
-                os.unlink(tmp)

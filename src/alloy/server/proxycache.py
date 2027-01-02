@@ -19,6 +19,7 @@ from pathlib import Path
 
 from .. import metadata as md
 from .apt import UpstreamError, keep_within_limit
+from .room import Incoming, content_length
 from .service import NotFound
 
 log = logging.getLogger("alloy.proxycache")
@@ -136,34 +137,29 @@ class CachedProxy:
 
     async def tee(self, r, key: str, resp, ctype: str, max_bytes: int, want_sha256: str | None = None,
                   want_digest: tuple[str, str] | None = None, keep_if: tuple[str, str] | None = None,
-                  etag: str | None = None, last_modified: str | None = None):
+                  etag: str | None = None, last_modified: str | None = None, needed: bool = False):
         """Stream resp to the client and into the cache. The file is kept only if the download finished,
         matched Content-Length (when sent), stayed under max_bytes and matched want_sha256 (when known).
         Its SHA-256 is kept in the cache row's etag column as "sha256:<hex>", or `etag` if that is given.
 
         want_digest, (algorithm, hex digest), is for clients that don't check the file themselves: the last piece is
         held back until the digest matches, so a wrong file ends in a broken download instead of being used.
-        keep_if, the same pair, only decides whether the file is kept: the client still gets it."""
-        fd, tmp = tempfile.mkstemp(dir=self.tmpdir())
+        keep_if, the same pair, only decides whether the file is kept: the client still gets it.
+        needed: see room.Incoming."""
+        copy = Incoming(self.repo.room, self.tmpdir(), content_length(resp.headers), max_bytes, needed)
         size = 0
         h = hashlib.sha256()
         strict = hashlib.new(want_digest[0]) if want_digest else None
         weak = hashlib.new(keep_if[0]) if keep_if else None
         held = b""
-        ok = False
-        out = os.fdopen(fd, "wb")
         try:
             async for chunk in resp.aiter_raw():
                 size += len(chunk)
-                if out is not None:
-                    if size > max_bytes:
-                        out.close()
-                        out = None
-                    else:
-                        out.write(chunk)
-                        h.update(chunk)
-                        if weak is not None:
-                            weak.update(chunk)
+                copy.write(chunk)
+                if copy.keeping:
+                    h.update(chunk)
+                    if weak is not None:
+                        weak.update(chunk)
                 if strict is not None:
                     strict.update(chunk)
                     chunk, held = held, chunk
@@ -172,9 +168,8 @@ class CachedProxy:
                 yield chunk
             if strict is not None and strict.hexdigest() != want_digest[1]:
                 raise ValueError(f"{r['name']}/{key}: the upstream's file does not match its {want_digest[0]} hash")
-            if out is not None:
-                out.close()
-                out = None
+            tmp = copy.finish()
+            if tmp is not None:
                 length = resp.headers.get("content-length")
                 digest = h.hexdigest()
                 ok = (length is None or int(length) == size) and (not want_sha256 or want_sha256 == digest)
@@ -186,11 +181,8 @@ class CachedProxy:
             if held:
                 yield held
         finally:
-            if out is not None:
-                out.close()
+            copy.discard()
             await resp.aclose()
-            if not ok and os.path.exists(tmp):
-                os.unlink(tmp)
 
     # --- whole requests, for formats whose cache key is the path under /<format>/<repo>/ ----------
 

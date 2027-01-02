@@ -36,6 +36,7 @@ from .. import metadata as md
 from .apt import UpstreamError, keep_within_limit  # one 502 error class for every proxy
 from .auth import Principal
 from .contentguard import passive_type
+from .room import Incoming, content_length
 from .service import AlloyError, Conflict, Forbidden, NotFound, Upload
 
 log = logging.getLogger("alloy.pypi")
@@ -642,20 +643,17 @@ class PypiProxy:
                                  headers={"X-Alloy-Cache": "miss", "Content-Length": length})
 
     async def _tee(self, r, key: str, resp, ctype: str):
-        fd, tmp = tempfile.mkstemp(dir=self._tmpdir())
+        copy = Incoming(self.repo.room, self._tmpdir(), content_length(resp.headers))
         size = 0
-        ok = False
         try:
-            with os.fdopen(fd, "wb") as out:
-                async for chunk in resp.aiter_raw():
-                    out.write(chunk)
-                    size += len(chunk)
-                    yield chunk
-            ok = int(resp.headers["content-length"]) == size
-            if ok:
+            async for chunk in resp.aiter_raw():
+                copy.write(chunk)
+                size += len(chunk)
+                yield chunk
+            tmp = copy.finish()
+            if tmp is not None and int(resp.headers["content-length"]) == size:
                 self._store(r, key, tmp, size, resp.headers.get("etag"), ctype)
         finally:
+            copy.discard()
             await resp.aclose()
-            if not ok and os.path.exists(tmp):
-                os.unlink(tmp)
 
