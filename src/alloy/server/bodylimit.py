@@ -5,6 +5,9 @@ route gets to look at the token. So the size of what comes without one is limite
 every form on Alloy's pages, and OTHER_BYTES for the rest, such as the package list that `npm audit` sends.
 
 The body is counted as the route reads it. A route that looks at the token first still gives its own answer.
+
+The rest of a refused body is read and thrown away before the answer, up to DRAIN_BYTES: a proxy in front, such as Apache,
+makes a 502 of an answer that comes while it is still sending.
 """
 
 from __future__ import annotations
@@ -15,6 +18,7 @@ from .ratelimit import WRITE_METHODS, token_in
 
 FORM_BYTES = 1024**2
 OTHER_BYTES = 16 * 1024**2
+DRAIN_BYTES = 128 * 1024**2
 
 
 class TooMuch(Exception):
@@ -36,15 +40,16 @@ class BodyLimitMiddleware:
         form = headers.get("content-type", "").lower().startswith(("multipart/", "application/x-www-form-urlencoded"))
         limit = FORM_BYTES if form else OTHER_BYTES
         length = headers.get("content-length", "")
-        size, allowed, refused, started = 0, None, False, False
+        size, allowed, refused, started, more = 0, None, False, False, True
 
         async def counted():
-            nonlocal size
+            nonlocal size, more
             if allowed is None and length.isdigit() and int(length) > limit:
                 check()
             message = await receive()
             if message["type"] == "http.request":
                 size += len(message.get("body", b""))
+                more = message.get("more_body", False)
                 if size > limit and allowed is None:
                     check()
             return message
@@ -70,8 +75,14 @@ class BodyLimitMiddleware:
             if not refused or started:
                 raise
         if refused and not started:
+            while more and size <= DRAIN_BYTES:
+                message = await receive()
+                if message["type"] != "http.request":
+                    return  # the client is gone
+                size += len(message.get("body", b""))
+                more = message.get("more_body", False)
             body = json.dumps({"error": f"without a valid Alloy token a request may send at most {limit} bytes"}).encode()
             await send({"type": "http.response.start", "status": 413, "headers": [
                 (b"content-type", b"application/json"), (b"content-length", str(len(body)).encode()),
-                (b"connection", b"close")]})
+                *([(b"connection", b"close")] if more else [])]})
             await send({"type": "http.response.body", "body": body})
